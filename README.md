@@ -2,24 +2,15 @@
 
 Game-Data for a particular cozy anime game.
 
-## CB3
+## Info
 
-Provided as-is. No TextMap or other JSON, just Excels & most Lua.
+Game is now released. I will provide updates to this repo, as long as I am interested in the game and still playing.
 
-* ~25 Excels did not dump this time around.
-
-## CB2
-
-Changed how Excels were stored. No longer in binData, but in "GeneratedAssets/ed.obb".
-TextMaps show no changes, but according to new ExcelData, they now follow Genshin's style of having Hash-IDs, not Strings. TextMaps likely need to be redumped in the same way ExcelData is.
-
-* Data: ~~1,823~~ ~~991~~ 367 files.
-* Lua: 33 files (unchanged).
-* _Bin: ~~253~~ ~~168~~ 157 files.
-* ExcelData: 7 files refuse to dump.
+ExcelData is done via OBB extraction now, and should be fairly simple to keep updated. Lua is still far more time consuming. Combined TextMap too large for GitHub, so might have to split it.
 
 ## Changelog
 
+- 27/12/2026 - Release (1.0)
 - 19/10/2026 - Final Beta Test (0.95.2) - Uploaded after Beta Ended
 - 20/04/2026 - Stardrift Test (0.92.7)
 - 25/11/2025 - Coziness Test (0.83.5)
