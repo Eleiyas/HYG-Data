@@ -30,7 +30,9 @@ end
 
 function M:on_enable()
   base.on_enable(self)
-  self:create_text(self:get_extra_data())
+  local extra_data = self:get_extra_data()
+  self:set_extra_data(nil)
+  self:create_text(extra_data)
   self:_flush_pending()
 end
 
@@ -64,7 +66,7 @@ function M:create_text(data)
     return
   end
   self:change_state(EUIState.Show)
-  if not self._is_created then
+  if not self._is_created or not self.is_active then
     table.insert(self._pending_data, data)
     return
   end

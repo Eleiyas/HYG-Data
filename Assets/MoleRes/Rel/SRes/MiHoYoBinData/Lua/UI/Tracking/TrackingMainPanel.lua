@@ -13,11 +13,26 @@ function M:init()
   self._all_tracking_data = nil
   self._is_hide_close_listener = false
   self._is_gamepad_interact_enable = false
+  self._is_hide_tog = false
+end
+
+function M:set_hide_tog(is_hide)
+  self._is_hide_tog = is_hide == true
+  if not is_null(self._permanent_panel) then
+    self._permanent_panel:set_block_jump(self._is_hide_tog)
+  end
+  if not is_null(self._trans_tog_parent) then
+    self:_refresh_tog_show_state()
+  end
+  if not is_null(self._trans_shortcut) then
+    self:_refresh_joystick_shortcut()
+  end
 end
 
 function M:on_create()
   base.on_create(self)
   self._permanent_panel = self:add_panel("UI/Tracking/TrackingPermanentPanel", self._trans_tracking_permanent_panel)
+  self._permanent_panel:set_block_jump(self._is_hide_tog)
   self:_add_ui_listener()
 end
 
@@ -42,6 +57,14 @@ function M:on_disable()
   base.on_disable(self)
 end
 
+function M:on_destroy()
+  if self._refresh_plan_timer_id ~= nil then
+    CsTimerManagerUtil.StopTimer(self._refresh_plan_timer_id)
+    self._refresh_plan_timer_id = nil
+  end
+  base.on_destroy(self)
+end
+
 function M:bind_input_action()
   base.bind_input_action(self)
   self:bind_input_and_fun(ActionType.Act.TrackingMat, pack_with_3c(self, function()
@@ -57,14 +80,14 @@ function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.OnTaskConditionChange, function(task_id)
     if not self.trans.gameObject.activeInHierarchy then
-      self:_refresh_tracking_data_plan()
+      self:_merge_refresh_tracking_data_plan()
       return
     end
     self:_check_memo_is_finish()
   end)
   self:add_evt_listener(EventID.LuaChangePacket, function(change_data)
     if not self.trans.gameObject.activeInHierarchy then
-      self:_refresh_tracking_data_plan()
+      self:_merge_refresh_tracking_data_plan()
       return
     end
     self:_check_feature_is_finish()
@@ -79,14 +102,14 @@ function M:register_events()
   end)
   self:add_lua_listener(lua_event_module.event_type.update_achieve_ntf, function()
     if not self.trans.gameObject.activeInHierarchy then
-      self:_refresh_tracking_data_plan()
+      self:_merge_refresh_tracking_data_plan()
       return
     end
     self:_check_feature_is_finish()
   end)
   self:add_lua_listener(lua_event_module.event_type.on_season_daily_mission_update, function()
     if not self.trans.gameObject.activeInHierarchy then
-      self:_refresh_tracking_data_plan()
+      self:_merge_refresh_tracking_data_plan()
       return
     end
     self:_check_feature_is_finish()
@@ -99,6 +122,14 @@ function M:register_events()
   end)
   self:add_evt_listener(EventID.LuaTrackTypeChange, function(tracking_type)
     if not self.trans.gameObject.activeInHierarchy then
+      return
+    end
+    if self._permanent_panel:is_play_animation() then
+      self._is_need_refresh = true
+      return
+    end
+    if self._cur_track_type == tracking_module.track_type.feature and tracking_module:has_finish_change(tracking_module.track_type.feature) then
+      self._is_need_refresh = true
       return
     end
     if tracking_type == tracking_module.track_type.memo then
@@ -123,6 +154,7 @@ function M:register_events()
   end)
   self:add_evt_listener(EventID.LuaOpenStateNotify, function()
     self:_refresh_tog_show_state()
+    self._is_need_refresh = true
   end)
   self:add_evt_listener(EventID.OnTrackingExpired, function()
     self._is_need_refresh = true
@@ -164,6 +196,9 @@ function M:_on_tog_memo_click(is_on)
     if not self._is_init then
       return
     end
+    if self._is_hide_tog then
+      return
+    end
     if self._cur_track_type == tracking_module.track_type.memo then
       return
     end
@@ -182,6 +217,9 @@ end
 function M:_on_tog_feature_click(is_on)
   if is_on then
     if not self._is_init then
+      return
+    end
+    if self._is_hide_tog then
       return
     end
     if self._cur_track_type == tracking_module.track_type.feature then
@@ -213,6 +251,9 @@ function M:_on_dpad_switch_tab(action)
   if not self._is_gamepad_interact_enable then
     return false
   end
+  if self._is_hide_tog then
+    return false
+  end
   local tog
   if InputActionUtil.is_left(action) then
     tog = self._tog_memo
@@ -235,6 +276,9 @@ function M:_refresh_joystick_shortcut()
 end
 
 function M:_refresh()
+  if self:_check_feature_change_finish() then
+    return
+  end
   if self:_check_memo_is_finish() then
     return
   end
@@ -247,7 +291,10 @@ function M:_refresh()
   self:_refresh_tog_show_state()
   self:_refresh_red_point_feature()
   UIUtil.set_active(self._trans_content, true)
-  if tracking_module:is_cur_track_type(tracking_module.track_type.feature) then
+  if self._is_hide_tog then
+    self._cur_track_type = tracking_module.track_type.memo
+    self:_tog_change()
+  elseif tracking_module:is_cur_track_type(tracking_module.track_type.feature) then
     if self._tog_feature.isOn then
       if self._cur_track_type == tracking_module.track_type.feature then
         self:_tog_change()
@@ -266,7 +313,8 @@ function M:_refresh()
   else
     self._tog_memo.isOn = true
   end
-  local is_show = tracking_module:is_can_tracking(tracking_module.track_type.feature) or tracking_module:is_can_tracking(tracking_module.track_type.memo) or tracking_module:is_show_top() or self._permanent_panel:is_play_animation()
+  local is_memo_unlocked = OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateTaskBoard)
+  local is_show = is_memo_unlocked or tracking_module:is_can_tracking(tracking_module.track_type.feature) or tracking_module:is_can_tracking(tracking_module.track_type.memo) or tracking_module:is_show_top() or self._permanent_panel:is_play_animation()
   local is_show_talking_rabbit = self:_is_show_talking_rabbit()
   local is_show_interview = self:_is_show_interview()
   if is_show_interview then
@@ -303,6 +351,7 @@ end
 function M:_refresh_tog_show_state()
   local is_open = OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateFunctionMemorandum)
   UIUtil.set_active(self._tog_feature, is_open)
+  UIUtil.set_active(self._trans_tog_parent, not self._is_hide_tog)
   LayoutRebuilder.ForceRebuildLayoutImmediate(self._trans_tog_parent)
 end
 
@@ -335,13 +384,51 @@ function M:_refresh_tracking_data_plan()
   end
 end
 
+function M:_merge_refresh_tracking_data_plan()
+  if self._refresh_plan_timer_id ~= nil then
+    return
+  end
+  self._refresh_plan_timer_id = CsTimerManagerUtil.InvokeNextFrame(function()
+    self._refresh_plan_timer_id = nil
+    self:_refresh_tracking_data_plan()
+  end, TimerTickPhase.UpdateCoroutine, CsTimerManagerUtil.SCENE_INDEPENDENT)
+end
+
 function M:_refresh_red_point_feature()
   local feature_tracking_data = self._all_tracking_data[tracking_module.track_type.feature]
   local red_state = RedPointType.None
   if not_null(feature_tracking_data) and feature_tracking_data.data:IsFinish() then
-    red_state = RedPointType.StrongRP
+    if feature_tracking_data.source_type == tracking_module.data_source_type.theme_season_daily_task then
+      if theme_season_module:has_daily_claimable() then
+        red_state = RedPointType.StrongRP
+      end
+    else
+      red_state = RedPointType.StrongRP
+    end
   end
   self._red_point_feature:ShowRedPoint(red_state)
+end
+
+function M:_check_feature_change_finish()
+  local feature = tracking_module.track_type.feature
+  if not tracking_module:has_finish_change(feature) then
+    return false
+  end
+  if self._is_hide_tog then
+    return false
+  end
+  if self._cur_track_type ~= feature then
+    CsTrackingModuleUtil.ClearLastChangeInfoByTrackType(feature)
+    return false
+  end
+  self._is_init = true
+  self:_refresh_data()
+  self:_refresh_top_tips_ui()
+  self:_refresh_tog_show_state()
+  self:_refresh_red_point_feature()
+  UIUtil.set_active(self._trans_content, true)
+  self:_tog_change()
+  return true
 end
 
 function M:_check_memo_is_finish()
@@ -400,6 +487,9 @@ function M:_refresh_top_tips_ui()
   if self._top_condition_item == nil then
     self._top_condition_item = self:add_panel(memo_module.memo_hud_condition_item_cls_name, self._trans_item_condition_top)
     self:bind_callback(self._top_condition_item:get_btn(), function()
+      if self._is_hide_tog then
+        return
+      end
       memo_module:open_memo_page(true)
     end)
   end

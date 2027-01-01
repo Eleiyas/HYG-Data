@@ -19,8 +19,10 @@ function M:init()
   self._cur_index = 1
   self._max_photo_count = 1
   self._cur_photo_data = nil
+  self._displayed_photo_data = nil
   self._photo_list = nil
-  self._need_refresh_sprite = true
+  self._need_refresh_sprite = false
+  self._extra_data_consumed = false
 end
 
 function M:on_create()
@@ -28,9 +30,26 @@ function M:on_create()
   self:_add_btn_listener()
 end
 
+function M:set_extra_data(extra_data)
+  self:_release_rabbit_take_photo()
+  self._extra_data_consumed = false
+  base.set_extra_data(self, extra_data)
+  if self.is_active then
+    self:_apply_extra_data()
+  end
+end
+
 function M:on_enable()
   base.on_enable(self)
+  self:_apply_extra_data()
+end
+
+function M:_apply_extra_data()
   self._is_close = false
+  self._extra_data_consumed = true
+  self:_release_rabbit_take_photo()
+  self._cur_photo_data = nil
+  self:_clear_previous_displayed_photo()
   local data = self:get_extra_data()
   self._photo_list = list_to_table(data.photos)
   self._preview_mode = data.preview_mode or photo_module.PreviewMode.SharePhoto
@@ -45,11 +64,46 @@ function M:on_enable()
 end
 
 function M:on_destroy()
+  self:_release_rabbit_take_photo()
   base.on_destroy(self)
 end
 
 function M:on_disable()
+  self:_clear_previous_displayed_photo()
+  self:_release_rabbit_take_photo()
   base.on_disable(self)
+end
+
+function M:_clear_previous_displayed_photo()
+  local displayed_photo = self._displayed_photo_data
+  if not is_null(self._img_photo) then
+    self._img_photo.sprite = nil
+  end
+  self._displayed_photo_data = nil
+  if not_null(displayed_photo) and displayed_photo ~= self._cur_photo_data then
+    displayed_photo:ClearPhoto()
+  end
+end
+
+function M:_release_rabbit_take_photo()
+  if self._preview_mode == photo_module.PreviewMode.RabbitTakePhoto and not_null(self._cur_photo_data) then
+    if self._displayed_photo_data == self._cur_photo_data then
+      self._displayed_photo_data = nil
+    end
+    CsAlbumManagerUtil.ReleasePhoto(self._cur_photo_data)
+    self._cur_photo_data = nil
+  end
+  if not self._extra_data_consumed and self._extra_data and self._extra_data.preview_mode == photo_module.PreviewMode.RabbitTakePhoto then
+    local pending_photos = list_to_table(self._extra_data.photos)
+    if pending_photos then
+      for _, photo in ipairs(pending_photos) do
+        if not_null(photo) then
+          CsAlbumManagerUtil.ReleasePhoto(photo)
+        end
+      end
+    end
+    self._extra_data_consumed = true
+  end
 end
 
 function M:register_events()
@@ -145,9 +199,6 @@ function M:_add_btn_listener()
   self:bind_callback(self._btn_arrow_left, function()
     if self._cur_index > 1 then
       self._cur_index = self._cur_index - 1
-      if self._cur_photo_data then
-        self._cur_photo_data:ClearPhoto()
-      end
     end
     self:_refresh_cur_photo()
     self:_refresh_arrow()
@@ -155,9 +206,6 @@ function M:_add_btn_listener()
   self:bind_callback(self._btn_arrow_right, function()
     if self._cur_index < self._max_photo_count then
       self._cur_index = self._cur_index + 1
-      if self._cur_photo_data then
-        self._cur_photo_data:ClearPhoto()
-      end
     end
     self:_refresh_cur_photo()
     self:_refresh_arrow()
@@ -180,6 +228,8 @@ function M:_on_btn_close_click()
 end
 
 function M:_cancel_received_photos()
+  self._displayed_photo_data = nil
+  self._cur_photo_data = nil
   CsAlbumManagerUtil.CancelReceivedPhotos()
   if self._is_close then
     return
@@ -201,19 +251,44 @@ function M:_save_pending_received_photos()
   end)
 end
 
+function M:_is_current_photo_displayed()
+  return not_null(self._cur_photo_data) and self._displayed_photo_data == self._cur_photo_data and not is_null(self._img_photo) and not_null(self._img_photo.sprite)
+end
+
 function M:_on_btn_share_click()
+  if not self:_is_current_photo_displayed() then
+    return
+  end
   UIManagerInstance:open("UI/Share/SharePhotoDialog", self._cur_photo_data)
 end
 
 function M:_on_btn_del_click()
+  if not self:_is_current_photo_displayed() then
+    return
+  end
+  local deleting_photo = self._cur_photo_data
   local popup = UIUtil.get_confirm_popup()
   popup:set_texts(UIUtil.get_text_by_id("Photo_Delete_Check2"), UIUtil.get_text_by_id("Photo_Delete_Check4"), UIUtil.get_text_by_id("Photo_Delete_Check3"), UIUtil.get_text_by_id("Photo_Delete_Check1"))
   popup:set_callbacks(function()
-    if not_null(self._cur_photo_data) and not_null(self._img_photo.sprite) then
+    if not self:_is_current_photo_displayed() or self._cur_photo_data ~= deleting_photo then
+      return
+    end
+    if not_null(deleting_photo) then
       if self._preview_mode == photo_module.PreviewMode.RabbitTakePhoto then
-        CsAlbumManagerUtil.DeletePhoto(self._cur_photo_data, pack(self, M._on_remove_photo))
+        CsAlbumManagerUtil.DeletePhoto(deleting_photo, function(success)
+          if success and self._displayed_photo_data == deleting_photo then
+            self._displayed_photo_data = nil
+          end
+          if success and self._cur_photo_data == deleting_photo then
+            self._cur_photo_data = nil
+          end
+          self:_on_remove_photo(success)
+        end)
       else
-        local success = CsAlbumManagerUtil.RemovePendingReceivedPhoto(self._cur_photo_data)
+        local success = CsAlbumManagerUtil.RemovePendingReceivedPhoto(deleting_photo)
+        if success and self._displayed_photo_data == deleting_photo then
+          self._displayed_photo_data = nil
+        end
         self:_on_remove_photo(success)
       end
     end
@@ -222,7 +297,7 @@ function M:_on_btn_del_click()
 end
 
 function M:_on_btn_report_click()
-  if is_null(self._cur_photo_data) then
+  if not self:_is_current_photo_displayed() then
     return
   end
   local uid = self._cur_photo_data.ownerUid
@@ -271,6 +346,7 @@ end
 
 function M:_refresh_cur_photo()
   self._cur_photo_data = self._photo_list[self._cur_index]
+  self._need_refresh_sprite = false
   self:_refresh_sprite()
   self:_refresh_date()
   if self._cur_photo_data.photoCommentNpcId ~= 0 then
@@ -282,12 +358,25 @@ function M:_refresh_cur_photo()
 end
 
 function M:_refresh_sprite()
-  if self._cur_photo_data then
-    self._cur_photo_data:LoadPhotoTextureAsync(function(has_tex)
+  local photo_data = self._cur_photo_data
+  if not_null(photo_data) then
+    self._need_refresh_sprite = false
+    photo_data:LoadPhotoTextureAsync(function(has_tex)
+      if not (not self._is_close and self.is_active) or self._cur_photo_data ~= photo_data then
+        if self._cur_photo_data ~= photo_data and self._displayed_photo_data ~= photo_data then
+          photo_data:ClearPhoto()
+        end
+        return
+      end
       if has_tex then
-        if not_null(self._cur_photo_data.photoSprite) then
-          UIUtil.set_image(self._img_photo, self._cur_photo_data.photoSprite, self:get_load_proxy())
-          self._img_aspect_fitter.aspectRatio = self._cur_photo_data.photoSprite.rect.width / self._cur_photo_data.photoSprite.rect.height
+        if not_null(photo_data.photoSprite) then
+          local previous_photo_data = self._displayed_photo_data
+          UIUtil.set_image(self._img_photo, photo_data.photoSprite, self:get_load_proxy())
+          self._img_aspect_fitter.aspectRatio = photo_data.photoSprite.rect.width / photo_data.photoSprite.rect.height
+          self._displayed_photo_data = photo_data
+          if not_null(previous_photo_data) and previous_photo_data ~= photo_data then
+            previous_photo_data:ClearPhoto()
+          end
           self._need_refresh_sprite = false
         else
           self._need_refresh_sprite = true
@@ -299,7 +388,7 @@ end
 
 function M:_refresh_date()
   local timestamp = math.floor(self._cur_photo_data.photoId / 1000)
-  local date = os.date("%Y-%m-%d", timestamp)
+  local date = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime())
   UIUtil.set_text(self._txt_share_time, date)
 end
 
@@ -340,6 +429,9 @@ function M:_refresh_photographer_npc(npc_id, comment)
   end
   translate_util.apply_with_translation(comment, translate_util.SCENE_LLM_TEXT, function(display_text)
     UIUtil.set_text(self._txt_comment, display_text)
+    if not is_null(self._txt_comment) and self._txt_comment.gameObject.activeInHierarchy then
+      self._txt_comment:ForceMeshUpdate()
+    end
   end, function()
     return not is_null(self._txt_comment) and not_null(self._cur_photo_data) and self._cur_photo_data.photoComment == comment
   end)
@@ -351,13 +443,20 @@ function M:_refresh_index()
 end
 
 function M:_save_photo_to_album()
-  if not_null(self._cur_photo_data) then
+  if not self:_is_current_photo_displayed() then
+    return
+  end
+  local photo_data = self._cur_photo_data
+  if not_null(photo_data) then
     if CsAlbumManagerUtil.CheckAlbumPermission() then
-      self:_save_to_album()
+      self:_save_to_album(photo_data)
     else
       CsAlbumManagerUtil.RequestAlbumPermission(function(state)
+        if not self.is_active or self._is_close then
+          return
+        end
         if state then
-          self:_save_to_album()
+          self:_save_to_album(photo_data)
         else
           UIUtil.show_tips_by_text_id("UI_PhotoAlbum_Save_Error_Tip")
         end
@@ -366,9 +465,9 @@ function M:_save_photo_to_album()
   end
 end
 
-function M:_save_to_album()
-  if not_null(self._cur_photo_data) then
-    local is_success = CsAlbumManagerUtil.SaveToPhotoAlbum(self._cur_photo_data)
+function M:_save_to_album(photo_data)
+  if not_null(photo_data) then
+    local is_success = CsAlbumManagerUtil.SaveToPhotoAlbum(photo_data)
     if is_success then
       local save_path = UIUtil.get_text_by_id("UI_PhotoAlbum_Multiple_Select_Save_Path")
       local runtime_platform = ApplicationUtil.GetTargetPlatform()

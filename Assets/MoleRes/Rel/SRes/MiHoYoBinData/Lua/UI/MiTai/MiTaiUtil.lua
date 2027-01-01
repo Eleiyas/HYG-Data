@@ -311,8 +311,7 @@ function M.set_text_and_visibility(trans, txt, text_value)
 end
 
 function M.format_timestamp_to_date(timestamp)
-  local date = os.date("*t", timestamp)
-  return string.format("%02d/%02d", date.month, date.day)
+  return TextMapFormatUtil.FormatDateMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime())
 end
 
 function M.truncate_unicode_string(str, n)
@@ -449,7 +448,7 @@ end
 function M.group_co_build_records_by_date(co_build_records)
   local grouped_records = {}
   for _, record in ipairs(co_build_records) do
-    local date = os.date("%Y.%m.%d", record.CoBuildTimestamp)
+    local date = os.date("%Y%m%d", record.CoBuildTimestamp)
     if not grouped_records[date] then
       grouped_records[date] = {}
     end
@@ -473,7 +472,9 @@ function M.update_co_build_records_new(record_pool, date_pool, active_records, a
   for _, date in ipairs(sorted_dates) do
     local date_entry = M.add_entry(date_pool, active_dates, trans_date, trans_record_list)
     local date_binder = UIUtil.get_mono_binder_field(date_entry)
-    UIUtil.set_text(date_binder._txt_date, date)
+    local first_record = grouped_records[date][1]
+    local date_text = first_record and TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(first_record.CoBuildTimestamp):ToLocalTime()) or ""
+    UIUtil.set_text(date_binder._txt_date, date_text)
     for _, record in ipairs(grouped_records[date]) do
       local record_entry = M.add_entry(record_pool, active_records, trans_record_entry, trans_record_list)
       M.set_co_build_record_entry_data(record_entry, record, load_proxy)

@@ -22,10 +22,6 @@ function M:set_data(cfg, callback)
     self._ui_state:SetState(2)
     item_module:set_appearance_unlock_card(self._img_unlock_color_bg, cfg.itemid, self:get_load_proxy())
     item_module:set_appearance_unlock_color(self._img_unlock_color, cfg.itemid)
-  elseif item_module:is_appearance_style_unlock_card(cfg.itemid) then
-    self._ui_state:SetState(4)
-    item_module:set_appearance_unlock_card(self._img_unlock_style_bg, cfg.itemid, self:get_load_proxy())
-    item_module:set_item_big_icon(self._img_unlock_style, cfg.itemid, nil, self:get_load_proxy())
   else
     if item_module:item_is_recipe(cfg.itemid) then
       self._ui_state:SetState(0)

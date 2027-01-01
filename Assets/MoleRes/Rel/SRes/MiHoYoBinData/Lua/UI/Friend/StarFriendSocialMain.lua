@@ -2,6 +2,40 @@ star_friend_social_module = star_friend_social_module or {}
 local friend_detail_scene_path = "Scene/Map/4_UI/SceneMap_405_HaoYouZhanShi"
 local moment_page_max_photo_count = 15
 local moment_page_max_text_count = 3
+local main_star_name_transition_path = "UI/MainStarName/PlanetNamingPageTransitionPage"
+local main_star_name_page_path = "UI/MainStarName/MainStarNamePage"
+local main_star_name_close_hold_duration = 0.3
+
+function star_friend_social_module:_next_main_star_name_transition_token()
+  self._main_star_name_transition_token = (self._main_star_name_transition_token or 0) + 1
+  return self._main_star_name_transition_token
+end
+
+function star_friend_social_module:open_main_star_name_page()
+  local transition_token = self:_next_main_star_name_transition_token()
+  UIManagerInstance:pre_open(main_star_name_page_path)
+  UIManagerInstance:open(main_star_name_transition_path, {
+    trigger = "in",
+    transition_token = transition_token,
+    on_complete = function()
+      UIManagerInstance:open(main_star_name_page_path, {main_star_name_transition_token = transition_token})
+    end
+  })
+end
+
+function star_friend_social_module:close_main_star_name_page(page_guid)
+  local transition_token = self:_next_main_star_name_transition_token()
+  UIManagerInstance:open(main_star_name_transition_path, {
+    trigger = "in",
+    transition_token = transition_token,
+    on_complete = function()
+      UIManagerInstance:close(page_guid)
+      CsCoroutineManagerUtil.Invoke(main_star_name_close_hold_duration, function()
+        lua_event_module:send_event(lua_event_module.event_type.main_star_name_transition_out, transition_token)
+      end)
+    end
+  })
+end
 
 local function build_captured_moments(moment_list, uid)
   local captured_moments = CsSocialModuleUtil.GetMomentList()
@@ -14,7 +48,8 @@ local function build_captured_moments(moment_list, uid)
     end
     local desc_format = CsSocialModuleUtil.GetSharedMomentKeepingGroupDesc(moment.MomentId)
     if desc_format then
-      capture_moment.Description = CsSocialModuleUtil.FormatDesc(desc_format:ToStringExplicit(), moment.LogData)
+      local desc = CsSocialModuleUtil.FormatDesc(desc_format:ToStringExplicit(), moment.LogData)
+      capture_moment.Description = CsSocialModuleUtil.ParseEmojiTag(desc, false)
     end
     captured_moments:Add(capture_moment)
   end
@@ -175,11 +210,14 @@ function star_friend_social_module:_try_reuse_player_planet(player_uid, is_avata
   self._is_avatar = is_avatar
   current_planet:SetActive(true)
   CsFriendPlanetManagerUtil.PlanetATLSetCurrentPlanet(current_planet.PlanetEntity.Guid)
-  self:_create_player_model_on_info_star(player_uid, is_avatar)
   if self.is_far then
     self:play_planet_switch_atl(player_uid, current_planet.PlanetEntity.Guid, request_id)
+    self:_create_player_model_on_info_star(player_uid, is_avatar)
   elseif not is_avatar then
+    self:_create_player_model_on_info_star(player_uid, is_avatar)
     self:create_moonlets_on_planet(player_uid)
+  else
+    self:_create_player_model_on_info_star(player_uid, is_avatar)
   end
   return true
 end
@@ -193,19 +231,23 @@ function star_friend_social_module:_request_and_create_player_planet(player_uid,
     if request_id ~= self._star_detail_request_id or not star_ready then
       return
     end
-    self:_create_player_model_on_info_star(player_uid, is_avatar)
     if self._is_enter then
       local planet_guid = planet_info and planet_info.PlanetEntity and planet_info.PlanetEntity.Guid or nil
+      self._is_enter = false
       CsCoroutineManagerUtil.InvokeNextFrame(function()
         if request_id == self._star_detail_request_id and self._info_friend_uid == player_uid then
           self:play_planet_enter_atl(player_uid, planet_guid, request_id)
+          self:_create_player_model_on_info_star(player_uid, is_avatar)
         end
       end)
-      self._is_enter = false
     elseif self.is_far then
       self:play_planet_switch_atl(player_uid, planet_info.PlanetEntity.Guid, request_id)
-    elseif not is_avatar then
-      self:create_moonlets_on_planet(player_uid)
+      self:_create_player_model_on_info_star(player_uid, is_avatar)
+    else
+      self:_create_player_model_on_info_star(player_uid, is_avatar)
+      if not is_avatar then
+        self:create_moonlets_on_planet(player_uid)
+      end
     end
   end)
   return true
@@ -213,6 +255,10 @@ end
 
 function star_friend_social_module:_hide_previous_planet_for_request(previous_uid)
   CsFriendPlanetManagerUtil.PlanetATLSwitchOutCurrent()
+  if not is_null(self._player_entity_guid) then
+    EntityUtil.destroy_entity_by_guid(self._player_entity_guid)
+    self._player_entity_guid = nil
+  end
   local previous_planet = self._info_star_obj_tbl[previous_uid]
   if not_null(previous_planet) and previous_planet:IsValid() then
     previous_planet:SetActive(false)
@@ -239,9 +285,16 @@ function star_friend_social_module:_create_player_model_on_info_star(uid, is_ava
     EntityUtil.destroy_entity_by_guid(self._player_entity_guid)
     self._player_entity_guid = nil
   end
+  local request_id = self._star_detail_request_id
   local star_info = self._info_star_obj_tbl[uid]
   if star_info then
     CsFriendPlanetManagerUtil.GeneratePlayerEntityCallback(uid, star_info, self.is_far, function(entity)
+      if request_id ~= self._star_detail_request_id or self._info_friend_uid ~= uid then
+        if not is_null(entity) then
+          EntityUtil.destroy_entity_by_guid(entity.Guid)
+        end
+        return
+      end
       if not is_null(entity) then
         EventCenter.Broadcast(EventID.LuaRemoveBubblePage, nil)
         self._player_entity_guid = entity.Guid
@@ -356,11 +409,12 @@ function star_friend_social_module:exit_star_friend_info_page(do_clear)
 end
 
 function star_friend_social_module:clear_friend_info_scene()
+  self._star_detail_request_id = (self._star_detail_request_id or 0) + 1
   if not is_null(self._player_entity_guid) then
     EntityUtil.destroy_entity_by_guid(self._player_entity_guid)
     star_friend_social_module._player_entity_guid = nil
   end
-  if star_friend_social_module.cur_friend_uid > 0 then
+  if 0 < star_friend_social_module.cur_friend_uid then
     if self._info_star_obj_tbl[star_friend_social_module.cur_friend_uid] then
       self._info_star_obj_tbl[star_friend_social_module.cur_friend_uid]:DestroyAllImmediately()
     end
@@ -384,6 +438,10 @@ end
 
 function star_friend_social_module:to_star_player_camera()
   CsGameplayUtilitiesCameraUtil.PushStateAndSetTargetByTransform("PlayerStar", self._camera_player_target, self._camera_player_look)
+end
+
+function star_friend_social_module:to_star_player_left_camera()
+  CsGameplayUtilitiesCameraUtil.PushStateAndSetTargetByTransform("PlayerStarLeft", self._camera_player_target, self._camera_player_look)
 end
 
 function star_friend_social_module:to_moment_space_camera()
@@ -434,6 +492,7 @@ function star_friend_social_module:exit_star_friend_info_camera()
   CsGameplayUtilitiesCameraUtil.PopState("FriendStarChat")
   CsGameplayUtilitiesCameraUtil.PopState("FriendStar")
   CsGameplayUtilitiesCameraUtil.PopState("PlayerStar")
+  CsGameplayUtilitiesCameraUtil.PopState("PlayerStarLeft")
 end
 
 function star_friend_social_module:exit_star_moment_camera()
@@ -526,6 +585,14 @@ function star_friend_social_module:get_info_star_info(uid)
     return nil
   end
   return self._info_star_obj_tbl[uid or self._info_friend_uid]
+end
+
+function star_friend_social_module:try_get_info_star_sphere(uid)
+  local planet = self:get_info_star_info(uid)
+  if not (not is_null(planet) and planet:IsValid()) or is_null(planet.PlanetEntity) then
+    return false
+  end
+  return CsFriendPlanetManagerUtil.GetStaticPlanetSphereRadius(planet)
 end
 
 function star_friend_social_module:get_info_star_init_rotation()

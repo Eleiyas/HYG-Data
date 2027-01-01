@@ -93,13 +93,7 @@ function M:_refresh_prediction_text(target)
 end
 
 function M:_get_crop_growth_days(crop_tag)
-  local plant_cfg_table = ExcelDataUtil.get_table(typeof(BCropPlantCfg)) or {}
-  for _, plant_cfg in pairs(plant_cfg_table) do
-    if plant_cfg.name == crop_tag then
-      return plant_cfg.stageseedlingidlistLength or 0
-    end
-  end
-  return 0
+  return gelian_market_module:get_growth_days_by_tag(crop_tag)
 end
 
 function M:_refresh_rank_list(items)

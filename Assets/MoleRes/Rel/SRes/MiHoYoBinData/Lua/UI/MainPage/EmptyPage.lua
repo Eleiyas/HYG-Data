@@ -1,11 +1,36 @@
 local M = G.Class("EmptyPage", G.UIWindow)
 local base = G.UIWindow
+local FREE_LOOK_PLAYER_CTRL_CFG = {
+  ctrl_cfg = {
+    move = false,
+    camera = true,
+    ability = false
+  }
+}
 
 function M:init()
   base.init(self)
   self.config.prefab_path = "UI/MainPage/MainPage"
   self.config.type = EUIType.Page
   self._is_close = false
+end
+
+function M:set_extra_data(extra_data)
+  base.set_extra_data(self, extra_data)
+  local allow_free_look = type(extra_data) == "table" and extra_data.allow_free_look == true or extra_data == true
+  if allow_free_look then
+    self.config.player_ctrl_cfg = FREE_LOOK_PLAYER_CTRL_CFG
+  else
+    self.config.player_ctrl_cfg = nil
+  end
+  if self.is_active then
+    InputManagerIns:set_mouse_active(not allow_free_look)
+    if allow_free_look then
+      self:_exit_ui_state()
+    else
+      self:_enter_ui_state()
+    end
+  end
 end
 
 function M:on_create()

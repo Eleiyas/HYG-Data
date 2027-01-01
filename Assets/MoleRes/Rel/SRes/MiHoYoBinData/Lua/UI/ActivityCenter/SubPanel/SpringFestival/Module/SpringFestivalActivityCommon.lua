@@ -116,6 +116,7 @@ spring_festival_activity_module.tracking_source = {
 }
 spring_festival_activity_module.panel_class_path = "UI/ActivityCenter/SubPanel/SpringFestival/ActivitySpringFestivalPanel"
 spring_festival_activity_module.entry_card_class_path = "UI/ActivityCenter/SubPanel/SpringFestival/SpringFestivalEntryCard"
+spring_festival_activity_module.reward_panel_class_path = "UI/ActivityCenter/Common/CommonActivityReward"
 spring_festival_activity_module.page_entries = {
   {
     key = spring_festival_activity_module.page_key.embroidered,
@@ -149,7 +150,8 @@ spring_festival_activity_module.red_dot_slot = {
   seven_days_base = 3,
   lantern_base = 10,
   xieve_base = 15,
-  corner_base = 18
+  corner_base = 18,
+  enter_anim = 22
 }
 
 function spring_festival_activity_module:get_card_red_dot_slot(page_key)

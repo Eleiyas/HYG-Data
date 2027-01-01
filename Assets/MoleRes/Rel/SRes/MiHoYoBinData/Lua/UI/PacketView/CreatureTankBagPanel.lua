@@ -15,33 +15,37 @@ function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.LuaTakeFromToCreatureTankOrganisms, function(change_guid)
     self._remove_guid = change_guid
-    for i, v in ipairs(self._all_tab_infos) do
+    CsPacketModuleUtil.ClearTempStacks()
+    for i, _ in ipairs(self._all_tab_infos) do
       self:del_item_data(i, change_guid)
     end
-  end)
-  self:add_evt_listener(EventID.LuaChangePacket, function(change_data)
-    if self._is_close or self._remove_guid <= 0 then
-      return
-    end
-    CsPacketModuleUtil.ClearTempStacks()
-    local add_items = list_to_table(change_data.addItems)
-    local add_stack
-    for _, item in ipairs(add_items) do
-      add_stack = CsPacketModuleUtil.AddTempStack(item)
-      break
-    end
-    self:replace_item_data({add_stack})
-    self:refresh_cur_show_data()
-    self:set_select_item_index(1)
-    self._remove_guid = 0
   end)
 end
 
 function M:on_bag_change(change_stack_data)
-  if self._remove_guid > 0 then
+  base.on_bag_change(self, change_stack_data)
+  if self._remove_guid <= 0 then
     return
   end
-  base.on_bag_change(self, change_stack_data)
+  self._remove_guid = 0
+  local target_guid = 0
+  for _, stack in ipairs(list_to_table(change_stack_data.addStacks)) do
+    target_guid = stack.StackGuid
+    break
+  end
+  if target_guid <= 0 then
+    for stack, change_num in pairs(dic_to_table(change_stack_data.changeStacks)) do
+      if 0 < change_num then
+        target_guid = stack.StackGuid
+        break
+      end
+    end
+  end
+  local guid_indexes = self._tbl_item_data_guid_and_index[self.cur_tog_type]
+  local select_index = guid_indexes and guid_indexes[target_guid] or 0
+  if 0 < select_index then
+    self:_select_item(select_index, nil, true)
+  end
 end
 
 return M

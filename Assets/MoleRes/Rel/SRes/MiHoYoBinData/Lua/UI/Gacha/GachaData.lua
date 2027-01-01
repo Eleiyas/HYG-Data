@@ -14,7 +14,11 @@ function gacha_module:_init_data()
   self._is_in_draw_show = false
   self._is_request_draw = false
   self:_cancel_draw_show_timeout()
+  self:_cancel_request_draw_timeout()
   self:clear_cfg_cache()
+  gacha_module:release_draw_cutscenes()
+  self._draw_cutscenes_preloaded = false
+  self._pending_draw_context = nil
 end
 
 function gacha_module:set_cur_gacha_id(gacha_id)
@@ -80,7 +84,6 @@ function gacha_module:set_is_in_draw_show(is_in_draw_show)
     self._draw_show_timer = CsCoroutineManagerUtil.Invoke(GachaConst.draw_show_timeout, function()
       self._draw_show_timer = nil
       self:set_is_in_draw_show(false)
-      self:set_is_request_draw(false)
       Logger.LogWarning("[GachaData] draw show timeout")
     end)
   else
@@ -101,6 +104,22 @@ end
 
 function gacha_module:set_is_request_draw(is_request_draw)
   self._is_request_draw = is_request_draw
+  if is_request_draw then
+    self._request_draw_timer = CsCoroutineManagerUtil.Invoke(GachaConst.request_draw_timeout, function()
+      self._request_draw_timer = nil
+      self:set_is_request_draw(false)
+      Logger.LogWarning("[GachaData] request draw timeout")
+    end)
+  else
+    self:_cancel_request_draw_timeout()
+  end
+end
+
+function gacha_module:_cancel_request_draw_timeout()
+  if self._request_draw_timer ~= nil then
+    CsCoroutineManagerUtil.StopCoroutine(self._request_draw_timer)
+    self._request_draw_timer = nil
+  end
 end
 
 function gacha_module:is_request_draw()

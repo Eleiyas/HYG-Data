@@ -30,7 +30,6 @@ function M:refresh(index, set_cfg)
   end
   self._set_id = set_cfg.decalsetid
   UIUtil.set_text(self._txt_name, set_cfg.name)
-  self._tog_click:SetIsOnWithoutNotify(self._set_id == (self.holder._cur_pattern_set_id or 0))
 end
 
 return M

@@ -32,6 +32,9 @@ function M:on_create()
   self._expression_panel = self:add_panel(expression_panel_cls, self._expression_panel_obj)
   self._expression_panel:set_active(false)
   self:bind_callback(self._expression_btn, pack(self, M._on_press_expression))
+  if not is_null(self._joy_stick) then
+    self._joy_stick.uiCam = UIManagerInstance.ui_camera
+  end
 end
 
 function M:register_events()
@@ -108,7 +111,7 @@ function M:_on_shoot_end()
 end
 
 function M:_on_press_expression()
-  if GameplayUtilities_Avatar.UIValidateState(StateTags.Tags.state_system_reaction) == false then
+  if not Lua3CUtil.can_enter_function_entrance(FunctionEntranceType.ChatAction, false) then
     return
   end
   self._expression_panel:set_active(true)

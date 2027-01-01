@@ -52,6 +52,10 @@ function M:refresh(entry)
       self._item_panel:set_empty()
     end
   end
+  if not_null(self._state_group_quilty) and entry.PreviewItemId > 0 then
+    local quality = item_module:get_item_quality_by_id(entry.PreviewItemId)
+    self._state_group_quilty:SetState(quality)
+  end
   local state = RewardState.Locked
   if entry.IsTaken then
     state = RewardState.Claimed

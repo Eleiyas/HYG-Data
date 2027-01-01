@@ -138,7 +138,7 @@ function M:_on_cancel_btn_click()
 end
 
 function M:_send_connect_bf_request()
-  social_module:friend_relation_change_req(self.friend_data.uid, FriendRelationChangeType.FriendRelationBestApply)
+  social_module:bestie_relation_change_req(self.friend_data.uid, FriendRelationChangeType.FriendRelationBestApply)
 end
 
 function M:_do_count_down()

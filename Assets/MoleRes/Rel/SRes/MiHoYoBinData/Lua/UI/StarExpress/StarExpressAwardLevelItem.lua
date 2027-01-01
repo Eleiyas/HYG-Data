@@ -13,7 +13,8 @@ local unlock_state = {
 local award_state = {
   unclaimable = 0,
   claimable = 1,
-  claimed = 2
+  claimed = 2,
+  none = 3
 }
 
 function M:init()
@@ -23,6 +24,12 @@ end
 function M:on_create()
   base.on_create(self)
   self._describe_objs = {}
+  if self._obj_describe ~= nil then
+    local parent_trans = self._obj_describe.transform.parent
+    for i = 0, parent_trans.childCount - 1 do
+      table.insert(self._describe_objs, parent_trans:GetChild(i).gameObject)
+    end
+  end
   if self._btn ~= nil then
     self:bind_callback(self._btn, pack(self, M._on_btn_click))
   end
@@ -41,9 +48,6 @@ function M:refresh(cfg, cur_level, index, total)
   self._cur_level = cur_level or 0
   if self._txt_lv ~= nil then
     UIUtil.set_text(self._txt_lv, TextMapFormatUtil.FormatInteger(cfg.level or 0))
-  end
-  if self._txt_title ~= nil then
-    UIUtil.set_text_by_id(self._txt_title, cfg.titlename or "")
   end
   self:_refresh_describes(cfg)
   self:_refresh_reward(cfg)
@@ -71,7 +75,6 @@ function M:_refresh_describes(cfg)
       UIUtil.set_text_by_id(go, text_id)
     end
   end
-  self:_get_describe_obj(1)
   for i = #text_ids + 1, #self._describe_objs do
     UIUtil.set_active(self._describe_objs[i], false)
   end
@@ -95,7 +98,7 @@ function M:_get_describe_obj(index)
   if self._describe_objs[index] ~= nil then
     return self._describe_objs[index]
   end
-  local go = index == 1 and self._obj_describe or UIUtil.load_prefab_set_parent(self._obj_describe, self._obj_describe.transform.parent)
+  local go = index == 1 and self._obj_describe or UIUtil.load_prefab_set_parent(self._obj_describe, self._obj_describe.transform.parent, self._obj_describe.name)
   self._describe_objs[index] = go
   return go
 end
@@ -144,12 +147,12 @@ function M:_refresh_level_state()
     self._state_group_unlock:SetState(unlock)
   end
   local award
-  if unlock == unlock_state.locked then
+  if unlock ~= unlock_state.locked then
+    award = star_express_module:can_claim_rider_reward(level) and award_state.claimable or award_state.claimed
+  elseif 0 < star_express_module:get_rider_reward_item_id(self._cfg) then
     award = award_state.unclaimable
-  elseif star_express_module:can_claim_rider_reward(level) then
-    award = award_state.claimable
   else
-    award = award_state.claimed
+    award = award_state.none
   end
   self._can_claim = award == award_state.claimable
   if self._state_group_award ~= nil then

@@ -27,7 +27,7 @@ function M:set_data(achievement_data)
     UIUtil.set_image(self._img_badge, cfg.iconpath, self:get_load_proxy())
     UIUtil.set_text(self._txt_title, cfg.name)
     UIUtil.set_text(self._txt_desc, cfg.description)
-    local timestamp = os.date("%Y-%m-%d", achievement_data.Timestamp)
+    local timestamp = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(achievement_data.Timestamp):ToLocalTime())
     UIUtil.set_text(self._txt_time, timestamp)
   else
     UIUtil.set_image(self._img_badge_locked, cfg.unlockiconpath, self:get_load_proxy())

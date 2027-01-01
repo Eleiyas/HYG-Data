@@ -4,6 +4,7 @@ local base = G.HUDInfoBasePanel
 function M:init()
   base.init(self)
   self._area_type = hud_info_module.hud_area_type.achieve_area
+  self._main_page_gate = true
 end
 
 function M:register_events()
@@ -21,8 +22,15 @@ function M:_update_ui_queue()
       return
     end
     if state == hud_info_module.hud_ui_state.pending then
+      if not self:_is_main_page_gate_open() then
+        return
+      end
       ui_data:change_state(hud_info_module.hud_ui_state.preparing)
       self:_create_ui(ui_data, function(panel)
+        if ui_data:get_state() ~= hud_info_module.hud_ui_state.preparing then
+          self:remove_panel_async(panel)
+          return
+        end
         ui_data:change_state(hud_info_module.hud_ui_state.showing)
         ui_data:set_panel(panel)
       end)

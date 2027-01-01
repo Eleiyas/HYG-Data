@@ -18,8 +18,9 @@ function M:on_enable()
     self:_close_self()
     return
   end
-  self._player_name = self:get_extra_data()
+  self:_parse_tip_data(self:get_extra_data())
   UIUtil.set_text(self._txt_name, self._player_name or "")
+  self:_refresh_head_icon()
   self:start_close_timer(show_time, function(ui)
     ui:_close_self()
   end)
@@ -37,6 +38,23 @@ function M:register_events()
       self:_close_self()
     end
   end)
+end
+
+function M:_parse_tip_data(tip_data)
+  if type(tip_data) == "table" then
+    self._player_name = tip_data.name
+    self._avatar_id = tip_data.avatar_id or 0
+  else
+    self._player_name = tip_data
+    self._avatar_id = 0
+  end
+end
+
+function M:_refresh_head_icon()
+  if is_null(self._img_head) then
+    return
+  end
+  UIUtil.set_player_avatar(self._img_head, self._avatar_id, self:get_load_proxy())
 end
 
 function M:_close_self()

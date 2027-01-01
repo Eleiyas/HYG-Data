@@ -5,6 +5,7 @@ function M:init()
   base.init(self)
   self.config.prefab_path = "UI/MiTai/MiTaiCoBuildItemNumDialog"
   self.config.type = EUIType.Dialog
+  self._is_sending = false
 end
 
 function M:on_create()
@@ -33,8 +34,20 @@ function M:bind_callbacks()
     self._slider.value = self._cur_num - 1
   end)
   self:bind_callback(self._btn_yes, function()
-    CsMiTaiModuleUtil.TryDepositMaterial(self._order.GroudId, self._order.Id, self._mat_id, self._cur_num)
-    self:close_self()
+    if self._is_sending then
+      UIUtil.show_tips_by_text_id("RetFrequent")
+      return
+    end
+    self._is_sending = true
+    CsMiTaiModuleUtil.TryDepositMaterial(self._order.GroupId, self._order.Id, self._mat_id, self._cur_num, function(rsp)
+      if is_null(self.trans) or is_null(rsp) then
+        return
+      end
+      self._is_sending = false
+      if rsp.Retcode == 0 then
+        self:close_self()
+      end
+    end)
   end)
   self:bind_callback(self._slider, function(value)
     if self._cur_num == value then
@@ -65,6 +78,7 @@ function M:on_enable()
   if item_cfg then
     UIUtil.set_image(self._img_coin, item_cfg.icon, self:get_load_proxy())
   end
+  self._is_sending = false
 end
 
 return M

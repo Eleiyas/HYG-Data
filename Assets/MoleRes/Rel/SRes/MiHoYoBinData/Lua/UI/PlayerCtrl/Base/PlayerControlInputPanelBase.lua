@@ -114,6 +114,9 @@ function M:refresh_ui_ctrl_mode()
       if not element.is_active then
         element:set_active(true)
       end
+      if element.refresh then
+        element:refresh()
+      end
     end
   end
   self:inner_refresh()
@@ -242,6 +245,9 @@ end
 function M:_recycle_one_element(element)
   if not element or not element._pool_prefab_path then
     return
+  end
+  if element.on_pool_recycle then
+    element:on_pool_recycle()
   end
   if not_null(element._tutorial_marker_cache) then
     element._tutorial_marker_cache:ClearTutorialKey()

@@ -42,7 +42,7 @@ function M:refresh(group_goods, load_proxy, select_item_callback, page_id, tab_t
     self._ui_state_group_state_cell_bg_style:SetState(self._bg_style)
   end
   local cfg = group_goods.cfg
-  local title = cfg and cfg.tabname or ""
+  local title = group_goods.title or cfg and cfg.tabname or ""
   local show_title = title ~= nil and title ~= ""
   if not is_null(self._trans_title) then
     UIUtil.set_active(self._trans_title, show_title)
@@ -50,6 +50,7 @@ function M:refresh(group_goods, load_proxy, select_item_callback, page_id, tab_t
   if not is_null(self._txt_title) and show_title then
     UIUtil.set_text(self._txt_title, title)
   end
+  self:_refresh_help_btn(group_goods.introduction_id)
   local goods = group_goods.goods
   local tracking_data = tracking_module:get_track_data_by_track_type(tracking_module:get_manager_cur_track_type())
   local sort_keys = {}
@@ -58,6 +59,7 @@ function M:refresh(group_goods, load_proxy, select_item_callback, page_id, tab_t
     sort_keys[v] = {
       is_sold_out = CsShopModuleUtil.shopData:IsTVShopGoodsSoldOut(v),
       is_tracking = tracking_module:is_show_tracking_point_by_item_id(v.ItemConfigId, tracking_data) and true or false,
+      group_id = store_cfg and store_cfg.groupid or 0,
       index = store_cfg and store_cfg.index or 0
     }
   end
@@ -68,11 +70,19 @@ function M:refresh(group_goods, load_proxy, select_item_callback, page_id, tab_t
     if ka.is_tracking ~= kb.is_tracking then
       return ka.is_tracking
     end
+    if ka.group_id ~= kb.group_id then
+      return ka.group_id < kb.group_id
+    end
     return ka.index < kb.index
   end)
-  local cols = self:_get_columns_per_row()
-  local remainder = 0 < cols and #goods % cols or 0
-  local total_slots = remainder == 0 and #goods or #goods + cols - remainder
+  local total_slots
+  if page_id == -1 then
+    total_slots = math.max(#goods, tvshop_module:get_favorite_limit())
+  else
+    local cols = self:_get_columns_per_row()
+    local remainder = 0 < cols and #goods % cols or 0
+    total_slots = remainder == 0 and #goods or #goods + cols - remainder
+  end
   for i = 1, total_slots do
     if self._items[i] == nil then
       local extra_data = {}
@@ -96,6 +106,25 @@ function M:refresh(group_goods, load_proxy, select_item_callback, page_id, tab_t
   end
   for i = total_slots + 1, #self._items do
     self._items[i]:set_active(false)
+  end
+end
+
+function M:_refresh_help_btn(introduction_id)
+  if self._btn_help == nil and not is_null(self._txt_title) then
+    self._btn_help = UIUtil.find_button(self._txt_title, "Btn_Help_Dark_S")
+    if not_null(self._btn_help) then
+      self:bind_callback(self._btn_help, pack(self, M._on_click_help))
+    end
+  end
+  self._introduction_id = introduction_id
+  if not_null(self._btn_help) then
+    UIUtil.set_active(self._btn_help, 0 < (introduction_id or 0))
+  end
+end
+
+function M:_on_click_help()
+  if self._introduction_id ~= nil and self._introduction_id > 0 then
+    UIManagerInstance:open("UI/CommonUI/IntroductionDialog", self._introduction_id)
   end
 end
 

@@ -11,8 +11,11 @@ function M:init()
   self._post_items = {}
   self._item_instance_ids = {}
   self._on_reach_bottom_cb = nil
+  self._on_reach_top_cb = nil
   self._posts_provider = nil
   self._is_refreshing = false
+  self._pending_refresh = false
+  self._pending_reset_to_top = false
   self._cached_posts = nil
   self._cached_is_lua_table = false
   self._item_extra = {}
@@ -22,11 +25,15 @@ function M:on_create()
   base.on_create(self)
   if not_null(self._waterfall_scroller) then
     self._waterfall_scroller:RegisterReachBottomAction(pack(self, M._on_reach_bottom))
+    self._waterfall_scroller:RegisterReachTopAction(pack(self, M._on_reach_top))
   end
 end
 
 function M:on_enable()
   base.on_enable(self)
+  if self._pending_refresh then
+    self:refresh_list()
+  end
 end
 
 function M:on_disable()
@@ -37,6 +44,7 @@ function M:on_destroy()
   base.on_destroy(self)
   if not_null(self._waterfall_scroller) then
     self._waterfall_scroller:UnregisterReachBottomAction()
+    self._waterfall_scroller:UnregisterReachTopAction()
   end
 end
 
@@ -52,10 +60,19 @@ function M:set_on_reach_bottom(callback)
   self._on_reach_bottom_cb = callback
 end
 
+function M:set_on_reach_top(callback)
+  self._on_reach_top_cb = callback
+end
+
 function M:refresh_list()
   if not self._posts_provider then
     return
   end
+  if not self.is_active then
+    self._pending_refresh = true
+    return
+  end
+  self._pending_refresh = false
   if self._is_refreshing then
     return
   end
@@ -78,6 +95,8 @@ function M:refresh_list()
     post_count = posts.Count
   end
   local source_changed = self._posts_inited and posts ~= prev_posts
+  local reset_to_top = self._pending_reset_to_top
+  self._pending_reset_to_top = false
   if not self._posts_inited then
     if post_count == 0 then
       if not_null(self._empty_group) then
@@ -90,7 +109,7 @@ function M:refresh_list()
     self._item_instance_ids = {}
     self._waterfall_scroller:Init(pack(self, M._refresh_post_item), post_count)
     self._posts_inited = true
-  elseif source_changed then
+  elseif source_changed or reset_to_top then
     self._waterfall_scroller:Init(pack(self, M._refresh_post_item), post_count)
   else
     local current_count = self._waterfall_scroller.ItemCount
@@ -119,15 +138,42 @@ function M:reset()
   end
 end
 
-function M:insert_item_at_top()
-  if self._posts_inited and not_null(self._waterfall_scroller) then
-    self._waterfall_scroller:InsertItem(0)
+function M:insert_item_at_top(post_id)
+  if not self._posts_inited or is_null(self._waterfall_scroller) or not self._posts_provider then
+    return
   end
+  local posts, is_lua_table = self._posts_provider()
+  local first_post
+  local post_count = 0
+  if not_null(posts) then
+    post_count = is_lua_table and #posts or posts.Count
+    if 0 < post_count then
+      first_post = is_lua_table and posts[1] or posts[0]
+    end
+  end
+  local is_new_top = posts == self._cached_posts and not_null(first_post) and first_post.PostId == post_id
+  if not is_new_top then
+    self:refresh_list()
+    return
+  end
+  if self.is_active and not self._is_refreshing and post_count == self._waterfall_scroller.ItemCount + 1 then
+    self._waterfall_scroller:InsertItem(0)
+    self._waterfall_scroller:MoveTo(0)
+    return
+  end
+  self._pending_reset_to_top = true
+  self:refresh_list()
 end
 
 function M:_on_reach_bottom()
   if self._on_reach_bottom_cb then
     self._on_reach_bottom_cb()
+  end
+end
+
+function M:_on_reach_top()
+  if self._on_reach_top_cb then
+    self._on_reach_top_cb()
   end
 end
 

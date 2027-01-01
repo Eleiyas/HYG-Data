@@ -1,6 +1,34 @@
 local M = G.Class("ReportPage", G.UIWindow)
 local base = G.UIWindow
 
+local function _sort_report_cfgs_by_display_order(list, display_order)
+  if display_order == nil then
+    return list
+  end
+  local order_index = {}
+  for i, id in ipairs(display_order) do
+    order_index[id] = i
+  end
+  local sorted = {}
+  for _, item in ipairs(list) do
+    table.insert(sorted, item)
+  end
+  table.sort(sorted, function(a, b)
+    local ia = order_index[a.id]
+    local ib = order_index[b.id]
+    if ia ~= nil and ib ~= nil then
+      return ia < ib
+    elseif ia ~= nil then
+      return true
+    elseif ib ~= nil then
+      return false
+    else
+      return a.id < b.id
+    end
+  end)
+  return sorted
+end
+
 function M:init()
   base.init(self)
   self.config.prefab_path = "UI/Report/ReportPage"
@@ -81,28 +109,34 @@ function M:_init_ui()
   for group_id, report_group_cfg in ipairs(cfgs) do
     local toggle_data = self._toggle_panel_data[group_id]
     if toggle_data ~= nil then
-      local report_cfgs = dic_to_table(report_group_cfg)
-      for report_id, report_cfg in pairs(report_cfgs) do
+      local report_cfgs = dic_to_list_table(report_group_cfg)
+      if group_id == report_module.type_group then
+        report_cfgs = _sort_report_cfgs_by_display_order(report_cfgs, report_module.type_display_order)
+      end
+      for _, report_cfg in ipairs(report_cfgs) do
+        local report_id = report_cfg.id
         if report_cfg.show == 1 then
-          local go = UIUtil.load_prefab_set_parent(toggle_data.go_toggle, toggle_data.parent_trans)
-          local panel = self:add_panel(toggle_data.class_name, go, {
-            group_id = group_id,
-            report_id = report_id,
-            report_data = report_cfg
-          })
-          panel:refresh_view()
-          self:bind_callback(panel:get_toggle(), function(is_on)
-            if is_on then
-              if group_id == report_module.type_group then
-                report_module:set_report_type(report_id)
-                self._btn_next_step.interactable = true
-              elseif group_id == report_module.reason_group then
-                report_module:set_report_reason(report_id)
-                self._btn_confirm_report.interactable = true
+          do
+            local go = UIUtil.load_prefab_set_parent(toggle_data.go_toggle, toggle_data.parent_trans)
+            local panel = self:add_panel(toggle_data.class_name, go, {
+              group_id = group_id,
+              report_id = report_id,
+              report_data = report_cfg
+            })
+            panel:refresh_view()
+            self:bind_callback(panel:get_toggle(), function(is_on)
+              if is_on then
+                if group_id == report_module.type_group then
+                  report_module:set_report_type(report_id)
+                  self._btn_next_step.interactable = true
+                elseif group_id == report_module.reason_group then
+                  report_module:set_report_reason(report_id)
+                  self._btn_confirm_report.interactable = true
+                end
               end
-            end
-          end)
-          toggle_data.loaded_panel[report_id] = panel
+            end)
+            toggle_data.loaded_panel[report_id] = panel
+          end
         end
       end
     end

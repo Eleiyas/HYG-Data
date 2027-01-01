@@ -9,6 +9,7 @@ lua_module_mgr:require("Chat/ChatUI")
 
 function chat_module:init()
   self._events = nil
+  self._room_npc_language = nil
   chat_module:init_auto_translation()
   chat_module:add_event()
   chat_module:reset_server_data()
@@ -38,6 +39,7 @@ function chat_module:reset_server_data()
   self._cur_chat_uid = -1
   self._sys_hint_queue = nil
   self._is_show_sys_tips = false
+  self._sys_hint_avatar_cache = nil
   self._latest_channel_chat_record = nil
 end
 

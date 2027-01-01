@@ -210,7 +210,9 @@ function M:_rebuild_recipe_lists()
       local need_chef_lv = not is_null(recipe_cfg) and (recipe_cfg.cheflevel or 0) or 0
       is_learned = server_data.IsLearned
       chef_level_unlocked = is_learned or need_chef_lv <= 0 or chef_level >= need_chef_lv
-      can_make = chef_level_unlocked and cooking_module:cook_recipe_is_can_make(server_data.Id) and is_learned
+      local need_cookware_id = CsGameplayUtilitiesCookUtil.GetCookWareCfgIdByRecipeId(server_data.Id) or 0
+      local cookware_unlocked = need_cookware_id <= 0 or cooking_module:cookware_is_unlock(need_cookware_id)
+      can_make = chef_level_unlocked and cookware_unlocked and cooking_module:cook_recipe_is_can_make(server_data.Id) and is_learned
       is_order = table.contains(all_accepted_ids, recipe_cfg.itemid)
       if is_order then
         self._category_has_order[category_cfg.id] = true
@@ -232,11 +234,15 @@ function M:_rebuild_recipe_lists()
       end
       if not chef_level_unlocked then
         sort_id = 0
+      elseif not cookware_unlocked then
+        sort_id = 1
       end
       table.insert(recipe_list, {
         id = server_data.Id,
         server_data = server_data,
         chef_level_unlocked = chef_level_unlocked,
+        cookware_unlocked = cookware_unlocked,
+        cookware_id = need_cookware_id,
         can_make = can_make,
         is_learned = is_learned,
         is_order = is_order,

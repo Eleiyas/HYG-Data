@@ -21,6 +21,37 @@ function M:on_enable()
   self:_refresh_ui()
 end
 
+function M:enter_anim_call_back()
+  base.enter_anim_call_back(self)
+  self._wheel_panel:sync_rotation_to_number()
+end
+
+function M:_skip_enter_anim()
+  if not self._is_play_anim then
+    return
+  end
+  if is_null(self.binder) or is_null(self.binder._uiAnimationHelper) then
+    return
+  end
+  local animas = self.binder._uiAnimationHelper.allAnimas
+  if not is_null(animas) then
+    for i = 0, animas.Count - 1 do
+      local variant = animas[i]
+      if variant ~= nil and variant:IsPlaying() and not is_null(variant.animation) and string.is_valid(variant.clipName) then
+        local clip = variant.animation:GetClip(variant.clipName)
+        if not is_null(clip) then
+          local sample_time = clip.length
+          if 0 < sample_time then
+            sample_time = sample_time - 1.0E-4
+          end
+          clip:SampleAnimation(variant.animation.gameObject, sample_time)
+        end
+      end
+    end
+  end
+  self:stop_playing_anim(true)
+end
+
 function M:on_disable()
   base.on_disable(self)
 end
@@ -49,6 +80,11 @@ function M:_add_ui_listener()
   self:bind_callback(self._btn_coin, pack(self, M._on_btn_coin_click))
 end
 
+function M:close_self()
+  self:stop_playing_anim(true)
+  base.close_self(self)
+end
+
 function M:_init_panels()
   self._coin_bag_panel = self:add_panel("UI/FortuneWheel/FortuneWheelChoose/FortuneWheelCoinItem", self._trans_coin_bag)
   self._coin_need_panel = self:add_panel("UI/FortuneWheel/FortuneWheelChoose/FortuneWheelCoinItem", self._trans_coin_need)
@@ -56,6 +92,7 @@ function M:_init_panels()
   self._multi_panel:set_value_changed_callback(pack(self, M._on_multiplier_changed))
   self._wheel_panel = self:add_panel("UI/FortuneWheel/FortuneWheelChoose/FortuneWheelPanel", self._trans_wheel)
   self._wheel_panel:set_number_changed_callback(pack(self, M._on_number_changed))
+  self._wheel_panel:set_before_interact_callback(pack(self, M._skip_enter_anim))
   self._wheel_panel:set_drag_enabled(true)
   self._wheel_panel:set_number(1)
   self._wheel_panel:set_arrow_default()

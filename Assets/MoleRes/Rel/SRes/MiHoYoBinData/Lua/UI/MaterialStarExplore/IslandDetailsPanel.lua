@@ -1,6 +1,20 @@
 local M = G.Class("IslandDetailsPanel", G.UIWindow)
 local base = G.UIWindow
 local item_v2_cls = item_module.item_v2_panel_cls_name
+local coin_item_view_cls = common_ui_module.common_coin_item_view_cls
+local BATTERY_ITEM_ID = 30200
+local ISLAND_DEFAULT_ICON = "UISprite/Load/MaterialStar/Icon_MaterialStar_StarCoin.png"
+
+local function _get_island_icon(star_cfg, is_visit)
+  if star_cfg == nil or is_visit == false then
+    return ISLAND_DEFAULT_ICON
+  end
+  local icon_cfg = ExcelDataUtil.get_value(typeof(BStarIslandIconCfg), star_cfg.radartrackingtypeid)
+  if icon_cfg ~= nil and string.is_valid(icon_cfg.icon) then
+    return icon_cfg.icon
+  end
+  return ISLAND_DEFAULT_ICON
+end
 
 local function _split_id_str(raw)
   local ids = {}
@@ -29,11 +43,20 @@ function M:on_create()
   self._specialty_item_entries = {}
   UIUtil.set_active(self._obj_item_biology, false)
   UIUtil.set_active(self._obj_item_specialty, false)
+  self._coin_view = self:add_panel(coin_item_view_cls, self._obj_coin_item, {coin_id = BATTERY_ITEM_ID})
 end
 
 function M:on_open()
   base.on_open(self)
   self:_refresh_view(self:get_extra_data())
+end
+
+function M:set_data(data)
+  self:set_extra_data(data)
+  if is_null(self.trans) then
+    return
+  end
+  self:_refresh_view(data)
 end
 
 function M:on_enable()
@@ -59,6 +82,7 @@ function M:_refresh_view(data)
   if not is_null(islandshotcut) then
     UIUtil.set_image(self._img_island_shotcut, islandshotcut, self:get_load_proxy())
   end
+  UIUtil.set_image(self._img_icon, _get_island_icon(cfg, self._data.isVisit), self:get_load_proxy())
   if cfg ~= nil and cfg.displaybiologyicon ~= nil then
     local biology_ids = _split_id_str(cfg.displaybiologyicon)
     self:_refresh_item_group(biology_ids, self._obj_item_biology, self._biology_item_entries)
@@ -77,10 +101,21 @@ function M:_refresh_view(data)
   UIUtil.set_text(self._txt_star_num, tostring(cur_collection) .. "/" .. tostring(total_collection))
   local id_cfg = ExcelDataUtil.get_value(typeof(BIdCfg), 10504)
   UIUtil.set_text(self._txt_star_name, id_cfg and id_cfg.name or "")
+  if not is_null(self._ui_state_ismap) then
+    self._ui_state_ismap:SetState(self._data.isFromMap and 1 or 0)
+  end
+  if not is_null(self._ui_state_currlayer) then
+    self._ui_state_currlayer:SetState(self._data.isCurLayer == false and 1 or 0)
+  end
   UIUtil.set_text_by_id(self._txt_biology, "UI_StarSea_Creature")
   UIUtil.set_text_by_id(self._txt_specialty, "UI_StarSea_Product")
   UIUtil.set_text_by_id(self._txt_goto_island, "UI_StarSea_IsletLanding")
-  if back_bag_module:get_item_num(30200) == 0 then
+  local battery_num = back_bag_module:get_coin_or_item_num(BATTERY_ITEM_ID)
+  if self._coin_view ~= nil then
+    self._coin_view:refresh()
+  end
+  UIUtil.set_text(self._txt_batterynum, "1")
+  if battery_num == 0 then
     UIUtil.set_text_color(self._txt_batterynum, "#ea7354")
   else
     UIUtil.set_text_color(self._txt_batterynum, "#5a4632")

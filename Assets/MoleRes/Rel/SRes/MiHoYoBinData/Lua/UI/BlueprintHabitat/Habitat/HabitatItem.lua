@@ -35,22 +35,37 @@ function M:register_events()
   base.register_events(self)
 end
 
-function M:refresh(habitat_id)
+function M:refresh(habitat_id, session_new_ids)
   if habitat_id == nil or habitat_id == 0 then
-    self:set_active(false)
-    return
+    self._habitat_id = 0
+    if not_null(self._tutorial_marker) then
+      self._tutorial_marker:DeactiveDynamicTutorialKey()
+    end
+    blueprint_habitat_module:set_list_item_empty_state(self._obj_none, self._obj_get, true)
+    return false
   end
   self._habitat_id = habitat_id
   local ui_cfg = blueprint_habitat_module:get_habitat_ui_cfg(self._habitat_id)
   local ok_logic, logic_cfg = CsHabitatModuleUtil.TryGetHabitatCfg(self._habitat_id)
   if not ok_logic or ui_cfg == nil then
-    return
+    if not_null(self._tutorial_marker) then
+      self._tutorial_marker:DeactiveDynamicTutorialKey()
+    end
+    blueprint_habitat_module:set_list_item_empty_state(self._obj_none, self._obj_get, true)
+    return false
   end
-  self:set_active(true)
+  blueprint_habitat_module:set_list_item_empty_state(self._obj_none, self._obj_get, false)
+  if not_null(self._tutorial_marker) then
+    if self._habitat_id == 1001 then
+      self._tutorial_marker:ActiveDynamicTutorialKey(TutorialUIKey.Blueprint_HabitatItem)
+    else
+      self._tutorial_marker:DeactiveDynamicTutorialKey()
+    end
+  end
   self:_refresh_info(ui_cfg)
   self:_refresh_npc(logic_cfg)
   self:_refresh_stars(logic_cfg)
-  self:_refresh_red_point()
+  return self:_refresh_red_point(session_new_ids)
 end
 
 function M:_refresh_info(ui_cfg)
@@ -98,22 +113,28 @@ function M:_refresh_stars(logic_cfg)
   end
 end
 
-function M:_refresh_red_point()
+function M:_refresh_red_point(session_new_ids)
   if self._habitat_id == 0 then
     self._red_point:ShowRedPoint(RedPointType.None)
-    return
+    return false
   end
   local red_state = RedPointType.None
+  local is_new_recorded = false
   if blueprint_habitat_module:has_habitat_ever_been_restored(self._habitat_id) and not blueprint_habitat_module:is_habitat_reward_claimed(self._habitat_id) then
     red_state = RedPointType.GiftRP
   end
   if not blueprint_habitat_module:is_habitat_unlock_recorded(self._habitat_id) then
     blueprint_habitat_module:record_habitat_unlock(self._habitat_id)
-    if red_state == RedPointType.None then
-      red_state = RedPointType.NewRp
+    is_new_recorded = true
+    if session_new_ids ~= nil then
+      session_new_ids[self._habitat_id] = true
     end
   end
+  if red_state == RedPointType.None and (is_new_recorded or session_new_ids and session_new_ids[self._habitat_id]) then
+    red_state = RedPointType.NewRp
+  end
   self._red_point:ShowRedPoint(red_state)
+  return is_new_recorded
 end
 
 function M:get_btn()

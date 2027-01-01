@@ -113,7 +113,7 @@ function M:_on_refuse()
     return
   end
   self._is_close = true
-  social_module:friend_relation_change_req(self._friend_data.uid, FriendRelationChangeType.FriendRelationBestReject)
+  social_module:bestie_relation_change_req(self._friend_data.uid, FriendRelationChangeType.FriendRelationBestReject)
   if self._dt_mask_amount then
     self._dt_mask_amount:Kill()
     self._dt_mask_amount = nil
@@ -128,7 +128,7 @@ function M:_on_agree()
   if GameplayUtilities_Avatar.IsLocalPlayerInBestFriendBoating() then
     self._is_close = true
     UIUtil.show_tips_by_text_id("BEST_FRIEND_RITUAL_JOIN_BLOCKED")
-    social_module:friend_relation_change_req(self._friend_data.uid, FriendRelationChangeType.FriendRelationBestRejectByBusy)
+    social_module:bestie_relation_change_req(self._friend_data.uid, FriendRelationChangeType.FriendRelationBestRejectByBusy)
     if self._dt_mask_amount then
       self._dt_mask_amount:Kill()
       self._dt_mask_amount = nil
@@ -156,14 +156,14 @@ function M:_on_agree()
     local function on_proceed()
       if GameplayUtilities_Avatar.IsLocalPlayerInBestFriendBoating() then
         UIUtil.show_tips_by_text_id("BEST_FRIEND_RITUAL_JOIN_BLOCKED")
-        social_module:friend_relation_change_req(friend_uid, FriendRelationChangeType.FriendRelationBestRejectByBusy)
+        social_module:bestie_relation_change_req(friend_uid, FriendRelationChangeType.FriendRelationBestRejectByBusy)
         return
       end
-      social_module:friend_relation_change_req(friend_uid, FriendRelationChangeType.FriendRelationBestAccept)
+      social_module:bestie_relation_change_req(friend_uid, FriendRelationChangeType.FriendRelationBestAccept)
     end
     
     local function on_cancel()
-      social_module:friend_relation_change_req(friend_uid, FriendRelationChangeType.FriendRelationBestReject)
+      social_module:bestie_relation_change_req(friend_uid, FriendRelationChangeType.FriendRelationBestReject)
     end
     
     if not CsGameplayUtilitiesCommonUtil.TryInterceptBeforeSceneChange(on_proceed, on_cancel) then
@@ -184,7 +184,7 @@ function M:_on_agree()
       else
         token.active = false
         self._agree_resolve_token = nil
-        social_module:friend_relation_change_req(friend_uid, FriendRelationChangeType.FriendRelationBestReject)
+        social_module:bestie_relation_change_req(friend_uid, FriendRelationChangeType.FriendRelationBestReject)
       end
       self:close_self()
     end)
@@ -202,7 +202,7 @@ function M:_time_out()
   if self._extra_data.npc_id and self._extra_data.timeout_callback then
     self._extra_data.timeout_callback()
   end
-  social_module:friend_relation_change_req(self._friend_data.uid, FriendRelationChangeType.FriendRelationBestReject)
+  social_module:bestie_relation_change_req(self._friend_data.uid, FriendRelationChangeType.FriendRelationBestReject)
 end
 
 return M

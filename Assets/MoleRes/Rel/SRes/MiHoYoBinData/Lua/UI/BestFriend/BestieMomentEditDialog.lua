@@ -18,6 +18,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_btn_listener()
   self._moment_picture = self:add_panel(bestie_edit_pic_cls, self._trans_common_picture_socia)
 end
@@ -155,9 +156,15 @@ function M:_delete_moment()
     UIUtil.show_tips_by_text_id("BEST_FRIEND_MOMENT_CAN_NOT_DELETE")
     return
   end
+  if social_module:try_block_bestie_with_tip() then
+    return
+  end
   local popup = UIUtil.get_confirm_popup()
   popup:set_texts(UIUtil.get_text_by_id("Photo_Delete_Check2"), UIUtil.get_text_by_id("Photo_Delete_Check4"), UIUtil.get_text_by_id("Photo_Delete_Check3"), UIUtil.get_text_by_id("Photo_Delete_Check1"))
   popup:set_callbacks(function()
+    if social_module:try_block_bestie_with_tip() then
+      return
+    end
     CsSocialModuleUtil.SendFriendDeleteMomentReq(self._from_uid, cur_moment.MomentGuid)
   end)
   popup:show()
@@ -202,8 +209,7 @@ function M:_on_click_save_btn()
 end
 
 function M:_on_click_comment_btn()
-  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseBestieComment) then
-    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  if social_module:try_block_bestie_comment_with_tip() then
     return
   end
   local edit_data = {
@@ -218,8 +224,7 @@ function M:_on_click_comment_btn()
 end
 
 function M:_confirm_comment(comment_str)
-  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseBestieComment) then
-    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  if social_module:try_block_bestie_comment_with_tip() then
     return
   end
   if not string.is_valid(comment_str) then

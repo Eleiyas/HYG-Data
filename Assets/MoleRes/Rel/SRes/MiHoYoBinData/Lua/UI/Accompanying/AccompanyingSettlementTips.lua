@@ -14,8 +14,15 @@ function M:on_enable()
   self:_refresh_view(bonus_num)
 end
 
+function M:on_disable()
+  base.on_disable(self)
+  accompanying_module:clear_foot_step_opened()
+end
+
 function M:_refresh_view(bonus_num)
-  UIUtil.set_text(self._txt_num, string.format("+%d", bonus_num))
+  local is_open = accompanying_module:get_is_foot_step_opened()
+  self._ui_state_group_text:SetState(is_open and 1 or 0)
+  UIUtil.set_text(self._txt_num, string.format("+%d", bonus_num or 0))
   self:_arm_close_timer(AccompanyingConst.settlement_close_duration)
 end
 

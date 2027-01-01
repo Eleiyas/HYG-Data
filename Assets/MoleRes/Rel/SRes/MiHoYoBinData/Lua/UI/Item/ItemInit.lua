@@ -30,6 +30,7 @@ function item_module:reset_server_data()
   self:_clear_pending_make()
   self._item_num_data = nil
   self._diy_anim_action_fun = nil
+  self:clear_item_owned_states()
   self._item_tips_show_num = 0
 end
 

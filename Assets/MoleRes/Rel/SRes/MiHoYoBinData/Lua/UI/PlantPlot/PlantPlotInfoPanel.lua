@@ -132,13 +132,12 @@ function M:_refresh_tips(data)
 end
 
 function M:_refresh_max_crop_num()
-  if GameSceneUtility.GetCurrentSceneId() ~= 2 then
+  if GameSceneUtility.GetCurrentSceneId() ~= 2 or not player_module:is_local_player_scene_owner() then
     UIUtil.set_active(self._txt_max_crop_num, false)
     return
   end
   UIUtil.set_active(self._txt_max_crop_num, true)
-  local max_crop_num = CsWorldInfoLuaBridgeUtil.GetMaxCropNum()
-  UIUtil.set_text_by_id(self._txt_max_crop_num, "CropManagement_PlantMax_Num", tostring(max_crop_num))
+  UIUtil.set_text_by_id(self._txt_max_crop_num, "CropManagement_PlantMax_Num", tostring(CsWorldInfoLuaBridgeUtil.GetCurCropNum()) .. "/" .. tostring(CsWorldInfoLuaBridgeUtil.GetMaxCropNum()))
 end
 
 function M:on_disable()

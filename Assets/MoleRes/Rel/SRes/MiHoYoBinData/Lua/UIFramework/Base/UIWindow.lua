@@ -38,7 +38,8 @@ function M:__ctor()
     input_action_cfg = {use_penetrating_actions = false, penetrating_actions = nil},
     ability_name = "",
     auto_ability = true,
-    wait_previous_window_hide_until_show = false
+    wait_previous_window_hide_until_show = false,
+    enable_ui_state = nil
   }
   self.full_class_name = nil
   self.full_class_name_hash = nil
@@ -53,6 +54,9 @@ function M:__ctor()
   self._page_audio = nil
   self._bgm_handle = 0
   self._mask_info = UIManagerInstance:get_mask_instance()
+  self._ui_state_entered = false
+  self._ui_state_tag = nil
+  self._is_prepare_failed = false
 end
 
 function M:on_prepare()
@@ -69,6 +73,10 @@ function M:on_prepare()
 end
 
 function M:on_release()
+  if self._ui_state_entered then
+    Logger.LogWarning(string.format("[UIState] %s 释放时仍持有 UI 状态(未经过 UIManager 关闭), 在 on_release 兜底 exit", self.class_name))
+    self:_exit_ui_state()
+  end
   base.on_release(self)
   collectgarbage("collect")
 end
@@ -105,6 +113,7 @@ function M:on_enable()
     self._mask_info:clear_mask_texture()
   end
   CsUIUtil.OnOpenLuaUI(self.class_name, true)
+  self:refresh_ui_state()
   self:play_open_sfx()
   if self.config.type == EUIType.Page or self.config.type == EUIType.Tip then
     self:_set_audio_page_style()
@@ -115,11 +124,9 @@ function M:on_enable()
   if ApplicationUtil.IsEnableGM() and self.full_class_name_hash then
     lua_event_module:send_event(lua_event_module.event_type.on_page_enable, self.full_class_name, self.full_class_name_hash)
   end
-  CsCoroutineManagerUtil.InvokeNextFrame(function()
-    if not CsTutorialManagerUtil.IsNull() and self.full_class_name_hash then
-      CsTutorialManagerUtil.TriggerTrackingPointWithIntParam(TutorialTrackingPoint.PageOpen_AllPageOpen, self.full_class_name_hash)
-    end
-  end)
+  if not CsTutorialManagerUtil.IsNull() and self.full_class_name_hash then
+    CsTutorialManagerUtil.TriggerPageOpenTrackingNextFrame(self.full_class_name_hash)
+  end
 end
 
 function M:enter_anim_call_back()
@@ -264,6 +271,7 @@ function M:on_disable()
   base.on_disable(self)
   self:_exit_ui_scene()
   CsUIUtil.OnOpenLuaUI(self.class_name, false)
+  self:refresh_ui_state()
   if self.config.input_lock_type ~= input_lock_type.none then
     InputManagerIns:unlock_3C(self)
   end
@@ -426,12 +434,68 @@ end
 function M:clear_on_relogin()
 end
 
-function M:can_start_ability()
-  if string.is_valid(self.config.ability_name) then
-    return EntityUtil.can_activate_ui_ability(self.config.ability_name)
-  else
+function M:is_ui_state_enabled()
+  local enable = self.config.enable_ui_state
+  if enable ~= nil then
+    return enable == true
+  end
+  local ui_type = self.config.type
+  if ui_type ~= EUIType.Page and ui_type ~= EUIType.Dialog then
     return false
   end
+  return self.config.player_ctrl_cfg == nil
+end
+
+function M:is_ui_state_entered()
+  return self._ui_state_entered == true
+end
+
+function M:refresh_ui_state()
+  local need_ui_state = not self._is_prepare_failed and UIManagerInstance:is_show_by_guid(self.guid) ~= nil and self:is_ui_state_enabled()
+  if need_ui_state then
+    self:_enter_ui_state()
+  else
+    self:_exit_ui_state()
+  end
+end
+
+function M:_enter_ui_state()
+  if self._ui_state_entered then
+    return
+  end
+  if not self:is_ui_state_enabled() then
+    return
+  end
+  local cfg_tag = Lua3CUtil.get_ui_state_tag_by_window(self.class_name)
+  local used_tag = Lua3CUtil.enter_ui_state(self.class_name, cfg_tag)
+  if used_tag ~= nil then
+    self._ui_state_entered = true
+    self._ui_state_tag = used_tag
+  end
+end
+
+function M:_exit_ui_state()
+  if not self._ui_state_entered then
+    return
+  end
+  local used_tag = self._ui_state_tag
+  self._ui_state_entered = false
+  self._ui_state_tag = nil
+  Lua3CUtil.exit_ui_state(self.class_name, used_tag)
+end
+
+function M:on_prepare_failed(path)
+  base.on_prepare_failed(self, path)
+  self._is_prepare_failed = true
+  Logger.LogWarning(string.format("[UIState] %s 准备阶段加载失败(%s), 释放 UI 状态标记和 3C 锁", self.class_name, tostring(path)))
+  self:_exit_ui_state()
+  if self.config.input_lock_type ~= input_lock_type.none then
+    InputManagerIns:unlock_3C(self)
+  end
+end
+
+function M:can_start_ability()
+  return string.is_valid(self.config.ability_name)
 end
 
 function M:start_ability()

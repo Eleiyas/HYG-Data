@@ -3,7 +3,8 @@ world_editor_module = world_editor_module or {}
 function world_editor_module:add_event()
   world_editor_module:remove_event()
   self._events = {
-    [EventID.OnWorldTempCloseVisitFailed] = pack(self, world_editor_module._on_world_temp_close_visit_failed)
+    [EventID.OnWorldTempCloseVisitFailed] = pack(self, world_editor_module._on_world_temp_close_visit_failed),
+    [EventID.WorldEdit.Common.OnExitRuntimeEditModeSuccess] = pack(self, world_editor_module._on_exit_runtime_edit_mode_success)
   }
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
@@ -37,6 +38,7 @@ function world_editor_module:_on_world_temp_close_count_down()
   end
   self._wait_for_temp_close_count_down = false
   if CsPlayerVisitModuleUtil.GetWorldTempCloseVisitReason() ~= player_visit_module.world_temp_close_visit_reason.island_edit and CsPlayerVisitModuleUtil.GetWorldTempCloseVisitReason() ~= player_visit_module.world_temp_close_visit_reason.room_edit and CsPlayerVisitModuleUtil.GetWorldTempCloseVisitReason() ~= player_visit_module.world_temp_close_visit_reason.npc_room_edit then
+    self:unlock_enter_input()
     return
   end
   world_editor_module:process_enter_world_editor()
@@ -52,6 +54,7 @@ function world_editor_module:_on_world_temp_close_visit_failed()
   end
   self._wait_for_temp_close_count_down = false
   self:set_pending_miyouzhu_order_entry(false)
+  self:unlock_enter_input()
 end
 
 return world_editor_module or {}

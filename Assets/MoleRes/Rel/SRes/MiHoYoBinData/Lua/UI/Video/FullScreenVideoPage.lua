@@ -15,6 +15,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_btn_listener()
   self._pack_close = pack(self, M._close_page)
 end
@@ -31,7 +32,7 @@ function M:on_enable()
     UIUtil.set_active(self._skip_btn, false)
     UIUtil.set_image_color(self._bg_black, self._cur_task.maskColor)
     self._cur_task.screenImage = self._player_image
-    self._cur_task.pageRoot = self.game_obj
+    self._cur_task.pageRoot = self._content
     self._cur_task.subtitlesText = self._subtitles
     self._on_close_action = self._cur_task.onClose
     if self._cur_task.onClose == self._pack_close then

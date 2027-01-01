@@ -19,21 +19,24 @@ function M:_reset_drag()
   self._drag_dis = 0
 end
 
-function M:show_by_suit_id(suit_id, style_color_list, sync_player, is_create_preview)
+function M:show_by_suit_id(suit_id, style_color_list, sync_player, is_create_preview, is_hide_cloth)
   local mapping = LocalDataUtil.get_value(typeof(CS.miHoYo.HYG.ExcelData.SetIdToOutfitIdMappingCfg), suit_id)
   if is_null(mapping) then
     return
   end
   local cloth_ids = list_to_table(mapping.outfitIdList)
-  self:show_by_cloth_ids(cloth_ids, style_color_list, sync_player, is_create_preview)
+  self:show_by_cloth_ids(cloth_ids, style_color_list, sync_player, is_create_preview, is_hide_cloth)
 end
 
-function M:show_by_cloth_ids(cloth_ids, style_color_list, sync_player, is_create_preview)
+function M:show_by_cloth_ids(cloth_ids, style_color_list, sync_player, is_create_preview, is_hide_cloth)
   self._sync_player = sync_player == nil and true or sync_player
   if is_create_preview == nil then
     is_create_preview = false
   end
   self._is_create_preview = is_create_preview
+  if is_hide_cloth == nil then
+  end
+  self._is_hide_cloth = is_hide_cloth
   self._pending_cloth_ids = cloth_ids
   self._pending_style_color_list = style_color_list
   self._desired_visible = true
@@ -41,6 +44,9 @@ function M:show_by_cloth_ids(cloth_ids, style_color_list, sync_player, is_create
 end
 
 function M:show_by_tool_and_skin(tool_cfg_id, skin_cfg_id)
+  if not CsSuitPreviewManagerUtil.HasPreview() then
+    self:reset(true)
+  end
   CsSuitPreviewManagerUtil.EquipToolAndSkin(tool_cfg_id, skin_cfg_id)
 end
 
@@ -80,7 +86,7 @@ function M:_dress()
     self:_sync_rotation_baseline()
   end
   if self._sync_player then
-    CsSuitPreviewManagerUtil.CopyFromPlayer()
+    CsSuitPreviewManagerUtil.CopyFromPlayer(self._is_hide_cloth)
   end
   if self._pending_cloth_ids then
     CsSuitPreviewManagerUtil.PutOnCloths(self._pending_cloth_ids)
@@ -286,7 +292,7 @@ function M:reset(to_player)
   CsSuitPreviewManagerUtil.CreatePreview(self._player_root)
   self:_sync_rotation_baseline()
   if to_player then
-    CsSuitPreviewManagerUtil.CopyFromPlayer()
+    CsSuitPreviewManagerUtil.CopyFromPlayer(false)
   end
   CsSuitPreviewManagerUtil.SetOnReadyCallback(function()
     CsSuitPreviewManagerUtil.SetVisible(self._desired_visible)
@@ -296,6 +302,10 @@ end
 function M:set_visible(visible)
   self._desired_visible = visible
   CsSuitPreviewManagerUtil.SetVisible(visible)
+end
+
+function M:set_avatar_visible(visible)
+  CsSuitPreviewManagerUtil.SetAvatarVisible(visible)
 end
 
 function M:hide()

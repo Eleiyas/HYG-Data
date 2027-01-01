@@ -33,8 +33,12 @@ end
 function M:bind_input_action()
   base.bind_input_action(self)
   self:bind_input_and_btn(ActionType.Act.Back, self._btn_round_close)
-  self:bind_input_and_fun(ActionType.Act.Enter, function()
+  self:bind_input_and_fun(ActionType.Act.OpenChat, function()
     if self._chat_input_field_panel then
+      if self._chat_input_field_panel:is_voicing() then
+        self._chat_input_field_panel:_stop_voicing(true)
+        return
+      end
       self._chat_input_field_panel:on_enter_click()
     end
   end)

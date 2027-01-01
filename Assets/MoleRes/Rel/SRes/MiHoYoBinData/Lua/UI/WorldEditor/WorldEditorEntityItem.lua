@@ -1,5 +1,11 @@
 local M = G.Class("WorldEditorEntityItem", G.UIBase)
 local base = G.UIBase
+local TrackingPointStateMap = {
+  [tracking_module.tracking_point_style.main_task] = 1,
+  [tracking_module.tracking_point_style.npc] = 2,
+  [tracking_module.tracking_point_style.feature] = 0,
+  [tracking_module.tracking_point_style.feature_and_icon] = 0
+}
 
 function M:init()
   base.init(self)
@@ -29,7 +35,7 @@ end
 function M:_bind_navi_submit()
   local btn = self.game_obj:GetComponent(typeof(ButtonEx))
   if is_null(btn) then
-    Logger.LogError("[WorldEditorEntityItem] 家具格子上没有 ButtonEx，手柄确认接不上")
+    Logger.LogError("[WorldEditorEntityItem] 家具格子上无ButtonEx")
     return
   end
   btn.onClick:AddListener(function()
@@ -104,6 +110,7 @@ function M:refresh_view()
   else
     UIUtil.set_active(self._trans_npc_icon, false)
   end
+  self:_refresh_tracking_point_state(dd.configId)
 end
 
 function M:_on_pointer_down(evt)
@@ -215,6 +222,27 @@ function M:_get_entity_put_type(config_id)
     entity_put_type = entity_cfg.type
   end
   return entity_put_type
+end
+
+function M:_refresh_tracking_point_state(config_id)
+  local tracking_data = tracking_module:get_track_data_by_track_type(tracking_module:get_manager_cur_track_type())
+  local is_show_point = self:_is_feast_tracking(tracking_data) and level_module:cur_level_is_player_house() and tracking_module:is_show_tracking_point_by_item_id(config_id, tracking_data, true)
+  UIUtil.set_active(self._obj_tracking_point, is_show_point)
+  if is_show_point then
+    local style = tracking_module:get_tracking_point_style(tracking_data.track_type, tracking_data.source_type, tracking_data.source_id)
+    self._ui_state_group_hint_type:SetState(TrackingPointStateMap[style] or 0)
+  end
+end
+
+function M:_is_feast_tracking(tracking_data)
+  if is_null(tracking_data) then
+    return false
+  end
+  if tracking_data.track_type ~= tracking_module.track_type.memo or tracking_data.source_type ~= tracking_module.data_source_type.npc_daily_event then
+    return false
+  end
+  local npc_id, affair_id = CsNpcGrowthModuleUtil.Unpack(tracking_data.source_id)
+  return affair_id == HYGConstants.Cfg.Npc.FeastAffairID
 end
 
 return M

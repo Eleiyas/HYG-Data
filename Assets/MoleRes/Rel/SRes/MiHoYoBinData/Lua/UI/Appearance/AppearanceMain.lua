@@ -94,6 +94,10 @@ function appearance_module:get_suit_data_list()
   return list_to_table(CsAppearanceManagerUtil.GetSuitDataList()) or {}
 end
 
+function appearance_module:is_complete_suit_by_suit_id(suit_id)
+  return CsAppearanceManagerUtil.IsCompleteSuitBySuitId(suit_id)
+end
+
 function appearance_module:get_clothing_guids(tags, sort_type)
   return list_to_table(CsAppearanceManagerUtil.GetClothingGuids(tags, sort_type)) or {}
 end
@@ -200,14 +204,6 @@ end
 
 function appearance_module:delete_outfit_preset(preset_id)
   CsAppearanceModuleUtil.DeleteOutfitPreset(preset_id)
-end
-
-function appearance_module:get_active_preset_id()
-  return CsAppearanceModuleUtil.GetActivePresetId()
-end
-
-function appearance_module:set_active_outfit_preset(preset_id)
-  CsAppearanceModuleUtil.SetActiveOutfitPreset(preset_id)
 end
 
 function appearance_module:apply_outfit_preset(preset_id)

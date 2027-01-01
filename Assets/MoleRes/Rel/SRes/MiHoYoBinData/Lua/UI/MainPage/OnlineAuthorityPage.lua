@@ -9,6 +9,7 @@ function M:init()
   self._person_item_list = {}
   self._spring_notice_panel = nil
   self._is_spring_notice_visible = false
+  self._visit_code_countdown_tick = 0
 end
 
 function M:_get_spring_notice_anchor_trans()
@@ -32,6 +33,7 @@ function M:_refresh_special_btn_visible()
   if not is_null(self._btn_speicial) then
     UIUtil.set_active(self._btn_speicial.gameObject, show == true)
   end
+  UIUtil.set_active(self._img_empty_state, show ~= true)
   if show ~= true then
     if self._spring_notice_panel then
       self._spring_notice_panel:hide_notice()
@@ -82,12 +84,17 @@ function M:on_enable()
   self._is_current_scene_owner = player_module:is_local_player_scene_owner()
   self._is_owner = self._is_public_scene or self._is_current_scene_owner
   if self._is_owner then
+    self._permission = nil
     CsPlayerVisitModuleUtil.SocialPlayerQueryMainlandPermissionReq(player_module:get_player_uid())
+  end
+  if not CsPlayerVisitModuleUtil.HasVisitCodeInfo() then
+    CsPlayerVisitModuleUtil.VisitCodeGetInfoReq()
   end
   self:_refresh_panel()
   self:_refresh_gather_tip()
   self:_refresh_special_icon()
   self:_refresh_special_btn_visible()
+  self:_refresh_visit_code()
   local panel = self:_ensure_spring_notice_panel()
   if panel then
     panel:on_notice_host_enable()
@@ -100,6 +107,21 @@ function M:on_disable()
     self._spring_notice_panel:on_notice_host_disable()
   end
   self._is_spring_notice_visible = false
+  self._visit_code_countdown_tick = 0
+  self._visit_code_need_countdown = false
+end
+
+function M:update(delta_time)
+  base.update(self, delta_time)
+  if not self._visit_code_need_countdown then
+    return
+  end
+  self._visit_code_countdown_tick = self._visit_code_countdown_tick + delta_time
+  if self._visit_code_countdown_tick < 1 then
+    return
+  end
+  self._visit_code_countdown_tick = 0
+  self:_refresh_visit_code()
 end
 
 function M:register_events()
@@ -108,11 +130,9 @@ function M:register_events()
   self:add_evt_listener(EventID.LuaGuestGatherTipChange, pack(self, M._refresh_gather_tip))
   self:add_evt_listener(EventID.OnPlayerVisitMainIslandPermission, function(permission)
     self._permission = permission
-    if self._permission.PermissionType == 2 then
-      self._empty_state:SetState(0)
-      return
-    end
+    self:_refresh_panel()
   end)
+  self:add_evt_listener(EventID.OnVisitCodeInfoChanged, pack(self, M._refresh_visit_code))
   self:add_evt_listener(EventID.LuaChangePacket, pack(self, M._refresh_special_btn_visible))
   
   local function _spring_gate_refresh()
@@ -162,6 +182,9 @@ function M:_add_ui_listener()
     self:_on_btn_display_click(is_on)
   end)
   self:bind_callback(self._btn_speicial, pack(self, M._show_spring_notice_from_special_btn))
+  self:bind_callback(self._btn_qr_code, function()
+    UIManagerInstance:open("UI/MainPage/OnlineQRCodeDialog")
+  end)
 end
 
 function M:_on_btn_bg_close_click()
@@ -267,6 +290,38 @@ function M:_refresh_special_icon()
   end
 end
 
+function M:_refresh_visit_code()
+  self._visit_code_need_countdown = false
+  local show = CsPlayerVisitModuleUtil.HasVisitCodeInfo()
+  UIUtil.set_active(self._btn_qr_code, show)
+  if not show then
+    return
+  end
+  local info = CsPlayerVisitModuleUtil.GetVisitCodeInfo()
+  if info == nil then
+    self._state_group_open:SetState(0)
+    return
+  end
+  if not info.DoorOpen then
+    self._state_group_open:SetState(0)
+    return
+  end
+  local close_time = info.DoorCloseTime
+  if close_time <= 0 then
+    self._state_group_open:SetState(1)
+    return
+  end
+  local now = TimeUtil.ServerUtcTimeSeconds
+  local remain = math.max(0, close_time - now)
+  if remain <= 0 then
+    self._state_group_open:SetState(0)
+    return
+  end
+  self._state_group_open:SetState(2)
+  UIUtil.set_text(self._txt_cd_dynamic, UIUtil.format_left_time(remain))
+  self._visit_code_need_countdown = true
+end
+
 function M:_refresh_panel()
   UIUtil.set_active(self._obj_invite_num, self._is_owner)
   UIUtil.set_text(self._txt_invite_num, string.format("<size=30px>%d</size>/%d", CsSocialModuleUtil.CurInviteGatherCount, CsSocialModuleUtil.MaxInviteGatherCount))
@@ -303,7 +358,11 @@ function M:_refresh_panel()
   end)
   if self._is_owner then
     if count == 0 then
-      self._empty_state:SetState(2)
+      if self._permission and self._permission.PermissionType == 2 then
+        self._empty_state:SetState(0)
+      else
+        self._empty_state:SetState(2)
+      end
     else
       self._empty_state:SetState(3)
     end

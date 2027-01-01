@@ -115,7 +115,7 @@ function recipe_module:add_event()
   recipe_module:remove_event()
   self._events = {}
   self._events[EventID.LikeRecipeRsp] = pack(self, recipe_module._add_recipe_data)
-  self._events[EventID.OnRecipeAllRsp] = pack(self, recipe_module._add_recipe_data)
+  self._events[EventID.OnRecipeAllRsp] = pack(self, recipe_module._init_all_recipe_data)
   self._events[EventID.OnRecipeAddRsp] = pack(self, recipe_module._init_all_recipe_data)
   self._events[EventID.OnRemoveRecipeNotify] = pack(self, recipe_module._remove_recipe_data)
   self._events[EventID.TrackerUpdateNotify] = pack(self, recipe_module._show_learn_recipe_tips)
@@ -190,7 +190,7 @@ function recipe_module:sort_recipe_id(ids, sort_type, sequence_type, temp_tracki
   for _, recipe_id in pairs(ids) do
     if sort_type == recipe_module.diy_handbook_sort_type.theme then
       recipe_cfg = recipe_module:get_recipe_cfg_by_id(recipe_id)
-      sort_id = recipe_cfg.groupid * 1000000000 + recipe_cfg.groupindex
+      sort_id = recipe_module:get_group_id_by_recipe_cfg(recipe_cfg) * 1000000000 + recipe_cfg.id
     elseif sort_type == recipe_module.diy_handbook_sort_type.type then
       recipe_cfg = recipe_module:get_recipe_cfg_by_id(recipe_id)
       local is_tool = item_module:is_tool(recipe_cfg.itemid)

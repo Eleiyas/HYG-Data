@@ -21,7 +21,7 @@ function M:on_disable()
   base.on_disable(self)
   local is_new_record = self._extra_data.Rewards and self._extra_data.Rewards.RewardItemList and self._extra_data.Rewards.RewardItemList.Length > 0
   if is_new_record then
-    UIManagerInstance:open("UI/Blueprint/BlueprintRewardPage", self._extra_data)
+    self:_show_reward_dialog(self._extra_data)
   end
   self._extra_data = nil
 end
@@ -95,6 +95,22 @@ function M:refresh_view()
   UIUtil.set_active(self._obj_new_record, is_new_record)
   local star_num = data.StarLevel
   self._state_star:SetState(star_num)
+end
+
+function M:_show_reward_dialog(data)
+  local items = {}
+  local reward_list = list_to_table(data.Rewards.RewardItemList) or {}
+  for _, reward_data in ipairs(reward_list) do
+    table.insert(items, {
+      id = reward_data.ItemConfigId,
+      num = reward_data.Count
+    })
+  end
+  if #items <= 0 then
+    return
+  end
+  local item_cfg = self._item_cfg
+  common_ui_module:show_reward_dialog(item_cfg and item_cfg.name, item_cfg and item_cfg.icon, items)
 end
 
 function M:_get_tip_text()

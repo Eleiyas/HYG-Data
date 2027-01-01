@@ -67,11 +67,12 @@ function M:_refresh_item_info()
   if not_null(self._txt_item_name) then
     UIUtil.set_text(self._txt_item_name, item_module:get_item_name_by_id(shop_cfg.itemid))
   end
-  local owned_count = gacha_module:get_item_owned_count(gacha_id, shop_cfg.itemid, self._drawn_map, self._exchanged_map)
-  local is_item_owned = 0 < owned_count
+  local owned_count = back_bag_module:get_item_num(shop_cfg.itemid) or 0
+  local is_item_owned = gacha_module:is_item_unlocked(gacha_id, shop_cfg.itemid, self._drawn_map, self._exchanged_map)
+  local is_exchange_cloth = gacha_module:is_cloth_exchange_item(shop_cfg)
   if not_null(self._txt_owner_num) then
-    UIUtil.set_active(self._txt_owner_num, is_item_owned)
-    if is_item_owned then
+    UIUtil.set_active(self._txt_owner_num, not is_exchange_cloth and is_item_owned)
+    if not is_exchange_cloth and is_item_owned then
       UIUtil.set_text_by_id(self._txt_owner_num, "Gacha_T0_ClothShop_ItemObtainNum", tostring(owned_count))
     end
   end
@@ -83,9 +84,16 @@ function M:_refresh_item_info()
   end
   local is_furniture = shop_cfg.shoptag == GachaConst.shop_category.furniture
   self:_refresh_furniture_area(shop_cfg, is_furniture)
-  self:_refresh_limit_tip(shop_cfg, is_furniture, owned_count)
+  self:_refresh_limit_tip(gacha_id, shop_cfg, is_furniture)
   if not_null(self._txt_exchange) then
     UIUtil.set_text_by_id(self._txt_exchange, is_furniture and "Gacha_T0_FurnitureExchange_Button" or "Gacha_T0_ClothExchange_Button")
+  end
+  local road_unlock_tips = ""
+  if string.is_valid(shop_cfg.roadunlocktips) then
+    road_unlock_tips = UIUtil.get_text_by_id(shop_cfg.roadunlocktips)
+  end
+  if not_null(self._txt_road_unlock_tips) then
+    UIUtil.set_text(self._txt_road_unlock_tips, road_unlock_tips)
   end
 end
 
@@ -108,11 +116,12 @@ function M:_refresh_furniture_area(shop_cfg, is_furniture)
   end
 end
 
-function M:_refresh_limit_tip(shop_cfg, is_furniture, owned_count)
+function M:_refresh_limit_tip(gacha_id, shop_cfg, is_furniture)
+  local exchanged_count = gacha_module:get_item_drawn_and_exchanged_count(gacha_id, shop_cfg.itemid, self._drawn_map, self._exchanged_map)
   local limit_count = shop_cfg.limitcount or 0
   local can_buy_num = 0
   if is_furniture and 0 < limit_count then
-    can_buy_num = math.max(0, limit_count - owned_count)
+    can_buy_num = math.max(0, limit_count - exchanged_count)
   end
   if not_null(self._txt_limit_tip) then
     UIUtil.set_active(self._txt_limit_tip, is_furniture and (limit_count == 0 or limit_count ~= 1 and 0 < can_buy_num))
@@ -127,8 +136,9 @@ function M:_refresh_exchange_btn()
   if self._cur_select_cfg == nil then
     return
   end
+  local gacha_id = gacha_module:get_cur_gacha_id()
   local shop_cfg = self._cur_select_cfg
-  local _, cost_num, _ = gacha_module:get_shop_price_info(gacha_module:get_cur_gacha_id(), shop_cfg, self._drawn_map, self._exchanged_map)
+  local _, cost_num, _ = gacha_module:get_shop_price_info(gacha_id, shop_cfg, self._drawn_map, self._exchanged_map)
   local enough = gacha_module:is_coin_enough(shop_cfg.cointype, cost_num)
   local show_txt = tostring(cost_num)
   if not enough then
@@ -138,8 +148,7 @@ function M:_refresh_exchange_btn()
   if not_null(self._img_icon_coin) then
     item_module:set_item_icon(self._img_icon_coin, shop_cfg.cointype, nil, nil, self:get_load_proxy())
   end
-  local gacha_id = gacha_module:get_cur_gacha_id()
-  local owned_count = gacha_module:get_item_owned_count(gacha_id, shop_cfg.itemid, self._drawn_map, self._exchanged_map)
+  local owned_count = gacha_module:get_item_drawn_and_exchanged_count(gacha_id, shop_cfg.itemid, self._drawn_map, self._exchanged_map)
   local state = gacha_module:get_exchange_item_state(gacha_id, shop_cfg, owned_count, self._drawn_map, self._exchanged_map)
   local can_exchange = state ~= GachaConst.exchange_state.owned_not_exchangeable
   UIUtil.set_active(self._btn_exchange, can_exchange)
@@ -152,16 +161,17 @@ function M:_refresh_all_collect_reward()
   if self._cur_select_cfg == nil then
     return
   end
-  local shop_cfg = self._cur_select_cfg
-  local is_suit_item = shop_cfg.shoptag == GachaConst.shop_category.suit
-  UIUtil.set_active(self._set_effects_panel, is_suit_item)
-  if is_suit_item then
-    local gacha_id = gacha_module:get_cur_gacha_id()
-    local activity_cfg = gacha_module:get_activity_cfg(gacha_id)
-    if activity_cfg == nil then
-      return
-    end
-    local all_collect_rewards = gacha_module:get_all_collect_reward_list(activity_cfg.allcollectrewardpoolid)
+  local gacha_id = gacha_module:get_cur_gacha_id()
+  local activity_cfg = gacha_module:get_activity_cfg(gacha_id)
+  if activity_cfg == nil then
+    return
+  end
+  local is_suit_effect = activity_cfg.allcollectunlockeffectid and activity_cfg.allcollectunlockeffectid > 0
+  UIUtil.set_active(self._set_effects_panel, is_suit_effect)
+  if is_suit_effect then
+    local all_collect_rewards = {
+      activity_cfg.allcollectunlockeffectid
+    }
     local item_count = all_collect_rewards and #all_collect_rewards or 0
     UIUtil.set_active(self._set_effects_panel, 0 < item_count)
     if item_count <= 0 then
@@ -181,37 +191,25 @@ function M:_refresh_all_collect_reward()
   end
 end
 
-function M:_refresh_all_collect_reward_item(cls, collect_cfg)
+function M:_refresh_all_collect_reward_item(cls, unlock_effect_id)
   if cls == nil then
     local obj = self._collect_reward:AddItem(0)
     cls = self:add_panel(GachaConst.item_path.all_collect_reward, obj)
     cls:set_on_click(self._on_reward_item_click)
   end
-  cls:refresh(collect_cfg)
+  cls:refresh(unlock_effect_id)
   return cls
 end
 
-function M:_on_all_collect_reward_item_click(collect_cfg, is_on)
-  if collect_cfg == nil then
-    return
-  end
-  if collect_cfg.rewardtype == GachaConst.all_collect_reward_type.video then
-    if not is_on then
-      return
-    end
-    self:_play_all_collect_reward_video(collect_cfg)
-  elseif collect_cfg.rewardtype == GachaConst.all_collect_reward_type.effect then
-  end
-end
-
-function M:_play_all_collect_reward_video(collect_cfg)
-  if collect_cfg.advvideoid == nil or collect_cfg.advvideoid <= 0 then
+function M:_on_all_collect_reward_item_click(unlock_effect_id)
+  local video_cfg = appearance_module:get_suit_magic_data(unlock_effect_id)
+  if is_null(video_cfg) or not string.is_valid(video_cfg.video) then
     return
   end
   local ctx = {
-    title = collect_cfg.videottitle or nil,
-    desc = collect_cfg.videodesc or nil,
-    video_cfg_id = collect_cfg.advvideoid,
+    title = video_cfg.videottitle or nil,
+    desc = video_cfg.videodesc or nil,
+    video_path = video_cfg.video,
     auto_play = true,
     is_loop = true,
     can_skip = true
@@ -224,7 +222,8 @@ function M:_on_do_exchange_click()
   if shop_cfg == nil then
     return
   end
-  local _, cost_num, _ = gacha_module:get_shop_price_info(gacha_module:get_cur_gacha_id(), shop_cfg, self._drawn_map, self._exchanged_map)
+  local gacha_id = gacha_module:get_cur_gacha_id()
+  local _, cost_num, _ = gacha_module:get_shop_price_info(gacha_id, shop_cfg, self._drawn_map, self._exchanged_map)
   local enough = gacha_module:is_coin_enough(shop_cfg.cointype, cost_num)
   if not enough then
     local lack_amount = cost_num - gacha_module:get_owned_coin_count(shop_cfg.cointype)
@@ -258,7 +257,8 @@ function M:_show_exchange_popup(shop_cfg)
   local _, show_price = gacha_module:get_shop_price_info(gacha_id, shop_cfg, self._drawn_map, self._exchanged_map)
   local popup = UIUtil.get_confirm_popup()
   local icon_path = item_module:get_item_icon(shop_cfg.cointype)
-  local show_text = UIUtil.get_text_by_id("Gacha_T0_ClothExchange_Content", icon_path, show_price, shop_cfg.name)
+  local item_name = item_module:get_item_name_by_id(shop_cfg.itemid)
+  local show_text = UIUtil.get_text_by_id("Gacha_T0_ClothExchange_Content", icon_path, show_price, item_name)
   popup:set_texts(show_text, UIUtil.get_text_by_id("Gacha_T0_ClothExchange_Yes"), UIUtil.get_text_by_id("Gacha_T0_ClothExchange_No"), UIUtil.get_text_by_id("Gacha_T0_ClothExchange_Title"))
   popup:set_currency_type(shop_cfg.cointype)
   popup:set_callbacks(function()
@@ -292,17 +292,18 @@ function M:_show_furniture_exchange_popup(shop_cfg)
 end
 
 function M:get_buy_item_info(gacha_id, shop_cfg)
-  local exchanged_count = gacha_module:get_item_owned_count(gacha_id, shop_cfg.itemid, self._drawn_map, self._exchanged_map)
+  local exchanged_count = gacha_module:get_item_drawn_and_exchanged_count(gacha_id, shop_cfg.itemid, self._drawn_map, self._exchanged_map)
   local limit_count = shop_cfg.limitcount or 0
   local remain_count = GachaConst.exchange_max_buy_count
   if 0 < limit_count then
     remain_count = math.max(0, limit_count - exchanged_count)
   end
+  local is_unlocked = gacha_module:is_item_unlocked(gacha_id, shop_cfg.itemid, self._drawn_map, self._exchanged_map)
   local original_price, discount_price = gacha_module:get_shop_price_info_with_saleprice(shop_cfg)
   local owned_coin_count = gacha_module:get_owned_coin_count(shop_cfg.cointype)
   local max_num = 0
   if 0 < discount_price then
-    if exchanged_count < 1 then
+    if not is_unlocked then
       if original_price <= owned_coin_count then
         max_num = 1 + math.floor((owned_coin_count - original_price) / discount_price)
       end
@@ -317,7 +318,7 @@ function M:get_buy_item_info(gacha_id, shop_cfg)
   end
   max_num = math.min(remain_count, max_num)
   local limit_tip = 0 < limit_count and UIUtil.get_text_by_id("Gacha_Exchange_GoldenFurniture_Limit", exchanged_count, limit_count) or nil
-  return max_num, original_price, discount_price, 0 < exchanged_count, limit_tip
+  return max_num, original_price, discount_price, is_unlocked, limit_tip
 end
 
 function M:_on_exchange_result(exchange_rsp)
@@ -329,17 +330,17 @@ function M:_on_exchange_result(exchange_rsp)
   if activity_cfg == nil then
     return
   end
-  local exchange_cfg = gacha_module:get_exchange_shop_cfg(activity_cfg.gachapoolid, exchange_rsp.ExchangeIndex)
-  if exchange_cfg == nil then
+  local shop_cfg = gacha_module:get_exchange_shop_cfg(activity_cfg.gachapoolid, exchange_rsp.ExchangeIndex)
+  if shop_cfg == nil then
     return
   end
   self._drawn_map, self._exchanged_map = gacha_module:build_owned_data_snapshot(gacha_id)
   local is_all_collected = exchange_rsp.IsAllCollected
-  local is_dye_tag = exchange_cfg.shoptag == GachaConst.shop_category.dye
-  local is_new_item = exchange_cfg.newitemshowtag == GachaConst.new_item_show_tag
+  local is_dye_tag = shop_cfg.shoptag == GachaConst.shop_category.dye
+  local is_new_item = shop_cfg.newitemshowtag == GachaConst.new_item_show_tag
   local is_cloth = gacha_module:is_cloth_pool(activity_cfg)
-  local item_owned_count = gacha_module:get_item_owned_count(gacha_id, exchange_rsp.ItemId, self._drawn_map, self._exchanged_map)
-  if item_owned_count <= exchange_rsp.Count and not is_dye_tag and is_new_item then
+  local item_owned_count = gacha_module:get_item_drawn_and_exchanged_count(gacha_id, shop_cfg.itemid, self._drawn_map, self._exchanged_map)
+  if item_owned_count * shop_cfg.unitcount <= exchange_rsp.Count and not is_dye_tag and is_new_item then
     gacha_module:set_is_in_draw_show(true)
     local show_info = {
       gacha_id = gacha_id,

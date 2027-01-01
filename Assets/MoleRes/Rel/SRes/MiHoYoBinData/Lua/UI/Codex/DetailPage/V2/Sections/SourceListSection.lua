@@ -38,6 +38,7 @@ function M:should_show(item_data)
 end
 
 function M:refresh(item_data)
+  UIUtil.set_text_by_id(self._txt_title_get_from, "Codex_Source")
   local sources = flatbuffer_vector_to_table(item_data.ItemCfg, "sourceid")
   local item_id = item_data.IdCfg and item_data.IdCfg.id or 0
   local is_unavailable_seasonal = self:_is_unavailable_seasonal(item_data)

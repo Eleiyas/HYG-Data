@@ -34,11 +34,6 @@ function M:register_events()
   self:add_lua_listener(lua_event_module.event_type.on_level_prepare, pack(self, M.on_level_prepare))
 end
 
-function M:bind_input_action()
-  base.bind_input_action(self)
-  self:bind_input_and_btn(ActionType.Act.L3, self._btn_bg)
-end
-
 function M:_add_ui_listener()
   self:bind_callback(self._btn_bg, pack(self, M._on_btn_bg_click))
 end

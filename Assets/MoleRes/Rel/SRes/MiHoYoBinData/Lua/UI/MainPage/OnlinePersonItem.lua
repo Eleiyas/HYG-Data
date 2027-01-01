@@ -22,6 +22,8 @@ end
 
 function M:register_events()
   M.super.register_events(self)
+  self:add_lua_listener(lua_event_module.event_type.family_comment_like_changed, pack(self, M._refresh_like))
+  self:add_evt_listener(EventID.MessageBoardHasUnreadMessage, pack(self, M._refresh_lighthouse))
   self:add_evt_listener(EventID.OnInviteReplyNotify, function(visit_info)
     if not is_null(visit_info) and visit_info.VisitorUid == self._visitor_info.VisitorUid then
       self:refresh(visit_info, self._is_owner_info)
@@ -50,6 +52,41 @@ function M:_add_ui_listener()
       self:_on_more_btn_click()
     end)
   end
+  if not_null(self._btn_lighthouse) then
+    self:bind_callback(self._btn_lighthouse, function()
+      family_comment_module:open_main_page()
+    end)
+    self:bind_callback(self._tog_like, pack(self, M._on_tog_like_changed))
+  end
+end
+
+function M:_on_tog_like_changed(is_on)
+  if player_module:is_local_player_scene_owner() or self.holder:is_managing_mainland_remotely() then
+    self:_refresh_like()
+    return
+  end
+  if not family_comment_module:set_liked(is_on) then
+    self:_refresh_like()
+  end
+end
+
+function M:_refresh_like()
+  if is_null(self._tog_like) then
+    return
+  end
+  self._tog_like.interactable = not player_module:is_local_player_scene_owner() and not self.holder:is_managing_mainland_remotely()
+  self._tog_like:SetIsOnWithoutNotify(family_comment_module:is_liked())
+end
+
+function M:_refresh_lighthouse()
+  local is_public_scene = level_module:is_cur_public_scene()
+  if not_null(self._btn_lighthouse) then
+    UIUtil.set_active(self._btn_lighthouse, not is_public_scene)
+  end
+  if is_public_scene or is_null(self._red_point) then
+    return
+  end
+  self._red_point:ShowRedPoint(CsPlayerVisitModuleUtil.IsNotReadMessage() and RedPointType.StrongRP or RedPointType.None)
 end
 
 function M:_on_more_btn_click()
@@ -119,6 +156,9 @@ function M:_on_btn_cancel_click()
   if not self._visitor_info.IsInGather then
     return
   end
+  if not self.holder:can_manage_visitors() and self._visitor_info.VisitorUid ~= player_module:get_player_uid() then
+    return
+  end
   if self.holder:can_manage_visitors() then
     local popup = UIUtil.get_confirm_popup()
     popup:set_texts(UIUtil.get_text_by_id("Visit_CancelledPermission_Confirm1", self._visitor_info.NickName), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), nil)
@@ -175,8 +215,9 @@ end
 function M:refresh(data, is_owner_info)
   self._visitor_info = data
   self._is_owner_info = is_owner_info
+  self:_refresh_lighthouse()
   if is_owner_info then
-    UIUtil.set_active(self._btn_more, self.holder:can_manage_visitors())
+    self:_refresh_like()
     if self.holder:is_managing_mainland_remotely() then
       UIUtil.set_text(self._txt_owner_name, data.Name)
       UIUtil.set_text_by_id(self._txt_mainland, "Visit_host_name", player_module:get_player_data().playerServerData.MainLandName)
@@ -189,7 +230,7 @@ function M:refresh(data, is_owner_info)
       else
         UIUtil.set_text(self._txt_owner_name, world_info.OwnerName)
       end
-      UIUtil.set_text_by_id(self._txt_mainland, "Visit_host_name", CsStarExplorePrepareModuleUtil.GetLocalMainlandName())
+      UIUtil.set_text_by_id(self._txt_mainland, "Visit_host_name", CsGuideBoardLuaBridgeUtil.HostMainlandName or "")
       self._galaxy_id = CsStarExplorePrepareModuleUtil.GetLocalPlayerGalaxyId()
     end
     if self._galaxy_id == 0 then
@@ -238,6 +279,7 @@ end
 
 function M:_refresh_gather_state()
   local is_pending = not self._visitor_info.IsInGather and CsSocialModuleUtil.IsGatherInvitePending(self._visitor_info.VisitorUid)
+  self._btn_gather.interactable = self.holder:can_manage_visitors() or self._visitor_info.VisitorUid == player_module:get_player_uid()
   self._btn_gather_canvas.alpha = is_pending and 0.5 or 1
   self._btn_gather_state:SetState((self._visitor_info.IsInGather or is_pending) and 1 or 0)
 end

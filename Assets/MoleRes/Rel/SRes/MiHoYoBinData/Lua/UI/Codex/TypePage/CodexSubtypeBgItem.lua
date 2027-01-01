@@ -3,6 +3,7 @@ local base = G.UIPanel
 local sub_type_tog_item_class = "UI/Codex/TypePage/SubTypeTogItem"
 local sort_dropdown_panel_class = "UI/Codex/TypePage/CodexSortDropdownPanel"
 local search_mixin = require("UI/Codex/Search/CodexSearchMixin")
+local outside_click_handler_class = "UIFramework/OutsideClickHandler"
 local SORT_ICON_ASC = "UISprite/Load/CommonSpriteAsset/Icon_SpriteAsset_Ascending.png"
 local SORT_ICON_DESC = "UISprite/Load/CommonSpriteAsset/Icon_SpriteAsset_Descending.png"
 
@@ -16,6 +17,7 @@ function M:init()
   self._selected_item_id = 0
   self._sort_dropdown_panel = nil
   self._is_dropdown_showing = false
+  self._outside_click_handler = nil
   self._display_mode = codex_module.CodexDisplayMode.Flat
   self._sort_mode = codex_module.CodexSortMode.Default
   self._sort_order = codex_module.CodexSortOrder.Ascending
@@ -30,6 +32,7 @@ end
 function M:on_create()
   base.on_create(self)
   self:_add_ui_listener()
+  self:_init_outside_click_handler()
   search_mixin.ensure_search_panel(self, function()
     return self:_build_search_context()
   end)
@@ -57,6 +60,9 @@ function M:on_disable()
   base.on_disable(self)
   self._tab_scroll_reset_version = self._tab_scroll_reset_version + 1
   self:_close_dropdown()
+  if self._outside_click_handler then
+    self._outside_click_handler:reset()
+  end
   search_mixin.close_search_panel(self, true)
   local tog_item = self._sub_type_tog_items[self._selected_item_id]
   if tog_item then
@@ -222,6 +228,8 @@ function M:_init_sub_type_tog_items()
   end
   if self._curr_pos == nil then
     self:_reset_tab_scroll_position()
+  elseif self._curr_pos.sub_type ~= nil then
+    self:_scroll_tab_to_sub_type(self._curr_pos.sub_type)
   end
   return true
 end
@@ -237,19 +245,92 @@ function M:_reset_tab_scroll_position()
   end)
 end
 
+function M:_lock_tab_scroll_layout(scroll_trans, content)
+  local layout_group = scroll_trans:GetComponent(typeof(CS.UnityEngine.UI.LayoutGroup))
+  local size_fitter = scroll_trans:GetComponent(typeof(CS.miHoYo.HYG.UI.ContentSizeFitterEx))
+  if not_null(layout_group) then
+    layout_group.enabled = true
+  end
+  if not_null(size_fitter) then
+    size_fitter.enabled = true
+  end
+  Canvas.ForceUpdateCanvases()
+  LayoutRebuilder.ForceRebuildLayoutImmediate(content)
+  LayoutRebuilder.ForceRebuildLayoutImmediate(scroll_trans)
+  if not_null(layout_group) then
+    layout_group.enabled = false
+  end
+  if not_null(size_fitter) then
+    size_fitter.enabled = false
+  end
+end
+
 function M:_apply_tab_scroll_position()
   local content = self:_get_tab_content()
   if is_null(content) or is_null(content.parent) then
     return
   end
-  Canvas.ForceUpdateCanvases()
-  LayoutRebuilder.ForceRebuildLayoutImmediate(content)
-  local scroll_rect = content.parent:GetComponent(typeof(ScrollRect))
+  local scroll_trans = content.parent
+  self:_lock_tab_scroll_layout(scroll_trans, content)
+  local scroll_rect = scroll_trans:GetComponent(typeof(ScrollRect))
   if is_null(scroll_rect) then
     return
   end
   scroll_rect:StopMovement()
   scroll_rect.normalizedPosition = Vector2(0, 1)
+end
+
+function M:_scroll_tab_to_sub_type(sub_type)
+  local tog_item = self:get_tog_by_sub_type(sub_type)
+  if not tog_item or is_null(tog_item.rect_trans) then
+    return
+  end
+  self._tab_scroll_reset_version = self._tab_scroll_reset_version + 1
+  local version = self._tab_scroll_reset_version
+  CsCoroutineManagerUtil.InvokeNextFrame(function()
+    if version ~= self._tab_scroll_reset_version or not self.is_active then
+      return
+    end
+    local content = self:_get_tab_content()
+    if is_null(content) or is_null(content.parent) or is_null(tog_item.rect_trans) then
+      return
+    end
+    local scroll_trans = content.parent
+    local layout_group = scroll_trans:GetComponent(typeof(CS.UnityEngine.UI.LayoutGroup))
+    if not_null(layout_group) and layout_group.enabled then
+      self:_lock_tab_scroll_layout(scroll_trans, content)
+    end
+    local scroll_rect = scroll_trans:GetComponent(typeof(ScrollRect))
+    if is_null(scroll_rect) then
+      return
+    end
+    local viewport = not_null(scroll_rect.viewport) and scroll_rect.viewport or scroll_trans
+    local corners = CsUIUtil.GetWorldCorners(tog_item.rect_trans)
+    if is_null(corners) or corners.Count < 4 then
+      return
+    end
+    local min_x, max_x
+    for i = 0, corners.Count - 1 do
+      local local_pt = viewport:InverseTransformPoint(corners[i])
+      if min_x == nil or min_x > local_pt.x then
+        min_x = local_pt.x
+      end
+      if max_x == nil or max_x < local_pt.x then
+        max_x = local_pt.x
+      end
+    end
+    local view_rect = viewport.rect
+    local pos = content.anchoredPosition
+    if min_x < view_rect.xMin then
+      pos.x = pos.x + (view_rect.xMin - min_x)
+      scroll_rect:StopMovement()
+      content.anchoredPosition = pos
+    elseif max_x > view_rect.xMax then
+      pos.x = pos.x - (max_x - view_rect.xMax)
+      scroll_rect:StopMovement()
+      content.anchoredPosition = pos
+    end
+  end)
 end
 
 function M:set_selected_item_id(id)
@@ -265,6 +346,7 @@ function M:restore_tab_selection(sub_type)
       self._selected_item_id = tog_index
     end
   end
+  self:_scroll_tab_to_sub_type(sub_type)
 end
 
 function M:refresh_red_points()
@@ -287,6 +369,35 @@ function M:get_tog_by_sub_type(sub_type)
     return self._sub_type_tog_items[tog_index]
   end
   return nil
+end
+
+function M:_init_outside_click_handler()
+  local handler = G.New(outside_click_handler_class)
+  handler:set_callback(function()
+    self:_close_dropdown()
+  end)
+  handler:set_protected_provider(function()
+    return {
+      self._trans_dropdown_list_dark,
+      self._tog_dropdown
+    }
+  end)
+  handler:set_should_listen(function()
+    return self._is_dropdown_showing == true
+  end)
+  self._outside_click_handler = handler
+end
+
+function M:update(delta_time)
+  if self.is_active == false then
+    return
+  end
+  if base.update then
+    base.update(self, delta_time)
+  end
+  if self._outside_click_handler then
+    self._outside_click_handler:tick()
+  end
 end
 
 function M:init_sort_dropdown(sub_type_info, view_strategy, sort_mode, sort_order, display_mode)
@@ -313,6 +424,9 @@ function M:_on_tog_dropdown_changed()
   self._is_dropdown_showing = is_on
   UIUtil.set_active(self._trans_dropdown_list_dark, is_on)
   if is_on then
+    if self._outside_click_handler then
+      self._outside_click_handler:arm()
+    end
     self:set_fullscreen_visible(true)
   elseif self.holder and self.holder.check_fullscreen_needed then
     self:set_fullscreen_visible(self.holder:check_fullscreen_needed())

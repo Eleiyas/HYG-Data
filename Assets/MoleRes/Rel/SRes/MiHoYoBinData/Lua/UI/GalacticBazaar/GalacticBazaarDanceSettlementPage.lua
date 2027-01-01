@@ -61,7 +61,9 @@ function M:refresh_view()
   local music = galactic_bazaar_module:get_dance_music_diffi_cfg(music_id, diffi)
   UIUtil.set_text(self._txt_music, music and music.name or "")
   UIUtil.set_text(self._txt_level, music and music.leveldesc or "")
-  UIUtil.set_text_by_id(self._txt_support, "CHEER_BONUS_TEXT", info.CheerBonusCoin)
+  if not is_null(self._txt_support) then
+    UIUtil.set_active(self._txt_support.transform.parent, false)
+  end
   UIUtil.set_image(self._img_music, music and music.theme or "", self:get_load_proxy())
   local appraise = galactic_bazaar_module:get_dance_appraise_by_score(info.CurScore, music_id, diffi)
   UIUtil.set_text(self._txt_appraise, appraise)

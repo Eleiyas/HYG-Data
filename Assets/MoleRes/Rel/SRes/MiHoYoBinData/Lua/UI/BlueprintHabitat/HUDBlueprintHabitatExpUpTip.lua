@@ -14,6 +14,11 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  if CsPerformanceManagerUtil.IsPerformanceShowing() then
+    self._level_up_to = 0
+    self:start_close_timer(0)
+    return
+  end
   self:start_close_timer(default_show_time)
   self._level_up_to = self._extra_data and self._extra_data.level_up_to or 0
   self:_refresh()
@@ -28,6 +33,12 @@ function M:register_events()
   self:add_evt_listener(EventID.LuaShowBlank, function()
     self._level_up_to = 0
     self:close_self()
+  end)
+  self:add_evt_listener(EventID.Performance.OnShowChanged, function(is_show)
+    if is_show and self.is_active then
+      self._level_up_to = 0
+      self:close_self()
+    end
   end)
 end
 

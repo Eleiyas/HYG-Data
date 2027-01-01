@@ -16,10 +16,17 @@ function M:on_create()
   self._is_created = true
   self._show_daily_panel = false
   base.on_create(self)
+  local extra_data = self:get_extra_data()
+  local is_daily = OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateFootStep) and extra_data ~= nil and extra_data.is_daily_tab == true
+  self:_load_tab_panel(is_daily)
   self:_add_ui_listener()
   self._lemi_mask_panel = self:add_panel("UI/LeMiAchieve/LeMiMaskInfo", self._lemi_mask_panel_trans)
   self._coin_view = self:add_panel(coin_item_view_cls, self._obj_coin_item, {
     coin_id = back_bag_module.coin_type.lishu,
+    auto_update = false
+  })
+  self._luca_coin_view = self:add_panel(coin_item_view_cls, self._obj_coin_item_luka, {
+    coin_id = planet_tree_module:get_upgrade_cost_item_id(),
     auto_update = false
   })
   self:set_ui_culling(self.rect_trans, 2)
@@ -32,28 +39,64 @@ function M:on_enable()
   UIUtil.set_active(self._tog_daily, is_foot_step_open)
   UIUtil.set_active(self._trans_tog_parent, is_foot_step_open)
   UIUtil.set_active(self._trans_title, not is_foot_step_open)
-  UIUtil.set_toggle_ison(self._tog_achievement, true)
-  UIUtil.set_toggle_ison(self._tog_daily, false)
-  self:_refresh_red_point()
-  lua_event_module:send_event(lua_event_module.event_type.lemi_footprint_page_show)
   local extra_data = self:get_extra_data()
-  if extra_data and extra_data.achieve_id then
-    self._achieve_panel:set_init_achieve(extra_data.achieve_id)
-    extra_data.achieve_id = nil
+  local is_daily = is_foot_step_open and extra_data ~= nil and extra_data.is_daily_tab == true
+  if extra_data then
+    extra_data.is_daily_tab = nil
+    if extra_data.achieve_id then
+      self._pending_achieve_id = extra_data.achieve_id
+      extra_data.achieve_id = nil
+    end
+  end
+  self:_select_tab(is_daily)
+  self:_refresh_red_point()
+  self:_refresh_luca_coin()
+  lua_event_module:send_event(lua_event_module.event_type.lemi_footprint_page_show)
+end
+
+function M:_load_tab_panel(is_daily)
+  local function on_loaded()
+    self._is_tab_loading = false
+    
+    self._tog_achievement.interactable = true
+    self._tog_daily.interactable = true
+  end
+  
+  if is_daily and not self._daily_panel then
+    self._is_tab_loading = true
+    self._daily_panel = self:add_panel_async("UI/LeMiAchieve/LeMiFootprintDailyPanel", nil, self._trans_sub_panel, on_loaded)
+  elseif not is_daily and not self._achieve_panel then
+    self._is_tab_loading = true
+    self._achieve_panel = self:add_panel_async("UI/LeMiAchieve/LeMiFootprintAchievePanel", nil, self._trans_sub_panel, on_loaded)
   end
 end
 
-function M:exit_anim_call_back()
-  self._tog_achievement.isOnValue = true
-  self._tog_daily.isOnValue = false
-  self._show_daily_panel = false
-  self._achieve_panel:change_state(EUIState.Show)
-  self._daily_panel:change_state(EUIState.Hide)
-  base.exit_anim_call_back(self)
+function M:_select_tab(is_daily)
+  self._tog_daily:SetIsOnWithoutNotify(is_daily)
+  self._tog_achievement:SetIsOnWithoutNotify(not is_daily)
+  self._show_daily_panel = is_daily
+  self:_load_tab_panel(is_daily)
+  if self._achieve_panel and self._pending_achieve_id then
+    self._achieve_panel:set_init_achieve(self._pending_achieve_id)
+    self._pending_achieve_id = nil
+  end
+  self._tog_achievement.interactable = not self._is_tab_loading
+  self._tog_daily.interactable = not self._is_tab_loading
+  if self._achieve_panel then
+    self._achieve_panel:change_state(is_daily and EUIState.Hide or EUIState.Show)
+  end
+  if self._daily_panel then
+    self._daily_panel:change_state(is_daily and EUIState.Show or EUIState.Hide)
+  end
 end
 
 function M:on_disable()
   base.on_disable(self)
+end
+
+function M:on_close()
+  self:_record_luca_tips()
+  base.on_close(self)
 end
 
 function M:on_destroy()
@@ -62,6 +105,9 @@ end
 
 function M:register_events()
   base.register_events(self)
+  self:add_evt_listener(EventID.OnPlanetTreeDataChanged, function()
+    self:_refresh_luca_tips()
+  end)
   self:add_lua_listener(lua_event_module.event_type.finish_achieve_rsp, function(ret_code)
     if ret_code == 0 then
       self:_refresh_red_point()
@@ -101,18 +147,19 @@ function M:_on_btn_close_click()
 end
 
 function M:_on_tog_achievement_click(is_on)
-  if self._achieve_panel.is_active == is_on then
+  if not is_on or self._is_tab_loading or not self._show_daily_panel then
     return
   end
-  self._achieve_panel:change_state(is_on and EUIState.Show or EUIState.Hide)
+  self:_select_tab(false)
+  self:_refresh_luca_coin()
 end
 
 function M:_on_tog_daily_click(is_on)
-  if self._show_daily_panel == is_on then
+  if not is_on or self._is_tab_loading or self._show_daily_panel then
     return
   end
-  self._show_daily_panel = is_on
-  self._daily_panel:change_state(is_on and EUIState.Show or EUIState.Hide)
+  self:_select_tab(true)
+  self:_refresh_luca_coin()
 end
 
 function M:_refresh_red_point()
@@ -136,6 +183,40 @@ end
 
 function M:change_coin_num(anim_time)
   self._coin_view:animated_refresh(anim_time)
+  self:_refresh_luca_coin(anim_time)
+end
+
+function M:_refresh_luca_coin(anim_time)
+  local show_luca = not self._show_daily_panel and le_mi_achievement_module:is_show_luca_reward(1)
+  self._luca_coin_view:set_active(show_luca)
+  self:_refresh_luca_tips()
+  if show_luca then
+    self._luca_coin_view:animated_refresh(anim_time)
+  end
+end
+
+function M:_refresh_luca_tips()
+  if planet_tree_module:get_all_node_data() == nil then
+    planet_tree_module:init_node_data()
+  end
+  local level = CsPlanetTreeModuleUtil.GetPlanetTreeLevel()
+  local next_level = level + 1
+  local node_data = planet_tree_module:get_node_data(next_level)
+  local can_upgrade = node_data ~= nil and planet_tree_module:can_unlock_with_task(next_level) and planet_tree_module:check_task_item(node_data)
+  local is_recorded = red_point_module:is_recorded_with_id(red_point_module.red_point_type.lemi_footprint_planet_tree_upgrade_tip_shown, level)
+  local show_tips = self._luca_coin_view.is_active and can_upgrade and not is_recorded
+  UIUtil.set_active(self._trans_luca_tips, show_tips)
+  if show_tips then
+    self._luca_tip_level = level
+  end
+end
+
+function M:_record_luca_tips()
+  if not self._luca_tip_level then
+    return
+  end
+  red_point_module:record_with_id(red_point_module.red_point_type.lemi_footprint_planet_tree_upgrade_tip_shown, self._luca_tip_level)
+  self._luca_tip_level = nil
 end
 
 return M

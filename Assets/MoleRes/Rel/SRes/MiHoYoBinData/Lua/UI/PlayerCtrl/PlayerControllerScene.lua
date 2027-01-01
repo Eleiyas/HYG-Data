@@ -69,6 +69,13 @@ function M:on_enable()
   base.on_enable(self)
   self.ui_cfg = self:get_extra_data()
   if self.input_action_ui and not is_null(self.input_action_ui.game_obj) then
+    local sm = self.input_action_ui._state_machine
+    if sm and sm._state_machine_enable then
+      local effective_state = sm._target_state or sm._cur_state
+      if effective_state ~= EUIState.Show then
+        self.input_action_ui:change_state(EUIState.Show, true)
+      end
+    end
     self.input_action_ui:set_extra_data(self.ui_cfg)
     self.input_action_ui:refresh_ui_ctrl_mode()
     self.input_action_ui:refresh()

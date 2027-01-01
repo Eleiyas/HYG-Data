@@ -75,6 +75,10 @@ function M:_bind_ui_listener()
 end
 
 function M:_on_tog_pin_changed(isOn)
+  if social_module:try_block_bestie_with_tip() then
+    self._tog_pin:SetIsOnWithoutNotify(not isOn)
+    return
+  end
   if CsSocialModuleUtil.GetIsPermanentMoment(self._cur_moment_data.MomentId) then
     if not isOn then
       self._tog_pin:SetIsOnWithoutNotify(true)
@@ -92,6 +96,9 @@ function M:_on_tog_pin_changed(isOn)
 end
 
 function M:_on_pin_moment_click()
+  if social_module:try_block_bestie_with_tip() then
+    return
+  end
   if CsSocialModuleUtil.GetIsPermanentMoment(self._cur_moment_data.MomentId) then
     UIUtil.show_tips_by_text_id("BEST_FRIEND_EDIT_PIN_FAIL")
     return
@@ -116,10 +123,16 @@ function M:_switch_moment_photo_cb(photo_data)
   if photo_data == nil then
     return
   end
+  if social_module:try_block_bestie_with_tip() then
+    return
+  end
   local is_pin = self._cur_moment_data.IsPin
   local title = self._cur_moment_data.MomentCustomName
   CsAlbumManagerUtil.SwitchAlbumPhoto2MomentPhoto(photo_data, function(result, url)
     if result then
+      if social_module:try_block_bestie_with_tip() then
+        return
+      end
       CsSocialModuleUtil.SendFriendEditMomentPhotoUrlReq(self._uid, self._cur_moment_data.MomentGuid, title, url, is_pin)
     end
   end)
@@ -172,7 +185,7 @@ function M:refresh_title(moment_data)
       title_desc = CsSocialModuleUtil.FormatDesc(desc:ToStringExplicit(), moment_data.LogData)
     end
   end
-  UIUtil.set_text(self._txt_title, title_desc)
+  CsSocialModuleUtil.SetTextWithEmoji(self._txt_title, title_desc)
   if string.is_valid(url) then
     local photo_data = CsAlbumManagerUtil.GetOrCreateMomentPhoto(url)
     self._cur_moment_photo = photo_data
@@ -183,11 +196,11 @@ function M:refresh_title(moment_data)
       end
     end)
     if title_desc then
-      UIUtil.set_text(self._txt_tag, title_desc)
-      UIUtil.set_text(self._txt_tag_title, title_desc)
+      CsSocialModuleUtil.SetTextWithEmoji(self._txt_tag, title_desc)
+      CsSocialModuleUtil.SetTextWithEmoji(self._txt_tag_title, title_desc)
     end
   else
-    UIUtil.set_text(self._txt_details, title_desc)
+    CsSocialModuleUtil.SetTextWithEmoji(self._txt_details, title_desc)
   end
 end
 
@@ -226,7 +239,7 @@ function M:update(deltaTime)
 end
 
 function M:get_item(index)
-  if index < #self._moment_leave_messages then
+  if index <= #self._moment_leave_messages then
     return self._moment_leave_messages[index]
   end
   local item_obj = UIUtil.load_prefab_set_parent(self._trans_comment_item, self._trans_content, "message" .. index)
@@ -236,19 +249,22 @@ function M:get_item(index)
 end
 
 function M:_confirm_edit_title(title)
+  if social_module:try_block_bestie_with_tip() then
+    return
+  end
   self._cur_moment_data.MomentCustomName = title
   CsSocialModuleUtil.SendFriendEditMomentTitleReq(self._uid, self._cur_moment_data.MomentGuid, title, self._cur_moment_data.MomentPhotoUrl, self._cur_moment_data.IsPin)
-  UIUtil.set_text(self._txt_title, title)
+  CsSocialModuleUtil.SetTextWithEmoji(self._txt_title, title)
 end
 
 function M:_is_comment_visible(comment, self_uid)
   if comment == nil then
     return false
   end
-  if comment.Uid == self_uid then
-    return true
-  end
   local status = comment.ReviewStatus or 0
+  if comment.Uid == self_uid then
+    return status ~= 3
+  end
   return status == 0 or status == 1
 end
 

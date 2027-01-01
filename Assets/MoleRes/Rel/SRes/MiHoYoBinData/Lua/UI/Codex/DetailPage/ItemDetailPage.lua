@@ -28,7 +28,6 @@ function M:init()
   self._info_panels = {}
   self._topic_panel = nil
   self._cur_info_panel = nil
-  self._type_to_obj_map = {}
   self._quality_star_objs = {}
   self.items = {}
   self.all_items = {}
@@ -52,7 +51,6 @@ function M:on_create()
   self._topic_panel = self:add_panel(detail_topic_panel_class, self._trans_creature_collection)
   self._topic_panel:hide()
   self:_add_ui_listener()
-  self:_init_type_obj_maps()
   self:_init_quality_star_objs()
   self:_init_scale_controller()
 end
@@ -67,7 +65,6 @@ end
 function M:on_disable()
   base.on_disable(self)
   BGSceneManagerIns:hide()
-  ModelPreviewManagerIns:set_use_separate_scale(true)
   self._enter_type = nil
 end
 
@@ -180,9 +177,6 @@ end
 
 function M:_on_pointer_up(evt)
   ModelPreviewManagerIns:on_pointer_up_on_model(evt)
-end
-
-function M:_init_type_obj_maps()
 end
 
 function M:_init_quality_star_objs()
@@ -298,8 +292,9 @@ function M:_refresh_model_and_background()
     else
       UIUtil.set_active(self._raw_trans, false)
       UIUtil.set_active(self._trans_icon_lock, false)
-      ModelPreviewManagerIns:set_use_separate_scale(false)
-      ModelPreviewManagerIns:show_item_by_id(self._trans_model, self.item_data.IdCfg.id)
+      ModelPreviewManagerIns:show_item_by_id(self._trans_model, self.item_data.IdCfg.id, nil, {
+        view_name = self.__cname
+      })
     end
   else
     if codex_module:is_package_sub_type(self.item_data.SubType) then

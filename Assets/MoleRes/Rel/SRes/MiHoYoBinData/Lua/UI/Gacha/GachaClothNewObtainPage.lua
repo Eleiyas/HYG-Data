@@ -82,9 +82,9 @@ function M:_init_progress_info()
       local exchange_cfg = gacha_module:get_exchange_shop_cfg_by_item_id(activity_cfg.gachapoolid, item_id)
       local is_suit = exchange_cfg ~= nil and exchange_cfg.shoptag == GachaConst.shop_category.suit or false
       if is_suit then
-        suit_owned = suit_owned - 1
+        suit_owned = math.max(0, suit_owned - 1)
       end
-      all_owned = all_owned - 1
+      all_owned = math.max(0, all_owned - 1)
     end
   end
   self._cur_progress_info = {
@@ -100,9 +100,9 @@ function M:_get_cur_progress_info(is_suit)
     return 0, 0
   end
   local owned = 0
-  self._cur_progress_info.all_owned = self._cur_progress_info.all_owned + 1
+  self._cur_progress_info.all_owned = math.min(self._cur_progress_info.all_total, self._cur_progress_info.all_owned + 1)
   if is_suit then
-    self._cur_progress_info.suit_owned = self._cur_progress_info.suit_owned + 1
+    self._cur_progress_info.suit_owned = math.min(self._cur_progress_info.suit_total, self._cur_progress_info.suit_owned + 1)
     owned = self._cur_progress_info.suit_owned
   else
     owned = self._cur_progress_info.all_owned
@@ -222,15 +222,18 @@ end
 function M:_refresh_model_preview(item_id)
   ModelPreviewManagerIns:hide()
   local target = item_module:is_clothing(item_id) and self._trans_3d_cloth_model or self._trans_3d_model
-  self._preview_token = ModelPreviewManagerIns:show_item_by_id(target, item_id, pack(self, self._on_model_loaded), nil, nil, nil, false)
+  self._preview_token = ModelPreviewManagerIns:show_item_by_id(target, item_id, pack(self, self._on_model_loaded), {
+    auto_rotate = false,
+    view_name = self.__cname
+  })
 end
 
-function M:_on_model_loaded(go)
-  if is_null(go) then
+function M:_on_model_loaded(guid)
+  if guid == nil or guid == 0 then
     Logger.Log("[GachaClothNewObtainPage] on_model_loaded failed")
     return
   end
-  if self._cur_item_id == nil or self._cur_item_id <= 0 then
+  if self._cur_item_id == nil or 0 >= self._cur_item_id then
     return
   end
   local rank = item_module:get_item_quality_by_id(self._cur_item_id) or 0

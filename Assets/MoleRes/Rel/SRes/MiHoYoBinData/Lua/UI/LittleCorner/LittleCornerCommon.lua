@@ -61,6 +61,15 @@ little_corner_module.tab_behavior = {
     can_search = true
   }
 }
+little_corner_module.festival_tab_behavior = {
+  is_feed = true,
+  category_source = "tag",
+  can_search = false
+}
+little_corner_module.tab_item_template = {normal = 0, festival = 1}
+little_corner_module.default_thumb_select_icon = "UISprite/Load/LittleCorner/Icon_LittleCorner_EventTab_Normal"
+little_corner_module.tag_item_template = {normal = 0, icon = 1}
+little_corner_module.tag_group_type = {normal = 0, activity = 1}
 little_corner_module.post_source = {
   phone_app = 1,
   market_screen = 2,
@@ -87,6 +96,8 @@ little_corner_module.exam_type = {
   total_active_interact = 4,
   follower_count = 5
 }
+little_corner_module.is_search_enabled = true
+little_corner_module.is_list_lift_anim_enabled = false
 little_corner_module.search_filter_mode = {
   none = 0,
   search = 1,

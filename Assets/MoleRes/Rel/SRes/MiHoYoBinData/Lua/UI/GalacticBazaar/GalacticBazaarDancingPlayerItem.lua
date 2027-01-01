@@ -32,17 +32,17 @@ function M:set_data(info)
     UIUtil.set_image(self._img_head, head_cfg.respath, self:get_load_proxy())
   end
   self._point_state:SetState(0)
-  UIUtil.set_text(self._txt_point, 0)
-  UIUtil.set_text(self._txt_num, 0)
+  UIUtil.set_text(self._txt_point, TextMapFormatUtil.FormatInteger(0))
+  UIUtil.set_text(self._txt_num, TextMapFormatUtil.FormatInteger(0))
 end
 
 function M:refresh_score(context)
-  UIUtil.set_text(self._txt_point, context.score)
+  UIUtil.set_text(self._txt_point, TextMapFormatUtil.FormatInteger(context.score or 0))
 end
 
 function M:refresh_combos(context)
   self._point_state:SetState(context.isShowCombo and 1 or 0)
-  UIUtil.set_text(self._txt_num, "×" .. context.combos)
+  UIUtil.set_text(self._txt_num, TextMapFormatUtil.GetMultiplySign() .. TextMapFormatUtil.FormatInteger(context.combos or 0))
 end
 
 return M

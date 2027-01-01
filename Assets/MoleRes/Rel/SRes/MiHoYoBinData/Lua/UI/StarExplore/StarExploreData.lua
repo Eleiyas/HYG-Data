@@ -84,11 +84,10 @@ function star_explore_module:get_left_item_data()
 end
 
 function star_explore_module:set_all_item_count()
-  local collect_datas = CsStarExploreModuleUtil.GetTotalCollectData() or {}
-  local collect_data_list = dic_to_table(collect_datas)
+  local collectors = list_to_table(CsStarExploreModuleUtil.GetTotalCollectData()) or {}
   local collect_item_count = 0
-  for _, datas in pairs(collect_data_list) do
-    local data_list = dic_to_table(datas)
+  for _, collector in pairs(collectors) do
+    local data_list = dic_to_table(collector.Items) or {}
     for _, data in pairs(data_list) do
       collect_item_count = collect_item_count + data.Count
     end
@@ -101,13 +100,15 @@ function star_explore_module:get_right_item_datas()
   local right_datas = {}
   local npc_gift_datas = {}
   local npc_gift_data_by_id = {}
-  local collector_id_set = {}
+  local npc_collector_id_set = {}
+  local has_player_row = false
   local player_uid = player_module.get_player_uid()
   local npc_list = list_to_table(star_explore_module:get_left_item_data().NpcList)
-  local collect_datas = CsStarExploreModuleUtil.GetTotalCollectData() or {}
-  local collect_data_list = dic_to_table(collect_datas)
-  for collector_id, datas in pairs(collect_data_list) do
-    local data_list = dic_to_table(datas)
+  local collectors = list_to_table(CsStarExploreModuleUtil.GetTotalCollectData()) or {}
+  for _, collector in pairs(collectors) do
+    local collector_id = collector.CollectId
+    local is_player_collector = collector:IsPlayerCollect()
+    local data_list = dic_to_table(collector.Items) or {}
     local collector_to_datas = {}
     for _, data in pairs(data_list) do
       if data.IsNpcGiven then
@@ -128,26 +129,36 @@ function star_explore_module:get_right_item_datas()
     end
     if 0 < #collector_to_datas then
       table.sort(collector_to_datas, compare_collect_data)
-      table.insert(right_datas, {collector_id = collector_id, data = collector_to_datas})
-      collector_id_set[collector_id] = true
+      table.insert(right_datas, {
+        collector_id = collector_id,
+        data = collector_to_datas,
+        is_player = is_player_collector
+      })
+      if is_player_collector then
+        has_player_row = true
+      else
+        npc_collector_id_set[collector_id] = true
+      end
     end
   end
   for _, npc_gift_data in ipairs(npc_gift_datas) do
     table.sort(npc_gift_data.data, compare_collect_data)
   end
-  if not collector_id_set[player_uid] then
+  if not has_player_row then
     table.insert(right_datas, {
       collector_id = player_uid,
-      data = {}
+      data = {},
+      is_player = true
     })
   end
   for _, npc_id in pairs(npc_list) do
-    if not collector_id_set[npc_id] then
+    if not npc_collector_id_set[npc_id] then
       table.insert(right_datas, {
         collector_id = npc_id,
-        data = {}
+        data = {},
+        is_player = false
       })
-      collector_id_set[npc_id] = true
+      npc_collector_id_set[npc_id] = true
     end
   end
   

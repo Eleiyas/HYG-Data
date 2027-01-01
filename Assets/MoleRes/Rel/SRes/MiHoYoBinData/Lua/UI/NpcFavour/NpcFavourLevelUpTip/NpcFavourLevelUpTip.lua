@@ -113,7 +113,7 @@ function M:_refresh()
     local npc_cfg = npc_module:get_npc_cfg(npc_id)
     local favour_cfg = npc_favour_module:get_npc_favour_level_cfg(level, npc_id)
     local cross_level = false
-    if prev_level == 1 and npc_favour_module:get_should_show_task(npc_id, prev_level, false) == false then
+    if prev_level == 1 and favour_data.firstExchange then
       prev_level = 0
       cross_level = true
     end
@@ -250,16 +250,24 @@ function M:_refresh_lock_content()
   UIUtil.set_text(self._txt_text_todo_desc, tip_title)
   UIUtil.set_text(self._txt_text_todo_reward, tip_des)
   CsNpcGrowthModuleUtil.SetNpcShownFavorTaskTip(npc_id, level)
+  if not player_module:is_local_player_scene_owner() then
+    UIUtil.set_active(self._trans_btn_goto, false)
+    UIUtil.set_text_by_id(self._txt_text_todo_reward, "NpcFavourTipGuestLockDesc")
+  end
 end
 
 function M:_on_goto_btn_click()
+  if self._is_anim_playing then
+    return
+  end
   local data = self:get_extra_data()
   if data then
     local favour_data = data.level_up_data
     local npc_id = favour_data.npcId
-    local task_id = CsNpcGrowthModuleUtil.GetNpcFavourTaskId(npc_id)
+    local task_id = npc_favour_module:get_favor_task_id_from_memo(npc_id)
     if task_id ~= 0 then
-      memo_module:open_memo_page(false, memo_module.tab_type.npc, npc_id, task_id)
+      tracking_module:set_tracking_by_track_type(tracking_module.track_type.memo, tracking_module.data_source_type.task, task_id, true, true)
+      tracking_module:set_cur_track_type(tracking_module.track_type.memo)
     end
   end
   self:close_self()

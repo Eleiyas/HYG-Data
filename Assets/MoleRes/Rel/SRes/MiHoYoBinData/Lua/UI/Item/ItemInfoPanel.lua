@@ -167,7 +167,9 @@ function M:_load_madel()
   if asset_path == nil or asset_path == "" then
     return
   end
-  ModelPreviewManagerIns:show_item_by_id(UIUtil.find_rect_trans(self._raw_item_icon), item_id)
+  ModelPreviewManagerIns:show_item_by_id(UIUtil.find_rect_trans(self._raw_item_icon), item_id, nil, {
+    view_name = self.__cname
+  })
 end
 
 function M:_set_cam(item_info_pos_data)

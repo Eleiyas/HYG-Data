@@ -7,8 +7,40 @@ tvshop_module.TabsType = {
 }
 tvshop_module.DefaultScenePath = "UI/UIBackgroundScene"
 tvshop_module.DefaultColorTabId = 1
+
+function tvshop_module:is_tv_shop_blocked()
+  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseTvShop)
+end
+
+function tvshop_module:try_block_tv_shop_with_tip()
+  if not self:is_tv_shop_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
+function tvshop_module:open_main_page(extra_data, use_bg_scene)
+  if self:try_block_tv_shop_with_tip() then
+    return false
+  end
+  extra_data = extra_data or {}
+  
+  local function do_open()
+    UIManagerInstance:open("UI/TVShopping/TVShoppingNewPage", extra_data)
+  end
+  
+  if use_bg_scene then
+    BGSceneManagerIns:show(do_open)
+  else
+    do_open()
+  end
+  return true
+end
+
 local STAR_ANCHOR_ITEM_ID = 30200
 local STAR_ANCHOR_MAX_COUNT = 10
+local permanent_limit_type = 2
 
 local function _parse_datetime(str)
   if str == nil or str == "" then
@@ -230,13 +262,6 @@ function tvshop_module:get_main_tab_ui_type(main_tab_id)
   return 2
 end
 
-local function _to_linear(c)
-  if c <= 0.04045 then
-    return c / 12.92
-  end
-  return ((c + 0.055) / 1.055) ^ 2.4
-end
-
 local function _parse_hex_color(str)
   if not string.is_valid(str) then
     return nil
@@ -253,9 +278,9 @@ local function _parse_hex_color(str)
     return nil
   end
   return {
-    r = _to_linear(r / 255),
-    g = _to_linear(g / 255),
-    b = _to_linear(b / 255),
+    r = r / 255,
+    g = g / 255,
+    b = b / 255,
     a = a / 255
   }
 end
@@ -281,6 +306,15 @@ function tvshop_module:get_main_tab_bg_colors(main_tab_id)
     return nil
   end
   return colors
+end
+
+function tvshop_module:get_main_tab_stamp_path(main_tab_id)
+  local cfg = self:get_main_tab_cfg(main_tab_id)
+  local stamp_path = cfg ~= nil and cfg.stamppath or nil
+  if not string.is_valid(stamp_path) then
+    return nil
+  end
+  return stamp_path
 end
 
 function tvshop_module:get_main_tab_id_by_activity_id(activity_id)
@@ -445,6 +479,25 @@ function tvshop_module:get_sub_page_data(tab_type, page_id)
   return self._page_data[page_id] or _empty_page_data
 end
 
+function tvshop_module:find_goods_location(tab_type, main_tab_id, item_id)
+  if main_tab_id == nil or item_id == nil or item_id == 0 then
+    return nil
+  end
+  self:update_page_data(tab_type)
+  for _, sub_tab in ipairs(self:get_sub_tabs_by_main(main_tab_id)) do
+    for page_id, data in pairs(self._page_data) do
+      if data.page_type == sub_tab.page_type and sub_tab.page_ids[page_id] then
+        for _, good in ipairs(array_to_table(data.page.GoodList)) do
+          if good.ItemConfigId == item_id then
+            return page_id, good.GoodsId
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
 function tvshop_module:get_cart_page_data(tab_type)
   return nil
 end
@@ -570,7 +623,111 @@ function tvshop_module:show_tag_new(page_id)
   if cfg ~= nil and cfg.pagetype == "TV_SHOP_PAGE_DAILY" then
     return true
   end
-  return false
+  local main_tab_id = self:get_main_tab_id_by_page_id(page_id)
+  return main_tab_id ~= nil and self:is_main_tab_event(main_tab_id)
+end
+
+function tvshop_module:get_main_tab_id_by_page_id(page_id)
+  if page_id == nil then
+    return nil
+  end
+  local page_cfg = self:get_page_cfg(page_id)
+  local page_type = page_cfg and page_cfg.pagetype or ""
+  local fallback
+  for _, cfg in pairs(self:get_sub_tab_cfgs()) do
+    if _parse_page_id_set(cfg.tvshoppageids)[page_id] then
+      if page_type ~= "" and cfg.pagetype == page_type then
+        return cfg.maintabid
+      end
+      if fallback == nil then
+        fallback = cfg.maintabid
+      end
+    end
+  end
+  return fallback
+end
+
+function tvshop_module:get_event_page_store_group(main_tab_id)
+  if not self:is_main_tab_event(main_tab_id) then
+    return 0
+  end
+  local sub_tabs = self:get_sub_tabs_by_main(main_tab_id)
+  local sub_tab = sub_tabs[1]
+  if sub_tab == nil then
+    return 0
+  end
+  for page_id, _ in pairs(sub_tab.page_ids) do
+    local cfg = self:get_page_cfg(page_id)
+    local group_id = cfg and cfg.storegroupid or 0
+    if group_id ~= 0 then
+      return group_id, page_id
+    end
+  end
+  return 0
+end
+
+function tvshop_module:get_event_store_group_map()
+  local map = {}
+  for main_tab_id, _ in pairs(self:get_main_tab_cfgs()) do
+    local group_id = self:get_event_page_store_group(main_tab_id)
+    if group_id ~= 0 then
+      map[group_id] = main_tab_id
+    end
+  end
+  return map
+end
+
+function tvshop_module:collect_goods_by_store_group(group_id)
+  local result = {}
+  if group_id == nil or group_id == 0 then
+    return result
+  end
+  local server_data = self:get_tvshop_data()
+  if server_data == nil then
+    return result
+  end
+  local seen = {}
+  for _, page in ipairs(array_to_table(server_data.PageList)) do
+    for _, good in ipairs(array_to_table(page.GoodList)) do
+      if not seen[good.GoodsId] then
+        local store_cfg = ExcelDataUtil.get_value(typeof(BStoreCfg), good.GoodsId)
+        if store_cfg ~= nil and store_cfg.groupid == group_id then
+          seen[good.GoodsId] = true
+          table.insert(result, good)
+        end
+      end
+    end
+  end
+  return result
+end
+
+function tvshop_module:get_display_goods(page_id, main_tab_id, page_goods)
+  if main_tab_id == nil then
+    main_tab_id = self:get_main_tab_id_by_page_id(page_id)
+  end
+  if main_tab_id ~= nil and self:is_main_tab_event(main_tab_id) then
+    local group_id = 0
+    local page_cfg = self:get_page_cfg(page_id)
+    if page_cfg ~= nil then
+      group_id = page_cfg.storegroupid or 0
+    end
+    if group_id == 0 then
+      group_id = self:get_event_page_store_group(main_tab_id)
+    end
+    if group_id ~= 0 then
+      return self:collect_goods_by_store_group(group_id)
+    end
+  end
+  local event_groups = self:get_event_store_group_map()
+  local result = {}
+  for _, good in ipairs(page_goods or {}) do
+    local store_cfg = ExcelDataUtil.get_value(typeof(BStoreCfg), good.GoodsId)
+    local group_id = store_cfg and store_cfg.groupid or 0
+    if event_groups[group_id] == nil then
+      table.insert(result, good)
+    end
+  end
+  return result
 end
 
 function tvshop_module:record_new_goods(goods_id)
@@ -603,41 +760,42 @@ function tvshop_module:get_owned_count(item_id)
   if item_id == nil or item_id == 0 then
     return 0
   end
+  local bag_num = back_bag_module:get_item_num(item_id) or 0
   if item_module:is_clothing(item_id) or item_module:is_hair(item_id) or item_module:is_eyes(item_id) then
     local codex_data = codex_module:get_data_by_id(item_id)
     if codex_data ~= nil then
-      return codex_data.IsUnlocked and 1 or 0
+      return codex_data.IsUnlocked and math.max(bag_num, 1) or bag_num
     end
     local unlock_cfg = ExcelDataUtil.get_value(typeof(BColorUnlockCfg), item_id)
     if unlock_cfg ~= nil then
       local style_id = unlock_cfg.styleid or 0
       if 0 < style_id and CsAppearanceModuleUtil.IsStyleUnlocked(style_id) then
-        return 1
+        return math.max(bag_num, 1)
       end
     end
-    return back_bag_module:get_item_num(item_id)
+    return bag_num
   end
   if item_module:is_unlock_appearance_card(item_id) then
     local unlock_cfg = ExcelDataUtil.get_value(typeof(BColorUnlockCfg), item_id)
     if unlock_cfg ~= nil then
       local style_id = unlock_cfg.styleid or 0
       if 0 < style_id and CsAppearanceModuleUtil.IsStyleUnlocked(style_id) then
-        return 1
+        return math.max(bag_num, 1)
       end
     end
-    return back_bag_module:get_item_num(item_id)
+    return bag_num
   end
   if item_module:item_is_recipe(item_id) then
     if CsRecipeManagerUtil.RecipeIsLearn(item_id) then
-      return 1
+      return math.max(bag_num, 1)
     end
-    return back_bag_module:get_item_num(item_id)
+    return bag_num
   end
   local count = CsPacketModuleUtil.GetCoinCountById(item_id)
   if count and 0 < count then
     return count
   end
-  return back_bag_module:get_item_num(item_id)
+  return bag_num
 end
 
 function tvshop_module:is_item_sold_out(goods)
@@ -660,6 +818,9 @@ function tvshop_module:get_remaining_purchase_count(goods)
   if limit_num == 0 then
     return 999
   end
+  if CsShopModuleUtil.shopData:IsTVShopGoodsSoldOut(goods) then
+    return 0
+  end
   local sold_num = goods.SoldNum or 0
   return math.max(limit_num - sold_num, 0)
 end
@@ -670,6 +831,50 @@ function tvshop_module:should_show_limit_count(goods_id)
     return false
   end
   return (store_cfg.islimitshow or 0) == 1
+end
+
+function tvshop_module:is_permanent_limit_goods(goods_id)
+  local store_cfg = ExcelDataUtil.get_value(typeof(BStoreCfg), goods_id)
+  return store_cfg ~= nil and store_cfg.limittype == permanent_limit_type
+end
+
+function tvshop_module:is_item_permanently_sold_out(goods)
+  if goods == nil or self:get_remaining_purchase_count(goods) > 0 then
+    return false
+  end
+  if self:is_permanent_limit_goods(goods.GoodsId) then
+    return true
+  end
+  return goods.LimitNum == 1 and CsShopModuleUtil.shopData:IsTVShopGoodsBought(goods.GoodsId)
+end
+
+function tvshop_module:is_daily_refresh_goods(goods_id)
+  local store_cfg = ExcelDataUtil.get_value(typeof(BStoreCfg), goods_id)
+  if store_cfg == nil or store_cfg.limittype == permanent_limit_type then
+    return false
+  end
+  local policy_id = store_cfg.refreshpolicyid or 0
+  if policy_id == 0 then
+    return true
+  end
+  local policy_cfg = ExcelDataUtil.get_value(typeof(BRefreshPolicyCfg), policy_id)
+  return policy_cfg ~= nil and policy_cfg.typestr == "REFRESH_POLICY_TYPE_DAILY"
+end
+
+function tvshop_module:get_stock_limit_text(raw_data)
+  if raw_data == nil or not self:should_show_limit_count(raw_data.GoodsId) then
+    return nil
+  end
+  local remain = self:get_remaining_purchase_count(raw_data)
+  if self:is_item_permanently_sold_out(raw_data) then
+    return nil
+  end
+  local text_id = self:is_daily_refresh_goods(raw_data.GoodsId) and "TVShopping_DailyLimit" or "TVShopping_PeriodLimit"
+  return UIUtil.get_text_by_id(text_id, remain)
+end
+
+function tvshop_module:get_daily_stock_refresh_seconds()
+  return math.max(tonumber(CsUIUtil.SecondsToNext4AM()) or 0, 0)
 end
 
 local function _get_dynamic_price_info(raw_data)
@@ -851,6 +1056,23 @@ function tvshop_module:tab_has_new_item(tab_type)
   return false
 end
 
+function tvshop_module:main_tab_has_new_item(tab_type, main_tab_id)
+  if main_tab_id == nil then
+    return false
+  end
+  for _, sub_tab in ipairs(self:get_sub_tabs_by_main(main_tab_id)) do
+    local page_id = self:find_page_id_by_type(tab_type, sub_tab.page_type, sub_tab.page_ids)
+    if page_id == nil and self:is_main_tab_event(main_tab_id) then
+      local _, cfg_page_id = self:get_event_page_store_group(main_tab_id)
+      page_id = cfg_page_id
+    end
+    if page_id ~= nil and self:page_has_new_item(tab_type, page_id) then
+      return true
+    end
+  end
+  return false
+end
+
 function tvshop_module:page_has_new_item(tab_type, page_id)
   if self:show_tag_new(page_id) == false then
     return false
@@ -859,7 +1081,7 @@ function tvshop_module:page_has_new_item(tab_type, page_id)
   if page_data == nil or page_data.page == nil then
     return false
   end
-  local goods = array_to_table(page_data.page.GoodList)
+  local goods = self:get_display_goods(page_id, self:get_main_tab_id_by_page_id(page_id), array_to_table(page_data.page.GoodList))
   local shop_data = CsShopModuleUtil.shopData
   for _, good in ipairs(goods) do
     if shop_data:IsTVShopGoodsNew(good) then

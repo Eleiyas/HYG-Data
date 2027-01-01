@@ -4,11 +4,12 @@ function little_corner_module:add_event()
   little_corner_module:remove_event()
   self._events = {}
   self._events[EventID.OnXhsPostCreated] = pack(self, little_corner_module._on_my_post_created)
-  self._events[EventID.OnXhsUserProfileUpdated] = pack(self, little_corner_module._on_user_profile_updated)
+  self._events[EventID.OnXhsIdCardProfileUpdated] = pack(self, little_corner_module._on_id_card_profile_updated)
   self._events[EventID.OnXhsCreatorLevelUpdated] = pack(self, little_corner_module._on_creator_level_updated)
   self._events[EventID.OnXhsCreatorLevelRewardReceived] = pack(self, little_corner_module._on_creator_level_reward_received)
   self._events[EventID.LuaOpenStateAllDataNotify] = pack(self, little_corner_module._on_open_state_all_data_notify)
   self._events[EventID.LuaOpenStateNotify] = pack(self, little_corner_module._on_open_state_notify)
+  self._events[EventID.OnXhsRedDotUpdated] = pack(self, little_corner_module._on_post_red_dot_updated)
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
   end
@@ -72,6 +73,7 @@ function little_corner_module:open_little_corner_page(source)
   if self:try_block_little_corner_with_tip() then
     return false
   end
+  self:request_post_red_dot()
   local extra_data = {source = source}
   self:open_window(extra_data)
   return true
@@ -81,6 +83,7 @@ function little_corner_module:open_little_corner_page_with_tab(category, source)
   if self:try_block_little_corner_with_tip() then
     return false
   end
+  self:request_post_red_dot()
   self:open_window({source = source, tab_category = category})
   return true
 end
@@ -506,21 +509,13 @@ function little_corner_module:publish_post()
     return
   end
   local title = self._post_draft.title or ""
-  local title_char_limit, content_char_limit = self:get_max_character_count_cfg()
-  if title_char_limit < CsUIUtil.GetStringCount(title) then
-    UIUtil.show_tips_by_text_id("Xhs_UI_Tips1")
-    return
-  end
   local content = self._post_draft.content or ""
-  if content_char_limit < CsUIUtil.GetStringCount(content) then
-    UIUtil.show_tips_by_text_id("Xhs_UI_Tips2")
-    return
-  end
   if not self._post_draft.photos or #self._post_draft.photos == 0 then
     UIUtil.show_tips_by_text_id("Xhs_UI_Tips3")
     return
   end
   local tag_list = self._post_draft.tag_list
+  tag_list = tag_list and self:filter_available_tags(tag_list)
   local extra_data = self:gen_post_draft_extra_data()
   local draft_photos = self._post_draft.photos
   local photos = {}
@@ -647,6 +642,54 @@ function little_corner_module:get_little_corner_reward_red_dot_state()
     self.reward_red_state = self:get_creator_level_reward_red_dot_type()
   end
   return self.reward_red_state
+end
+
+little_corner_module.red_dot_max_display_num = 99
+
+function little_corner_module:_on_post_red_dot_updated()
+  red_point_util:mark_mobile_red_point_state_dirty("little_corner")
+  lua_event_module:send_event(lua_event_module.event_type.on_little_corner_reward_notify_reddot_state_event)
+end
+
+function little_corner_module:get_little_corner_entrance_red_dot_state()
+  local reward_type = self:get_little_corner_reward_red_dot_state()
+  if reward_type ~= RedPointType.None then
+    return reward_type, 0
+  end
+  local num = CsLittleCornerModuleUtil.XhsRedDotTotalNum
+  if 0 < num then
+    return RedPointType.NumRP, num
+  end
+  return RedPointType.None, 0
+end
+
+function little_corner_module:get_post_red_dot_num(post_id)
+  return CsLittleCornerModuleUtil.GetPostRedDotNum(post_id)
+end
+
+function little_corner_module:apply_red_point(container, red_point_type, num)
+  if red_point_type == RedPointType.NumRP then
+    container:ShowNumRedPoint(math.min(num, self.red_dot_max_display_num))
+    return
+  end
+  container:ShowRedPoint(red_point_type)
+end
+
+function little_corner_module:request_post_red_dot()
+  if not OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateXhs) then
+    return
+  end
+  if self:is_little_corner_blocked() then
+    return
+  end
+  CsLittleCornerModuleUtil.GetXhsRedDot()
+end
+
+function little_corner_module:clear_post_red_dot(post_view)
+  if is_null(post_view) or post_view.Uid ~= player_module:get_player_uid() then
+    return
+  end
+  CsLittleCornerModuleUtil.ClearXhsPostRedDot(post_view.PostId)
 end
 
 function little_corner_module:parse_ootd_segment(seg)
@@ -876,15 +919,15 @@ function little_corner_module:open_user_id_card(user_id)
     return
   end
   self._pending_id_card_user_id = user_id
-  CsLittleCornerModuleUtil.GetXhsUserProfile(user_id)
+  CsLittleCornerModuleUtil.GetXhsUserIdCardProfile(user_id)
 end
 
-function little_corner_module:_on_user_profile_updated(rsp_uid)
+function little_corner_module:_on_id_card_profile_updated(rsp_uid)
   if self._pending_id_card_user_id and rsp_uid == self._pending_id_card_user_id then
     self._pending_id_card_user_id = nil
     UIManagerInstance:open("UI/LittleCorner/LittleCornerIDCardDialog", {
       user_id = rsp_uid,
-      is_followed = CsLittleCornerModuleUtil.TargetProfileIsFollowed
+      is_followed = CsLittleCornerModuleUtil.IdCardProfileIsFollowed
     })
   end
 end

@@ -1,6 +1,8 @@
 local M = G.Class("CookCheckoutDialog", G.UIWindow)
 local base = G.UIWindow
 local auto_close_duration = 3
+local chef_exp_anim_delay = 1.8
+local close_click_delay = 2
 local cook_proficiency_state = {
   exp_add = 0,
   lv_up = 1,
@@ -11,7 +13,8 @@ local chef_level_state = {
   exp_add = 0,
   lv_up = 1,
   lv_max = 2,
-  daily_max = 3
+  daily_max = 3,
+  condition_locked = 4
 }
 
 function M:init()
@@ -34,6 +37,7 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self._enable_close_time = Time.realtimeSinceStartup + close_click_delay
   self:_refresh()
   self:_start_auto_close_if_needed()
 end
@@ -57,7 +61,15 @@ function M:bind_input_action()
 end
 
 function M:_add_ui_listener()
-  self:bind_close_btn(self._btn_close)
+  self:bind_callback(self._btn_close, pack(self, M._on_btn_close_click))
+  self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
+end
+
+function M:_on_btn_close_click()
+  if Time.realtimeSinceStartup < (self._enable_close_time or 0) then
+    return
+  end
+  self:close_self()
 end
 
 function M:on_before_close()
@@ -92,8 +104,8 @@ function M:_refresh()
     end
     self:_refresh_food_name()
     self:_refresh_cook_state()
-    self:_refresh_chef_state()
   end
+  self:_refresh_chef_state()
   self:_refresh_chef_level()
 end
 
@@ -103,7 +115,8 @@ function M:_refresh_guess_ui(extra_data)
   end
   self._cook_recipe_guess_panel:set_extra_data({
     change_info = self._change_info,
-    is_show_cookware = true
+    is_show_cookware = true,
+    is_guess_fail = self._checkout_type == CookCheckoutType.GuessFail
   })
   self._cook_recipe_guess_panel:set_recipe_id(self._extra_info.RecipeId)
   self._cook_recipe_guess_panel:change_state(EUIState.Show)
@@ -117,23 +130,18 @@ function M:_refresh_success_title()
   if item_id == nil or item_id == 0 then
     return
   end
+  local item_name = item_module:get_item_name_by_id(item_id) or ""
   if self._checkout_type == CookCheckoutType.CookSuccessGold then
     if is_null(self._txt_success_gold_title) then
       return
     end
-    local item_name = item_module:get_item_name_by_id(item_id) or ""
     UIUtil.set_text(self._txt_success_gold_title, UIUtil.get_text_by_id("Cook_DishKing_Tips", item_name))
     return
   end
   if is_null(self._txt_success_advanced_title) then
     return
   end
-  local id_cfg = ExcelDataUtil.get_value(typeof(BIdCfg), item_id)
-  local show_type = ""
-  if not is_null(id_cfg) and string.is_valid(id_cfg.tag_showtype) then
-    show_type = CsGameplayTagUtilUtil.GetTagNameInGameByString(id_cfg.tag_showtype) or ""
-  end
-  UIUtil.set_text(self._txt_success_advanced_title, UIUtil.get_text_by_id("Cook_AdvancedDish_Tips", show_type))
+  UIUtil.set_text(self._txt_success_advanced_title, UIUtil.get_text_by_id("Cook_AdvancedDish_Tips", item_name))
 end
 
 function M:_get_output_item_id()
@@ -267,12 +275,27 @@ function M:_refresh_chef_state()
     state = chef_level_state.lv_max
   elseif not is_null(change) and change.IsLevelUp then
     state = chef_level_state.lv_up
-  elseif 0 < daily_limit and daily >= daily_limit then
+  elseif self:_is_chef_exp_full_but_locked(level) then
+    state = chef_level_state.condition_locked
+  elseif self:_is_repeat_cook() and 0 < daily_limit and daily >= daily_limit then
     state = chef_level_state.daily_max
   else
     state = chef_level_state.exp_add
   end
   self._state_group_chef:SetState(state)
+end
+
+function M:_is_chef_exp_full_but_locked(level)
+  if not CsCookModuleUtil.IsChefLevelConditionLocked(level + 1) then
+    return false
+  end
+  local need_exp = cooking_module:get_chef_level_segment_required_exp(level)
+  local exp = cooking_module:get_chef_level_display_exp(level, CsCookModuleUtil.GetChefLevelExp() or 0)
+  return 0 < need_exp and need_exp <= exp
+end
+
+function M:_is_repeat_cook()
+  return self._checkout_type == CookCheckoutType.CookSuccess or self._checkout_type == CookCheckoutType.CookSuccessGold or self._checkout_type == CookCheckoutType.CookSuccessAdvanced
 end
 
 function M:_get_max_chef_level()
@@ -309,7 +332,7 @@ function M:_refresh_chef_level()
   if is_null(self._chef_level_up_item) then
     return
   end
-  self._chef_level_up_item:refresh(self:_get_chef_level_change_info())
+  self._chef_level_up_item:refresh(self:_get_chef_level_change_info(), chef_exp_anim_delay)
 end
 
 function M:_show_result_tips(extra_data)

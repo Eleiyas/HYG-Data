@@ -45,6 +45,9 @@ function M:_should_show_multi_room_ui()
   if RuntimeWorldEditor.Current.IsInOverview then
     return true
   end
+  if self._single_entity_panel and self._single_entity_panel:is_entity_selected() then
+    return false
+  end
   return not self:is_other_edit_ui_force_hidden()
 end
 

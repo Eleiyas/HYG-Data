@@ -55,4 +55,8 @@ function M:is_selectable()
   return self._extra_data ~= nil and self._toggle.interactable
 end
 
+function M:get_tab_info()
+  return self._extra_data
+end
+
 return M

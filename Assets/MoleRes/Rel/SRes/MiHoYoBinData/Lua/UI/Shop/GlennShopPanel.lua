@@ -45,9 +45,11 @@ end
 function M:on_disable()
   base.on_disable(self)
   self._is_close = true
+  self:_cancel_refresh()
 end
 
 function M:on_destroy()
+  self:_cancel_refresh()
   self._grid_scroll:Close()
   base.on_destroy(self)
 end
@@ -191,6 +193,9 @@ function M:_get_latest_item(guid)
 end
 
 function M:show_num_panel(data)
+  if shop_module:try_block_glenn_shop_with_tip() then
+    return
+  end
   local latest = self:_get_latest_item(data.GUID) or data
   local store_cfg = ExcelDataUtil.get_value(typeof(BStoreCfg), data.GUID)
   local unit_price = math.ceil(data.Price * data.Discount * 0.01)
@@ -204,6 +209,9 @@ function M:show_num_panel(data)
     max_num = max_num,
     coin_id = back_bag_module.coin_type.gold,
     buy_callback = function(num, total_coin)
+      if shop_module:try_block_glenn_shop_with_tip() then
+        return false
+      end
       local cost = total_coin or unit_price * num
       if cost > back_bag_module:get_coin(back_bag_module.coin_type.gold) then
         UIUtil.show_tips_by_text_id("Item_CoinIsDeficiency")
@@ -235,6 +243,52 @@ function M:_on_shop_data_change()
   if self._is_close then
     return
   end
+  self._is_shop_data_dirty = true
+  self:_schedule_refresh()
+end
+
+function M:_on_bag_change(change_data)
+  if self._is_close then
+    return
+  end
+  self._is_bag_dirty = true
+  self:_schedule_refresh()
+end
+
+function M:_schedule_refresh()
+  if self._refresh_timer_id ~= nil then
+    return
+  end
+  self._refresh_timer_id = CsTimerManagerUtil.InvokeNextFrame(pack(self, M._flush_refresh), TimerTickPhase.LateUpdateBehavior, CsTimerManagerUtil.SCENE_INDEPENDENT)
+end
+
+function M:_cancel_refresh()
+  if self._refresh_timer_id ~= nil then
+    CsTimerManagerUtil.StopTimer(self._refresh_timer_id)
+    self._refresh_timer_id = nil
+  end
+  self._is_shop_data_dirty = false
+  self._is_bag_dirty = false
+end
+
+function M:_flush_refresh()
+  local is_shop_data_dirty = self._is_shop_data_dirty
+  local is_bag_dirty = self._is_bag_dirty
+  self._refresh_timer_id = nil
+  self._is_shop_data_dirty = false
+  self._is_bag_dirty = false
+  if self._is_close then
+    return
+  end
+  if is_shop_data_dirty then
+    self:_refresh_by_shop_data()
+  end
+  if is_bag_dirty then
+    self:_refresh_by_bag(is_shop_data_dirty)
+  end
+end
+
+function M:_refresh_by_shop_data()
   self:_create_togs()
   if is_null(self._cur_tab_info) or not self._cur_tab_info:IsShow() then
     self._cur_tab_info = nil
@@ -261,12 +315,12 @@ function M:_on_shop_data_change()
   self:_refresh_limit()
 end
 
-function M:_on_bag_change(change_data)
-  if self._is_close then
-    return
-  end
+function M:_refresh_by_bag(is_tracking_refreshed)
   for _, cls in pairs(self._shop_items) do
     cls:refresh_tracking_point_state()
+  end
+  if is_tracking_refreshed then
+    return
   end
   self:_refresh_tog_tracking_state()
   self:init_tracking_node()

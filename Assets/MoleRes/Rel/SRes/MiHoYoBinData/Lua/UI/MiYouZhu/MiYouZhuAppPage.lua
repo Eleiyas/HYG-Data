@@ -68,6 +68,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_ui_listener()
   self:_init_order_type_tabs()
   self.reward_detail_panel = self:add_panel(reward_detail_panel_cls, self._trans_reward_detail_panel)
@@ -111,11 +112,19 @@ function M:register_events()
   self:add_evt_listener(EventID.LuaOnSyncNpcHouseOrderNotify, pack(self, M._on_order_data_updated))
   self:add_evt_listener(EventID.LuaOnNpcHouseOrderUpdateNotify, pack(self, M._on_order_data_updated))
   self:add_evt_listener(EventID.LuaNpcHouseOrderScreenshotCleared, pack(self, M._on_order_data_updated))
+  self:add_evt_listener(EventID.LuaTrackingChange, pack(self, M._on_tracking_changed))
 end
 
 function M:_on_order_data_updated()
   if self.is_active then
     self:refresh()
+  end
+end
+
+function M:_on_tracking_changed()
+  if self.is_active then
+    self:_refresh_order_type_tabs()
+    self:init_track_state()
   end
 end
 
@@ -233,7 +242,7 @@ function M:_on_accept_clicked()
     npc_name = npc_cfg.name
   end
   local popup = UIUtil.get_confirm_popup()
-  popup:set_texts(UIUtil.get_text_by_id("Npc_HouseOrder_Accept_Comfirm_Content", npc_name), UIUtil.get_text_by_id("Npc_HouseOrder_Accept_Comfirm_Yes"), UIUtil.get_text_by_id("Npc_HouseOrder_Accept_Comfirm_No"), nil)
+  popup:set_texts(UIUtil.get_text_by_id("Npc_HouseOrder_Accept_Comfirm_Content", npc_name), UIUtil.get_text_by_id("Npc_HouseOrder_Accept_Comfirm_Yes"), UIUtil.get_text_by_id("Npc_HouseOrder_Accept_Comfirm_No"), UIUtil.get_text_by_id("STATION_EDIT_SAVE_TITLE"))
   popup:set_callbacks(function()
     npc_house_order_module:build_npc_order_data(self.current_order)
     if GameSceneUtility.IsCurrentSceneNpcHome(npc_house_order_module.house_order_data.npc_id) then
@@ -258,9 +267,10 @@ function M:_on_redesign_clicked()
   end
   local npc_id = self.quest_cfg.npcid
   if GameSceneUtility.IsCurrentSceneNpcHome(npc_id) then
-    CsMiTaiModuleUtil.PlaceMitaiDecorationOrder(self.current_order.OrderCfgId, function(result)
+    local order_id = self.current_order.OrderCfgId
+    CsMiTaiModuleUtil.PlaceMitaiDecorationOrder(order_id, function(result)
       if result and result.Retcode == 0 then
-        CsMiTaiModuleUtil.curOrder = CsMiTaiModuleUtil.FindOrder(self.current_order.OrderCfgId)
+        CsMiTaiModuleUtil.curOrder = CsMiTaiModuleUtil.FindOrder(order_id)
         UIManagerInstance:close_all_stack_window_without_main_page()
         world_editor_module:enter_world_editor()
       end
@@ -319,7 +329,7 @@ end
 function M:try_jump_to_npc_house(npc_id)
   npc_id = npc_id and npc_id or self.quest_cfg.npcid
   UIManagerInstance:close_all_stack_window_without_main_page()
-  GameSceneUtility.JumpToNpcHouse(npc_id)
+  CsGameplayUtilitiesSceneUtil.JumpToNpcHouseByPlayerRequest(npc_id)
 end
 
 function M:_is_valid_go_home()
@@ -589,17 +599,12 @@ function M:_get_npc_order_priority(orders)
         return 4
       end
       has_unreleased = true
-    elseif npc_house_order_module:is_order_state_visible(order) then
-      has_visible = true
     elseif npc_house_order_module:is_order_state_accepted(order) then
       has_accepted = true
     end
   end
   if has_unreleased then
     return 3
-  end
-  if has_visible then
-    return 2
   end
   if has_accepted then
     return 1

@@ -1,5 +1,6 @@
 local M = G.Class("NicknameChangeDialog", G.UIWindow)
 local base = G.UIWindow
+local max_name_length = 14
 
 function M:init()
   base.init(self)
@@ -10,6 +11,8 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self._input_field_name.maxCharacters = max_name_length
+  self._pure_digit_listener = UIUtil.bind_pure_digit_limit(self._input_field_name)
   self:_add_btn_listener()
   self._uid = nil
 end
@@ -40,7 +43,6 @@ function M:_add_btn_listener()
   end)
   self:bind_callback(self._yes_button, pack(self, M._on_yes))
   self:bind_callback(self._no_button, pack(self, M._on_no))
-  self.binder:AddValueChangedCallback(self._input_field_name, pack(self, M._on_input_end))
 end
 
 function M:_on_btn_close_click()
@@ -64,18 +66,20 @@ end
 
 function M:_on_yes()
   local new_nick_name = self._input_field_name.text
+  local is_clear = CsUIUtil.GetStringCount(new_nick_name) == 0
+  if is_clear then
+    new_nick_name = ""
+  elseif not UIUtil.check_name_rule(new_nick_name, max_name_length) then
+    return
+  end
   social_module:friend_remark_name_change_req(self._friend_data.uid, new_nick_name)
   self:close_self()
 end
 
-function M:_on_input_end()
-  local len = 0
-  if not is_null(self._input_field_name.text) then
-    len = utf8.len(self._input_field_name.text)
-  end
-  local limit_str = string.format("%s/%s", tostring(len), tostring(self._input_field_name.characterLimit))
-  Logger.Log("[NicknameChangeDialog] limit_str:" .. limit_str)
-  UIUtil.set_text(self._txt_num_limit, limit_str)
+function M:on_destroy()
+  UIUtil.unbind_pure_digit_limit(self._input_field_name, self._pure_digit_listener)
+  self._pure_digit_listener = nil
+  base.on_destroy(self)
 end
 
 return M

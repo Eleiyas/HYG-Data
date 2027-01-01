@@ -9,8 +9,8 @@ end
 
 function M:on_create()
   base.on_create(self)
-  self._item_cls = item_module:init_item_cls(self.trans)
-  self:bind_callback(self._item_cls.btn, function()
+  self._item_cls = self:add_panel(item_module.item_v2_panel_cls_name, self.trans)
+  self:bind_callback(self._item_cls:get_btn(), function()
     if is_null(self._award_data) then
       return
     end
@@ -40,8 +40,8 @@ function M:refresh(award_data)
   if is_null(award_data) then
     return
   end
-  item_module:set_item_cls(self._item_cls, award_data.id, 0, self:get_load_proxy())
-  item_module:set_cls_num_ui(self._item_cls, award_data.min_num, award_data.max_num)
+  self._item_cls:set_item_data(award_data.id, 0)
+  self._item_cls:set_num(award_data.min_num, award_data.max_num)
 end
 
 return M

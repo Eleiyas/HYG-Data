@@ -3,6 +3,7 @@ appearance_module = appearance_module or {}
 function appearance_module:_init_cfg()
   self._tbl_change_outfit_ids = nil
   self._clothes_tab_list = nil
+  self._cloth_id_to_suit_magic_id = nil
 end
 
 function appearance_module:_init_clothes_tab_list()
@@ -33,7 +34,7 @@ function appearance_module:_init_change_outfit_ids()
       local id = tab_cfg:sectypeid(i)
       table.insert(sec_ids, id)
       local cfg = ExcelDataUtil.get_value(typeof(BChangeOutfitCfg), id)
-      sort_map[id] = cfg and cfg.sort or 0
+      sort_map[id] = cfg and cfg.sortid or 0
     end
     table.sort(sec_ids, function(a, b)
       return sort_map[a] < sort_map[b]
@@ -60,7 +61,7 @@ function appearance_module:get_suit_magic_id(suit_id)
   return suit_cfg and suit_cfg.suitmagic or 0
 end
 
-function appearance_module:get_suit_magic_video_path(suit_id)
+function appearance_module:get_suit_magic_data(suit_id)
   if suit_id == nil or suit_id == 0 then
     return nil
   end
@@ -68,15 +69,27 @@ function appearance_module:get_suit_magic_video_path(suit_id)
   if suit_magic_id == nil or suit_magic_id == 0 then
     return nil
   end
-  local suit_magic_cfg = ExcelDataUtil.get_value(typeof(BSuitMagicCfg), suit_magic_id)
-  if is_null(suit_magic_cfg) then
-    return nil
+  return ExcelDataUtil.get_value(typeof(BSuitMagicCfg), suit_magic_id)
+end
+
+function appearance_module:_init_cloth_id_to_suit_magic_id()
+  self._cloth_id_to_suit_magic_id = {}
+  local cfgs = ExcelDataUtil.get_table(typeof(BSuitMagicCfg))
+  for _, cfg in pairs(cfgs or {}) do
+    if cfg.magicclothesLength and cfg.magicclothesLength > 0 then
+      for i = 0, cfg.magicclothesLength - 1 do
+        local cloth_id = cfg:magicclothes(i)
+        self._cloth_id_to_suit_magic_id[cloth_id] = cfg.id
+      end
+    end
   end
-  local video_path = suit_magic_cfg.video
-  if not string.is_valid(video_path) or video_path == "null" then
-    return nil
+end
+
+function appearance_module:get_suit_magic_id_by_cloth_id(cloth_id)
+  if self._cloth_id_to_suit_magic_id == nil then
+    self:_init_cloth_id_to_suit_magic_id()
   end
-  return video_path
+  return self._cloth_id_to_suit_magic_id[cloth_id] or 0
 end
 
 function appearance_module:get_filter_group_title(group_id)

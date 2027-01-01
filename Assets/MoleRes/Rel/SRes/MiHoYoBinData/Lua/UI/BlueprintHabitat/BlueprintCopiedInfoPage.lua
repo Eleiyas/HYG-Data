@@ -6,8 +6,6 @@ function M:init()
   base.init(self)
   self._btn_more = nil
   self._btn_edit = nil
-  self._txt_like_num = nil
-  self._txt_paste_num = nil
 end
 
 function M:on_enable()
@@ -42,6 +40,10 @@ function M:_type_state()
   return new_blueprint_module.INFO_TYPE_STATE.copied_detail
 end
 
+function M:_timestamp_of(entry)
+  return entry and entry.CopyTimestamp or 0
+end
+
 function M:_read_key_from_extra(extra)
   return extra and extra.bp_guid or 0
 end
@@ -60,12 +62,7 @@ function M:_refresh_title_and_extra()
     return
   end
   UIUtil.set_text(self._txt_name, data.Name or "")
-  if not_null(self._txt_like_num) then
-    UIUtil.set_text(self._txt_like_num, TextMapFormatUtil.FormatAbbreviation(data.LikeCount or 0))
-  end
-  if not_null(self._txt_paste_num) then
-    UIUtil.set_text(self._txt_paste_num, TextMapFormatUtil.FormatAbbreviation(data.CopyCount or 0))
-  end
+  self:_refresh_social_counts(data)
 end
 
 function M:_bind_extra_callbacks()

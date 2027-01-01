@@ -32,7 +32,15 @@ end
 
 function M:refresh(star_data, is_select)
   self.star_data = star_data
+  local group = self._tog_headicon.group
+  local origin_allow_switch_off = group and group.allowSwitchOff
+  if group and not origin_allow_switch_off then
+    group.allowSwitchOff = true
+  end
   self._tog_headicon.isOnValue = is_select
+  if group and not origin_allow_switch_off then
+    group.allowSwitchOff = false
+  end
   if self.star_data == nil then
     self._ui_state:SetState(1)
   else

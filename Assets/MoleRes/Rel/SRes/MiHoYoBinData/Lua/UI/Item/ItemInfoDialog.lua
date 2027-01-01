@@ -1,8 +1,10 @@
 local M = G.Class("ItemInfoDialog", G.UIWindow)
 local base = G.UIWindow
 local NPC_CLOTH_SIZE_ITEM_CLS = "UI/NpcCloth/NpcClothSizeItem"
+local ITEM_ACTIVITY_ONLY_PANEL_CLS = "UI/Item/ItemActivityOnlyPanel"
 local COIN_ITEM_SELECT_PATH = "scale/node/img_select"
 local max_countdown_update_time = 5
+local SIZE_STATE_HEIGHT_THRESHOLD = 260
 
 function M:init()
   base.init(self)
@@ -19,6 +21,9 @@ function M:init()
   self._tbl_show_tag_item = nil
   self._tbl_show_line = nil
   self._countdown = nil
+  self._activity_only_panel = nil
+  self._is_activity_only = false
+  self._activity_only_activity_id = 0
   self._stack_count = 0
   self._first_item = nil
   self._is_expire_item = false
@@ -32,12 +37,16 @@ end
 
 function M:on_create()
   base.on_create(self)
+  if not_null(self._trans_activityonly) then
+    self._activity_only_panel = self:add_panel(ITEM_ACTIVITY_ONLY_PANEL_CLS, self._trans_activityonly)
+  end
   self:_add_ui_listener()
 end
 
 function M:on_enable()
   base.on_enable(self)
   local extra_data = self:get_extra_data()
+  self:_refresh_bg_blur_visible(extra_data)
   self._cur_item_index = not_null(extra_data) and extra_data.cur_item_index or 1
   if not self:_refresh_data() then
     return
@@ -82,6 +91,25 @@ function M:_add_ui_listener()
   self:bind_close_btn(self._btn_close)
 end
 
+function M:_refresh_bg_blur_visible(extra_data)
+  if is_null(self._btn_close) then
+    return
+  end
+  local mask_trans = self._btn_close.transform.parent
+  if is_null(mask_trans) then
+    return
+  end
+  local show_blur = not not_null(extra_data) or extra_data.hide_bg_blur ~= true
+  local obj_blur = UIUtil.find_gameobject(mask_trans, "BlurBG")
+  if not_null(obj_blur) then
+    UIUtil.set_active(obj_blur, show_blur)
+  end
+  local obj_mask = UIUtil.find_gameobject(mask_trans, "img_bg_mask")
+  if not_null(obj_mask) then
+    UIUtil.set_active(obj_mask, show_blur)
+  end
+end
+
 function M:set_is_expire_item(is_expire_item)
   self._is_expire_item = is_expire_item
 end
@@ -111,6 +139,8 @@ function M:_refresh_data()
   self._countdown = nil
   self._server_data = cur_data.server_data
   self._is_activity_limit_item = false
+  self._is_activity_only, self._activity_only_activity_id = item_module:get_activity_only_item_info(self._cfg_id, self._cfg)
+  self._is_activity_only = self._is_activity_only and not self._is_expire_item
   if cur_data.owned_num ~= nil then
     self._num = cur_data.owned_num
   else
@@ -122,21 +152,25 @@ function M:_refresh_data()
   if self._is_expire_item then
     self._stack_count = 1
     self._first_item = self:_get_first_item()
-    self._countdown = self._first_item.ExpireTime - TimeUtil.ServerUtcTimeSeconds
-  elseif self:_is_activity_limit_data() then
+    self._countdown = (self._first_item.ExpireTime or 0) - TimeUtil.ServerUtcTimeSeconds
+  elseif not self._is_activity_only and self:_is_activity_limit_data() then
     self._is_activity_limit_item = true
     self._stack_count = 1
     self._first_item = self:_get_first_item()
     local end_time_utc = activity_center_module:get_activity_end_time_utc(tonumber(self._first_item.ActivityId) or 0)
     if end_time_utc <= 0 and not_null(self._first_item) then
-      end_time_utc = self._first_item.ExpireTime
+      end_time_utc = self._first_item.ExpireTime or 0
     end
     self._countdown = end_time_utc - TimeUtil.ServerUtcTimeSeconds
-  elseif item_module:is_show_time_limit_ui(self._cfg_id) then
+  elseif not self._is_activity_only and item_module:is_time_limit_item(self._cfg_id) then
+    self._first_item = self:_get_first_item()
     if not_null(self._server_data) then
-      self._stack_count = CsPacketModuleUtil.GetStackCountByCfgId(self._cfg_id)
-      self._first_item = CsPacketModuleUtil.GetFirstCountdownEndItemByCfgId(self._cfg_id)
-      self._countdown = self._first_item.ExpireTime - TimeUtil.ServerUtcTimeSeconds
+      local countdown_item = CsPacketModuleUtil.GetFirstCountdownEndItemByCfgId(self._cfg_id)
+      if not_null(countdown_item) then
+        self._stack_count = CsPacketModuleUtil.GetStackCountByCfgId(self._cfg_id)
+        self._first_item = countdown_item
+        self._countdown = (self._first_item.ExpireTime or 0) - TimeUtil.ServerUtcTimeSeconds
+      end
     end
   else
     self._first_item = self:_get_first_item()
@@ -155,16 +189,17 @@ function M:_refresh_ui()
   self:_refresh_native_range_tag_ui()
   self:_refresh_source_ui()
   self:_refresh_food_perfect_ui()
-  self:_refresh_recorded_ui()
+  self:_refresh_corner_tag_ui()
   self:_refresh_server_data_ui()
   self:_refresh_item_owner_info()
   self:_refresh_coin_list_ui()
-  self:_refresh_size()
+  self:_refresh_activity_only_ui()
   if is_null(self._server_data) then
     self:_refresh_countdown_tag()
   else
     self:_refresh_countdown_ui()
   end
+  self:_refresh_size()
 end
 
 function M:_refresh_item_ui()
@@ -178,9 +213,10 @@ end
 
 function M:_refresh_normal_item_ui()
   if self._item_cls == nil then
-    self._item_cls = item_module:init_item_cls(self._trans_item)
+    self._item_cls = self:add_panel(item_module.item_v2_panel_cls_name, self._trans_item)
+    self._item_cls:set_use_big_icon(true)
   end
-  item_module:set_item_cls(self._item_cls, self._cfg_id, 0, self:get_load_proxy(), self._server_data, true)
+  self._item_cls:set_item_data(self._cfg_id, 0, self._first_item)
   UIUtil.set_text(self._txt_have_num, UIUtil.get_text_by_id("Bag_ItemDetail_OwnNum", tostring(self._num)))
 end
 
@@ -189,7 +225,7 @@ function M:_refresh_suit_item_ui()
     self._suit_item_panel = self:add_panel(common_ui_module.common_item_cls_name, self._trans_suit_item)
   end
   local cfg = self._cfg
-  item_module:set_item_big_icon_with_prismatic(self._suit_item_panel._img_icon_dynamic, 0, cfg, self:get_load_proxy(), self._suit_item_panel._img_furniture_dynamic_prismatic)
+  item_module:set_item_big_icon(self._suit_item_panel._img_icon_dynamic, 0, cfg, self:get_load_proxy())
   self._suit_item_panel._ui_state_group_quality:SetState(cfg.rank)
 end
 
@@ -360,8 +396,8 @@ function M:_refresh_food_perfect_ui()
   UIUtil.set_active(self._obj_food_perfect, item_module:is_food_perfect(item))
 end
 
-function M:_refresh_recorded_ui()
-  if is_null(self._obj_recorded) then
+function M:_refresh_corner_tag_ui()
+  if is_null(self._state_group_corner_tag_type) then
     return
   end
   local cfg_id = self._cfg_id or 0
@@ -371,12 +407,24 @@ function M:_refresh_recorded_ui()
     cfg_id = item.ConFigID or cfg_id
     id_cfg = item.idCfg
   end
-  local is_animal = 0 < cfg_id and item_module:is_animal(cfg_id, id_cfg)
-  UIUtil.set_active(self._obj_recorded, is_animal and not CsGalleryModuleUtil.HasDonated(cfg_id))
+  local state = item_module.corner_tag_type.none
+  if 0 < cfg_id and item_module:is_animal(cfg_id, id_cfg) and not CsGalleryModuleUtil.HasDonated(cfg_id) then
+    state = item_module.corner_tag_type.not_donated
+  elseif 0 < cfg_id and item_module:item_is_recipe(cfg_id) and CsPacketModuleUtil.CardItemIsLearned(cfg_id, false) then
+    state = item_module.corner_tag_type.learned
+  end
+  self._state_group_corner_tag_type:SetState(state)
 end
 
 function M:_refresh_size()
-  LayoutRebuilder.ForceRebuildLayoutImmediate(self._trans_scroll_view_content)
+  CsCoroutineManagerUtil.InvokeNextFrame(function()
+    if not self.is_active or is_null(self._trans_scroll_view_content) then
+      return
+    end
+    LayoutRebuilder.ForceRebuildLayoutImmediate(self._trans_scroll_view_content)
+    local height = self._trans_scroll_view_content:GetHeight()
+    self._ui_state_group_size:SetState(height > SIZE_STATE_HEIGHT_THRESHOLD and 1 or 0)
+  end)
 end
 
 function M:_refresh_item_owner_info()
@@ -522,16 +570,24 @@ local function _format_countdown_text(countdown)
   return ""
 end
 
+function M:_refresh_activity_only_ui()
+  if self._activity_only_panel == nil then
+    return
+  end
+  self._activity_only_panel:refresh(self._activity_only_activity_id)
+  self._activity_only_panel:set_active(self._is_activity_only)
+end
+
 function M:_is_activity_limit_data()
   local real_server_data = self:_get_first_item()
-  return not_null(real_server_data) and real_server_data.ActivityId ~= 0
+  return not_null(real_server_data) and (real_server_data.ActivityId or 0) ~= 0
 end
 
 function M:_refresh_countdown_tag()
   if is_null(self._obj_countdown) then
     return
   end
-  local is_time_limit_item = item_module:is_show_time_limit_ui(self._cfg_id)
+  local is_time_limit_item = item_module:is_time_limit_item(self._cfg_id) and not self._is_activity_only
   UIUtil.set_active(self._obj_countdown, is_time_limit_item)
   if is_time_limit_item then
     local cfgs = ExcelDataUtil.get_table(typeof(BTimeLimitItemCfg))
@@ -573,11 +629,12 @@ function M:_refresh_countdown_ui()
   if is_null(self._obj_countdown) then
     return
   end
-  UIUtil.set_active(self._obj_countdown, self._countdown ~= nil)
+  local is_show_countdown = not self._is_activity_only and self._countdown ~= nil
+  UIUtil.set_active(self._obj_countdown, is_show_countdown)
   if self._countdown == nil or is_null(self._first_item) then
     return
   end
-  if self._first_item.ExpireTime <= 0 and not self._is_activity_limit_item then
+  if (self._first_item.ExpireTime or 0) <= 0 and not self._is_activity_limit_item then
     return
   end
   local day, hour, min, sec = LuaTimeUtil.split_time(math.floor(self._countdown))

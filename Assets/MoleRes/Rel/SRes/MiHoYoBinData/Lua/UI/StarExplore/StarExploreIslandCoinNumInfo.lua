@@ -72,7 +72,7 @@ function M:refresh_ui()
   UIUtil.set_image(self._img_icon, self._coin_icon, self:get_load_proxy())
   if not_null(self._island_progress) then
     self._token = self._island_progress.Current
-    UIUtil.set_text(self._txt_icon, self._island_progress.Current .. "/" .. self._island_progress.Goal)
+    UIUtil.set_text(self._txt_icon, TextMapFormatUtil.FormatInteger(self._island_progress.Current) .. "/" .. TextMapFormatUtil.FormatInteger(self._island_progress.Goal))
   end
   UIUtil.set_active(self._trans_star, self._island_progress.Goal > 0)
 end

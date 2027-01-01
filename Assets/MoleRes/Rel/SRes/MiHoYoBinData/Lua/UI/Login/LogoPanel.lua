@@ -4,12 +4,16 @@ local splash_duration = 3
 
 function M:show_logo(callback)
   self._callback = callback
+  self._logo_started = true
   if ApplicationUtil.IsUnityEditor() then
     self:_start_game()
     return
   end
   self:_set_panel_active(true, false, false)
-  if CsGameManagerUtil.gameConfig:IsCN() then
+  if ApplicationUtil.IsVietnamPackage() then
+    UIUtil.set_image(self._logo, "Localization/Image/vi/GamotaLogo.png", self.holder:get_load_proxy())
+    UIUtil.set_active(self._txt_copyright, false)
+  elseif CsGameManagerUtil.gameConfig:IsCN() then
     UIUtil.set_image(self._logo, "Localization/Image/zh-CN/Logo.png", self.holder:get_load_proxy())
   else
     UIUtil.set_image(self._logo, "Localization/Image/en/Logo.png", self.holder:get_load_proxy())
@@ -17,6 +21,22 @@ function M:show_logo(callback)
   end
   self:play_anim("logo_enter")
   CsCoroutineManagerUtil.InvokeAfterSplashScreen(splash_duration, function()
+    self:play_anim("logo_exit", function()
+      if ApplicationUtil.IsVietnamPackage() then
+        self:_show_mihoyo_logo()
+      else
+        self:_show_warning()
+      end
+    end)
+  end)
+end
+
+function M:_show_mihoyo_logo()
+  self:_set_panel_active(true, false, false)
+  UIUtil.set_image(self._logo, "Localization/Image/vi/Logo.png", self.holder:get_load_proxy())
+  UIUtil.set_active(self._txt_copyright, false)
+  self:play_anim("logo_enter")
+  CsCoroutineManagerUtil.Invoke(splash_duration, function()
     self:play_anim("logo_exit", function()
       self:_show_warning()
     end)
@@ -78,7 +98,7 @@ end
 
 function M:on_destroy()
   base.on_destroy(self)
-  if not self._start_game_called then
+  if self._logo_started and not self._start_game_called then
     self:_start_game()
   end
 end

@@ -25,12 +25,13 @@ function M:refresh_red_dot()
   if is_null(self._red_dot) then
     return
   end
-  local has_red = tvshop_module:page_has_new_item(self._tab_type, self._page_id)
-  if has_red then
+  self._has_red = tvshop_module:page_has_new_item(self._tab_type, self._page_id)
+  if self._has_red then
     self._red_dot:ShowRedPoint(RedPointType.NewRp)
   else
     self._red_dot:ShowRedPoint(RedPointType.None)
   end
+  self:_refresh_event_badge()
 end
 
 function M:refresh_data(tab_type, page_type, page_id, call_back)
@@ -50,9 +51,10 @@ function M:_refresh_event_badge()
   if is_null(self._obj_event_badge) then
     return
   end
-  local is_event = tvshop_module:is_event_page(self._page_id)
+  local main_tab_id = tvshop_module:get_main_tab_id_by_page_id(self._page_id)
+  local is_event = main_tab_id ~= nil and tvshop_module:is_main_tab_event(main_tab_id)
   local is_selected = self._toggle_ex ~= nil and self._toggle_ex.isOn
-  UIUtil.set_active(self._obj_event_badge, is_event and not is_selected)
+  UIUtil.set_active(self._obj_event_badge, is_event and not is_selected and not self._has_red)
 end
 
 function M:set_toggle_ison(is_on)

@@ -24,11 +24,21 @@ end
 
 function M:_refresh_ui()
   base._refresh_ui(self)
+  self:_refresh_question_ui()
   if is_null(self._recipe_data) then
     UIUtil.set_active(self._toolbubble, false)
     return
   end
   self:_refresh_cookware_ui()
+  self:_play_anim()
+end
+
+function M:_refresh_question_ui()
+  if is_null(self._obj_question) then
+    return
+  end
+  local extra_data = self:get_extra_data() or {}
+  UIUtil.set_active(self._obj_question, extra_data.is_guess_fail == true)
 end
 
 function M:_refresh_cookware_ui()
@@ -55,6 +65,13 @@ function M:_refresh_cookware_ui()
   else
     self._state_group_toolbubble:SetState(1)
   end
+end
+
+function M:_play_anim()
+  for _, cls in ipairs(self._all_items) do
+    cls:play_anim("anim_cookrecipeguesspanel_wrong_in")
+  end
+  self._anim_tips:Play("anim_cookrecipeguesspanel_wrong_in")
 end
 
 return M

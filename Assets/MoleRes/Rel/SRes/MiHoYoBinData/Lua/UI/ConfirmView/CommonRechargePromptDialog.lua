@@ -83,8 +83,6 @@ function M:_on_btn_buy_click()
   if self._selected_cfg:goodsid_is_empty() then
     return
   end
-  local paid_goods_data = self._selected_goods
-  local goods_name = self._selected_cfg.goodsname
   CsGameStoreModuleUtil.PayGoods(self._selected_cfg.goodsid, function(ret, msg)
     if ret ~= 0 then
       Logger.LogWarning("[CommonRechargePromptDialog] Pay failed, ret=" .. tostring(ret) .. " msg=" .. tostring(msg))
@@ -94,7 +92,6 @@ function M:_on_btn_buy_click()
     if not_null(self.game_obj) then
       self:close_self()
     end
-    curio_emporium_module:show_top_up_reward(paid_goods_data, goods_name)
   end, self._selected_cfg.goodsname)
 end
 

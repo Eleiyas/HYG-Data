@@ -13,6 +13,8 @@ function M:init()
   self._unlock_cfgs = {}
   self._cur_select = 0
   self._items = {}
+  self._ui_state_entered = false
+  self._ui_state_tag = nil
 end
 
 function M:on_create()
@@ -23,11 +25,43 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self:_enter_ui_state()
   self:refresh()
 end
 
 function M:on_disable()
   base.on_disable(self)
+  self:_exit_ui_state()
+end
+
+function M:on_release()
+  if self._ui_state_entered then
+    Logger.LogWarning(string.format("[UIState] %s 释放时仍持有 UI 状态(未经过 on_disable), 在 on_release 兜底 exit", self.__cname))
+    self:_exit_ui_state()
+  end
+  base.on_release(self)
+end
+
+function M:_enter_ui_state()
+  if self._ui_state_entered then
+    return
+  end
+  local entrance_tag = Lua3CUtil.get_ui_state_tag_by_entrance(FunctionEntranceType.ChatAction)
+  local used_tag = Lua3CUtil.enter_ui_state(self.__cname, entrance_tag)
+  if used_tag ~= nil then
+    self._ui_state_entered = true
+    self._ui_state_tag = used_tag
+  end
+end
+
+function M:_exit_ui_state()
+  if not self._ui_state_entered then
+    return
+  end
+  local used_tag = self._ui_state_tag
+  self._ui_state_entered = false
+  self._ui_state_tag = nil
+  Lua3CUtil.exit_ui_state(self.__cname, used_tag)
 end
 
 function M:register_events()
@@ -40,11 +74,13 @@ end
 
 function M:bind_input_action()
   base.bind_input_action(self)
+  self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
   self:bind_input_and_btn(ActionType.Act.OpenChatAction, self._btn_close)
 end
 
 function M:_add_ui_listener()
   self:bind_callback(self._btn_close, pack(self, M._on_btn_close_click))
+  self:bind_callback(self._btn_click_mask, pack(self, M._on_btn_close_click))
 end
 
 function M:_on_btn_close_click()

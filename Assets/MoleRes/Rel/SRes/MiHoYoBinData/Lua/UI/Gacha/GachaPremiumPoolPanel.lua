@@ -24,8 +24,8 @@ function M:_refresh_extend()
 end
 
 function M:_refresh_draw_item()
-  self:refresh_draw_ticket_price(GachaConst.draw_count.once, self._txt_num_once, self._img_icon_coin_once)
-  self:refresh_draw_ticket_price(GachaConst.draw_count.ten, self._txt_num_ten_disc, self._img_icon_coin_ten)
+  gacha_module:refresh_draw_ticket_price(self._activity_cfg, GachaConst.draw_count.once, self._txt_num_once, self._img_icon_coin_once, self:get_load_proxy())
+  gacha_module:refresh_draw_ticket_price(self._activity_cfg, GachaConst.draw_count.ten, self._txt_num_ten_disc, self._img_icon_coin_ten, self:get_load_proxy())
 end
 
 function M:_try_auto_play_video()
@@ -45,11 +45,11 @@ function M:_on_btn_video_click()
 end
 
 function M:_on_btn_single_click()
-  self:do_draw(false)
+  gacha_module:do_draw(self._activity_cfg, false)
 end
 
 function M:_on_btn_ten_click()
-  self:do_draw(true)
+  gacha_module:do_draw(self._activity_cfg, true)
 end
 
 function M:_play_video(video_id)

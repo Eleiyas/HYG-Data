@@ -14,6 +14,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_btn_listener()
   UIUtil.set_active(self._trans_platform_item, false)
 end

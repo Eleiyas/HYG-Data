@@ -210,33 +210,6 @@ commands.ShowPage = {
     end
   end
 }
-commands.SetGuduomanOverload = {
-  name = "SetGuduomanOverload",
-  cname = "谷多曼过载状态",
-  desc = "设置2D谷多曼过载状态: 0=正常 1=轻度排队 2=重度排队 3=熔断(离线)",
-  param = {
-    {
-      index = 1,
-      name = "status_type (0正常/1轻度/2重度/3熔断)",
-      type = "int",
-      default_value = "0"
-    },
-    {
-      index = 2,
-      name = "count (前方排队人数，仅1/2生效)",
-      type = "int",
-      is_unrequired = true,
-      default_value = "0"
-    }
-  },
-  examples = "SetGuduomanOverload 3 0",
-  keyword = "谷多曼",
-  fun = function(params)
-    local status_type = tonumber(params[1]) or 0
-    local count = tonumber(params[2]) or 0
-    CsAIAssistantModuleUtil.DebugSetGuduomanOverloadState(status_type, count)
-  end
-}
 local GUDUOMAN_INTERVIEW_DEFAULT_NPC_ID = 80003
 local GUDUOMAN_INTERVIEW_DEFAULT_TARGET_ID = "0"
 local GUDUOMAN_INTERVIEW_DEFAULT_TOPIC = "1"
@@ -1834,6 +1807,80 @@ commands.OpenStateChange = {
     GMPro:send_gm("OPEN_STATE_CHANGE " .. params[1] .. " " .. params[2], true, true)
   end
 }
+
+local function _collect_open_state_list()
+  local list = {}
+  local names = Enum.GetNames(typeof(OpenStateType))
+  for i = 0, names.Length - 1 do
+    local name = names:GetValue(i)
+    local value = OpenStateUtil.ConvertStringToStateTypeValue(name)
+    if value ~= 0 then
+      local state_type = OpenStateType[name]
+      table.insert(list, {
+        value = value,
+        name = name,
+        is_open = OpenStateUtil.GetStateIsOpen(state_type),
+        open_time = OpenStateUtil.GetStateOpenTime(state_type)
+      })
+    end
+  end
+  table.sort(list, function(a, b)
+    return a.value < b.value
+  end)
+  return list
+end
+
+local function _format_open_state(info)
+  return string.format("%d\t%s\t%s\topen_time=%d", info.value, info.name, info.is_open and "开启" or "关闭", info.open_time)
+end
+
+commands.OpenStateQuery = {
+  name = "OpenStateQuery",
+  cname = "查看OpenState",
+  desc = "查看客户端缓存的OpenState开关状态（数据来自服务器下发）。填枚举值查单条；留空则输出全部到日志",
+  param = {
+    {
+      index = 1,
+      name = "OpenState ID(留空=全部)",
+      type = "uint",
+      is_unrequired = true
+    }
+  },
+  examples = "OpenStateQuery 73 / OpenStateQuery",
+  keyword = "测试",
+  fun = function(params)
+    local arg = params and params[1]
+    local list = _collect_open_state_list()
+    if arg ~= nil and arg ~= "" then
+      local target = tonumber(arg)
+      if target == nil then
+        UIUtil.show_tips("参数无效：" .. tostring(arg))
+        return
+      end
+      for _, info in ipairs(list) do
+        if info.value == target then
+          local msg = "[GM][OpenState] " .. _format_open_state(info)
+          Logger.Log(msg)
+          UIUtil.show_tips(msg)
+          return
+        end
+      end
+      UIUtil.show_tips("未找到OpenState：" .. tostring(target))
+      return
+    end
+    local open_count = 0
+    local lines = {}
+    for _, info in ipairs(list) do
+      if info.is_open then
+        open_count = open_count + 1
+      end
+      table.insert(lines, _format_open_state(info))
+    end
+    local summary = string.format("[GM][OpenState] 共%d项，开启%d项，关闭%d项", #list, open_count, #list - open_count)
+    Logger.Log(summary .. "\n" .. table.concat(lines, "\n"))
+    UIUtil.show_tips(summary .. "，明细见日志")
+  end
+}
 commands.OpenThemeSeasonPage = {
   name = "OpenThemeSeasonPage",
   cname = "打开赛季主界面",
@@ -1895,6 +1942,74 @@ commands.ThemeSeasonDebugMode = {
     UIUtil.show_tips(on and "BP调试模式已开启" or "BP调试模式已关闭")
   end
 }
+commands.ThemeSeasonNpcStage = {
+  name = "TS_NpcStage",
+  cname = "BP展示NPC模型",
+  desc = "本地开关：开启后印象馆页/星湾兑换页签展示 NPC 星球（默认态看 NPC，点物品运镜预览）；关闭时星球照常加载但隐藏，界面只留 UI 且进界面即选中默认项。特殊奖励演出不受本开关影响，恒走星球舞台",
+  param = {
+    {
+      index = 1,
+      name = "开关",
+      type = "uint",
+      value_dropdown = "valuelist:1&开启#0&关闭",
+      default_value = "value:1"
+    }
+  },
+  keyword = "赛季&BP",
+  fun = function(params)
+    local on = tonumber(params[1]) == 1
+    theme_season_module:set_npc_stage_enabled(on)
+    theme_season_module:refresh_active_exchange_stage_visible()
+    UIUtil.show_tips(on and "BP展示NPC模型：已开启" or "BP展示NPC模型：已关闭")
+  end
+}
+commands.ThemeSeasonBonusPerform = {
+  name = "TS_BonusPerform",
+  cname = "BP特殊奖励演出",
+  desc = "在兑换界面（印象馆页 / 星湾兑换页签）打开时触发一次特殊奖励演出：收起UI → 相机回全景 → 阿奇宝飞入 → NPC台词 → 奖励弹窗 → 恢复UI。只走表现，不发兑换请求也不改兑换数据",
+  param = {
+    {
+      index = 1,
+      name = "奖励物品id(0=取当前NPC的bonus商品)",
+      type = "uint",
+      default_value = "value:0"
+    },
+    {
+      index = 2,
+      name = "复数领取",
+      type = "uint",
+      value_dropdown = "valuelist:0&单件#1&复数",
+      default_value = "value:0"
+    }
+  },
+  keyword = "赛季&BP",
+  fun = function(params)
+    local item_id = tonumber(params[1]) or 0
+    local is_batch = tonumber(params[2]) == 1
+    local started, reason = theme_season_module:debug_start_npc_bonus_perform(item_id, is_batch)
+    UIUtil.show_tips(started and "特殊奖励演出已触发" or "触发失败：" .. reason)
+  end
+}
+commands.ThemeSeasonForceSeasonEnd = {
+  name = "TS_ForceSeasonEnd",
+  cname = "模拟赛季关闭",
+  desc = "本地模拟赛季已关闭：客户端赛季状态恒为已结束，不受服务器活动通知重算影响，关闭开关后立刻按服务器数据恢复。只改客户端表现，已打开的界面需重开才刷新",
+  param = {
+    {
+      index = 1,
+      name = "开关",
+      type = "uint",
+      value_dropdown = "valuelist:1&开启#0&关闭",
+      default_value = "value:1"
+    }
+  },
+  keyword = "赛季&BP",
+  fun = function(params)
+    local on = tonumber(params[1]) == 1
+    theme_season_module:set_force_season_ended(on)
+    UIUtil.show_tips(on and "已模拟赛季关闭" or "已恢复服务器赛季状态")
+  end
+}
 commands.ThemeSeasonDumpStory = {
   name = "TS_DumpStory",
   cname = "输出剧情章节状态",
@@ -1928,14 +2043,60 @@ commands.ThemeSeasonClearEntryTip = {
     UIUtil.show_tips("已清除赛季" .. tostring(season_id) .. "的入口tip记录")
   end
 }
-commands.NpcGoodsClearAll = {
-  name = "NpcGoodsClearAll",
-  cname = "清空NPC兑换记录",
-  desc = "清空所有NPC商品兑换记录（服务器命令）",
-  param = nil,
+commands.ThemeSeasonClearPvRecord = {
+  name = "TS_ClearPvRecord",
+  cname = "清除赛季PV观看记录",
+  desc = "清除赛季PV已观看记录（红点持久化，按PV配置ID记录），清除后重新进入赛季集合页（故事已开启）会再次自动全屏首播，供QA复测。PV配置ID填0则清空全部PV记录",
+  param = {
+    {
+      index = 1,
+      name = "PV配置ID(0=清空全部)",
+      type = "uint",
+      default_value = "value:0"
+    }
+  },
+  examples = "TS_ClearPvRecord 0",
   keyword = "赛季&BP",
   fun = function(params)
-    GMPro:send_gm("NPC_GOODS_CLEAR_ALL", true, true)
+    local pv_id = tonumber(params and params[1]) or 0
+    local record_type = red_point_module.red_point_type.theme_season_pv_played
+    if pv_id <= 0 then
+      red_point_module:delete_all_record(record_type)
+      UIUtil.show_tips("已清空全部赛季PV观看记录")
+      return
+    end
+    red_point_module:delete_record_with_id(record_type, pv_id)
+    UIUtil.show_tips("已清除PV" .. tostring(pv_id) .. "的观看记录")
+  end
+}
+commands.ThemeSeasonNpcGoodsClear = {
+  name = "TS_NpcGoodsClear",
+  cname = "清空NPC兑换线",
+  desc = "清空NPC商品兑换记录。填NPC配置ID清空单个NPC（服务器命令 NPC_GOODS_CLEAR），填ALL清空全部NPC（服务器命令 NPC_GOODS_CLEAR_ALL）",
+  param = {
+    {
+      index = 1,
+      name = "NPC配置ID / ALL",
+      type = "string"
+    }
+  },
+  examples = "TS_NpcGoodsClear 1008 / TS_NpcGoodsClear ALL",
+  keyword = "赛季&BP",
+  fun = function(params)
+    local arg = params and params[1]
+    if arg == nil or arg == "" then
+      UIUtil.show_tips("请填写NPC配置ID或ALL")
+      return
+    end
+    if string.upper(arg) == "ALL" then
+      GMPro:send_gm("NPC_GOODS_CLEAR_ALL", true, true)
+      return
+    end
+    if tonumber(arg) == nil then
+      UIUtil.show_tips("参数无效：" .. tostring(arg))
+      return
+    end
+    GMPro:send_gm("NPC_GOODS_CLEAR " .. table.concat(params, " "), true, true)
   end
 }
 commands.XhsSetLevel = {
@@ -2146,6 +2307,42 @@ commands.RemoveBuff = {
     local stack_count = tonumber(params[2]) or 1
     local player_guid = player_module:get_player_guid()
     CsGameplayUtilitiesBuffUtil.RemoveBuff(player_guid, buff_id, player_guid, stack_count)
+  end
+}
+commands.ShowSpringFestivalFireworkOpenTip = {
+  name = "ShowSpringFestivalFireworkOpenTip",
+  cname = "春节-烟火大会开启Tips",
+  desc = "强制播放烟火大会开启Tips，用于反复测试动效；不修改活动状态、红点或已展示记录。",
+  param = {},
+  examples = "ShowSpringFestivalFireworkOpenTip",
+  keyword = "春节 烟火大会 Tips 动效",
+  fun = function(_params)
+    local tip_state = spring_festival_activity_module.corner_open_tip_state.firework
+    hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.spring_festival_corner_open_tip, tip_state)
+  end
+}
+commands.ShowSpringFestivalTasselTip = {
+  name = "ShowSpringFestivalTasselTip",
+  cname = "春节-福袋掉落上限Tips",
+  desc = "强制播放春节福袋掉落上限Tips；group_id 2=数量降低，3=无法再获得。",
+  param = {
+    {
+      index = 1,
+      name = "提示状态",
+      type = "uint",
+      value_dropdown = "valuelist:2&数量降低#3&无法再获得",
+      default_value = "value:2"
+    }
+  },
+  examples = "ShowSpringFestivalTasselTip 2",
+  keyword = "春节 福袋 绶带 Tips 动效",
+  fun = function(params)
+    local group_id = tonumber(params[1]) or 2
+    if group_id ~= 2 and group_id ~= 3 then
+      Logger.LogWarning("[GM][ShowSpringFestivalTasselTip] invalid group_id: " .. tostring(group_id))
+      return
+    end
+    hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.spring_festival_tassel_tip, group_id)
   end
 }
 commands.ShowHUDRequest = {
@@ -2474,6 +2671,76 @@ commands.SetGalleryInteractionTokenIds = {
     player_controller_module:_handle_lua_add_gallery_interaction_data(token_id_list)
     lua_event_module:send_event(lua_event_module.event_type.refresh_gallery_coin_panel)
     EventCenter.Broadcast(EventID.LuaShowTips, "已设置万象馆token_id: " .. raw)
+  end
+}
+commands.SendLoadingTip = {
+  name = "SendLoadingTip",
+  cname = "发送LoadingTip",
+  desc = "把指定 tip id 加入 Loading Tips 的 GM 优先队列，下次 loading 挑选时优先展示（需当前场景可显示且已解锁）",
+  param = {
+    {
+      index = 1,
+      name = "tip id",
+      type = "uint"
+    }
+  },
+  examples = "SendLoadingTip 1001",
+  keyword = "界面",
+  fun = function(params)
+    local tip_id = tonumber(params and params[1])
+    if tip_id == nil then
+      EventCenter.Broadcast(EventID.LuaShowTips, "tip id 不能为空")
+      return
+    end
+    local _, msg = loading_tips_module:gm_enqueue_tip(tip_id)
+    EventCenter.Broadcast(EventID.LuaShowTips, msg)
+  end
+}
+local _safe_area_overlay_go, _safe_area_overlay_timer
+commands.ShowSafeArea = {
+  name = "ShowSafeArea",
+  cname = "显示SafeArea区域",
+  desc = "在屏幕最顶层绘制50%半透明白色SafeArea遮罩，3秒后自动关闭",
+  param = {},
+  examples = "ShowSafeArea",
+  keyword = "界面",
+  fun = function(params)
+    if not is_null(GMPro) then
+      GMPro:close_self()
+    end
+    if _safe_area_overlay_timer then
+      CsTimerManagerUtil.StopTimer(_safe_area_overlay_timer)
+      _safe_area_overlay_timer = nil
+    end
+    if not is_null(_safe_area_overlay_go) then
+      GameObject.Destroy(_safe_area_overlay_go)
+      _safe_area_overlay_go = nil
+    end
+    local canvas_rect = UIManagerInstance and UIManagerInstance.canvas_rect
+    if is_null(canvas_rect) or Screen.width <= 0 or 0 >= Screen.height then
+      return
+    end
+    local safe = Screen.safeArea
+    local go = GameObject("GM_SafeAreaOverlay")
+    go.transform:SetParent(canvas_rect, false)
+    go.transform:SetAsLastSibling()
+    local img = go:AddComponent(typeof(Image))
+    img.color = Color(1, 1, 1, 0.5)
+    img.raycastTarget = false
+    local rect = go:GetComponent(typeof(RectTransform))
+    rect.anchorMin = Vector2(safe.xMin / Screen.width, safe.yMin / Screen.height)
+    rect.anchorMax = Vector2(safe.xMax / Screen.width, safe.yMax / Screen.height)
+    rect.offsetMin = Vector2.zero
+    rect.offsetMax = Vector2.zero
+    rect.localScale = Vector3.one
+    _safe_area_overlay_go = go
+    _safe_area_overlay_timer = CsTimerManagerUtil.StartTimer(3, function()
+      _safe_area_overlay_timer = nil
+      if not is_null(_safe_area_overlay_go) then
+        GameObject.Destroy(_safe_area_overlay_go)
+        _safe_area_overlay_go = nil
+      end
+    end)
   end
 }
 return GMCommand

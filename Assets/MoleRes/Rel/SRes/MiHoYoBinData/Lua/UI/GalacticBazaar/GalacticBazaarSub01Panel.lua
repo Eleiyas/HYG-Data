@@ -37,6 +37,7 @@ function M:on_create()
   self._mission_total = 0
   self._mission_completed = 0
   self._is_finishing_startup_stage = false
+  self._daily_stage_entered = false
   local reward_cfg = galactic_bazaar_module:get_startup_reward_cfg(1)
   UIUtil.set_image(self._trans_gift_icon, reward_cfg.iconpath, self:get_load_proxy())
 end
@@ -45,7 +46,7 @@ function M:on_enable()
   base.on_enable(self)
   self._cfg = self:get_extra_data()
   self._tween = DOTween.Sequence()
-  self._get_gift = self:_is_all_startup_rewards_taken()
+  self._get_gift = self._daily_stage_entered or self:_is_all_startup_rewards_taken()
   if self._get_gift then
     self._ui_state_safearea:SetState(1)
     self:_refresh_daily_missions()
@@ -61,7 +62,11 @@ function M:on_disable()
     self.mission_tip:change_state(EUIState.Hide)
   end
   if self._tween then
+    self._tween:Kill(false)
     self._tween = nil
+  end
+  if self._is_finishing_startup_stage then
+    self:_enter_daily_stage()
   end
   base.on_disable(self)
 end
@@ -255,7 +260,7 @@ function M:_refresh_missions_status()
     ratio = (shown - 1) / (self._mission_total - 1)
   end
   self._slider_missionstate.value = ratio
-  UIUtil.set_text_by_id(self._text_missionstate, "GalacticBazaarSub01Panel_text_FrontDesc_8", tostring(shown), tostring(self._mission_total))
+  UIUtil.set_text_by_id(self._text_missionstate, "GalacticBazaarSub01Panel_text_FrontDesc_8", TextMapFormatUtil.FormatInteger(shown), TextMapFormatUtil.FormatInteger(self._mission_total))
   self._all_completed = AllIsCompleted
   self:_refresh_mission_progress_state()
   if self._is_fresh_status then
@@ -361,7 +366,7 @@ function M:fresh_slider_and_icons()
       end, function()
         self._anim_pos_table[k]:SetTrigger("trans")
         self._clone_point_panels[curr_mission]:SetState(0)
-        UIUtil.set_text_by_id(self._text_missionstate, "GalacticBazaarSub01Panel_text_FrontDesc_8", tostring(curr_mission), tostring(self._mission_total))
+        UIUtil.set_text_by_id(self._text_missionstate, "GalacticBazaarSub01Panel_text_FrontDesc_8", TextMapFormatUtil.FormatInteger(curr_mission), TextMapFormatUtil.FormatInteger(self._mission_total))
         self:_refresh_mission_progress_state()
       end))
     end
@@ -383,14 +388,35 @@ function M:_play_startup_finish_anim()
     _, self.FistTimeTip = UIManagerInstance:open("UI/GalacticBazaar/GalacticBazaarFinishFistTimeTip")
   end))
   self._tween:Append(UIUtil.dt_to_anim(0, 1, 2, nil, function()
-    self.FistTimeTip:change_state(EUIState.Hide)
+    self:_close_finish_tip()
   end))
   self._tween:Append(UIUtil.dt_to_anim(0, 1, 0.75, nil, function()
-    self._anim_safearea:SetTrigger("trans")
-    self:_refresh_daily_missions()
-    self:_refresh_desc()
-    lua_event_module:send_event(lua_event_module.event_type.on_galactic_bazaar_startup_stage_finished)
+    self:_enter_daily_stage()
   end))
+end
+
+function M:_close_finish_tip()
+  local tip = self.FistTimeTip
+  self.FistTimeTip = nil
+  if tip and tip:get_state_machine_enable() then
+    tip:change_state(EUIState.Hide)
+  end
+end
+
+function M:_enter_daily_stage()
+  if self._daily_stage_entered then
+    return
+  end
+  self._daily_stage_entered = true
+  self._get_gift = true
+  self:_close_finish_tip()
+  self._ui_state_safearea:SetState(1)
+  if not_null(self._anim_safearea) then
+    self._anim_safearea:SetTrigger("trans")
+  end
+  self:_refresh_daily_missions()
+  self:_refresh_desc()
+  lua_event_module:send_event(lua_event_module.event_type.on_galactic_bazaar_startup_stage_finished)
 end
 
 function M:_refresh_desc()

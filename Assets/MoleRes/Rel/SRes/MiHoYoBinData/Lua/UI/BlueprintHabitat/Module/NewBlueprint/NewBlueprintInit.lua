@@ -4,4 +4,5 @@ lua_module_mgr:require("UI/BlueprintHabitat/Module/NewBlueprint/NewBlueprintData
 lua_module_mgr:require("UI/BlueprintHabitat/Module/NewBlueprint/NewBlueprintCfg")
 lua_module_mgr:require("UI/BlueprintHabitat/Module/NewBlueprint/NewBlueprintMain")
 lua_module_mgr:require("UI/BlueprintHabitat/Module/NewBlueprint/NewBlueprintCommon")
+lua_module_mgr:require("UI/BlueprintHabitat/Module/NewBlueprint/NewBlueprintUI")
 return new_blueprint_module

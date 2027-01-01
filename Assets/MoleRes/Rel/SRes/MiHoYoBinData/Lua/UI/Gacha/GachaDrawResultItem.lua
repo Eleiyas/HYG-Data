@@ -22,7 +22,7 @@ function M:refresh(info, gacha_id)
   end
   self._item_id = info.ItemId or 0
   if not_null(self._img_icon_dynamic) and self._item_id > 0 then
-    item_module:set_item_big_icon_with_prismatic(self._img_icon_dynamic, self._item_id, nil, self:get_load_proxy(), self._img_icon_dynamic_prismatic)
+    item_module:set_item_big_icon_with_prismatic(self._img_icon_dynamic, self._item_id, nil, self:get_load_proxy(), self._img_icon_prismatic)
     if not_null(self._img_icon_dynamic_mask) then
       item_module:set_item_big_icon(self._img_icon_dynamic_mask, self._item_id, nil, self:get_load_proxy())
     end
@@ -30,11 +30,11 @@ function M:refresh(info, gacha_id)
     if not_null(self._img_icon_dynamic) then
       self._img_icon_dynamic.sprite = nil
     end
-    if not_null(self._img_icon_dynamic_prismatic) then
-      self._img_icon_dynamic_prismatic.sprite = nil
-    end
     if not_null(self._img_icon_dynamic_mask) then
       self._img_icon_dynamic_mask.sprite = nil
+    end
+    if not_null(self._img_icon_prismatic) then
+      self._img_icon_prismatic.sprite = nil
     end
   end
   local item_num_str = ""

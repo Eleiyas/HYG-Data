@@ -2,8 +2,8 @@ local M = G.Class("GeLianFoodMarketMainPage", "UI/PacketView/PacketBaseWindow")
 local base = G.PacketBaseWindow
 local market_page_service_cls = require("UI/GeLianMarket/GeLianMarketPageService")
 local gelian_market_view_model = gelian_market_module.view_model
-local sell_adapter = gelian_market_module.sell_adapter
-local up_helper = gelian_market_module.up_helper
+local sell_util = gelian_market_module.sell_util
+local season_up_util = gelian_market_module.season_up_util
 local sell_confirm_dialog_cls = "UI/ConfirmView/ItemConfirmColumnsDialog"
 local left_panel_cls = "UI/GeLianMarket/Panel/GeLianMarketLeftPanel"
 local right_panel_cls = "UI/GeLianMarket/Panel/GeLianMarketRightPanel"
@@ -27,6 +27,7 @@ function M:init()
   self._is_waiting_sell_result = false
   self._last_sell_count = 0
   self._pending_sell_gold = 0
+  self._last_is_total_at_limit = false
   self._all_selected_protected_ids = {}
 end
 
@@ -65,6 +66,7 @@ function M:on_enable()
   self._is_waiting_sell_result = false
   self._last_sell_count = self:_get_current_market_sell_count()
   self._pending_sell_gold = 0
+  self._last_is_total_at_limit = 0 >= CsGeLianMarketModuleUtil.GetTotalSellLimit()
   base.on_enable(self)
   self._state_group_friend:SetState(self:_is_self_market() and FriendState.Self or FriendState.Friend)
   self._page_service:enter_market_overview()
@@ -184,7 +186,7 @@ function M:get_lock_state(item)
   if not item_module:is_fruits_crop(item.ConFigID, item.idCfg) then
     return true
   end
-  return not sell_adapter.is_item_sellable(item, self:_is_self_market(), self:_get_quote_cache())
+  return not sell_util.is_item_sellable(item, self:_is_self_market(), self:_get_quote_cache())
 end
 
 function M:get_max_select_item_num(server_data, cur_num)
@@ -202,8 +204,8 @@ function M:get_max_select_item_num(server_data, cur_num)
 end
 
 function M:should_show_zero_num_item_detail(server_data)
-  local tag_limit = self:get_cur_select_sell_limit(server_data.ConfigId, false)
-  return tag_limit <= 0
+  local tag_limit, total_limit = self:get_cur_select_sell_limit(server_data.ConfigId, false)
+  return tag_limit <= 0 or total_limit <= 0
 end
 
 function M:get_cur_select_sell_limit(item_config_id, exclude_select)
@@ -214,7 +216,7 @@ function M:get_cur_select_sell_limit(item_config_id, exclude_select)
   local select_tag = quote.matched_tag
   local is_self = self:_is_self_market()
   local tag_limit = CsGeLianMarketModuleUtil.GetSellLimitByScope(select_tag, is_self)
-  local total_limit = CsGeLianMarketModuleUtil.GetTotalSellLimitByScope(is_self)
+  local total_limit = CsGeLianMarketModuleUtil.GetTotalSellLimit()
   local cur_guid = self:_get_cur_select_item_guid_safe()
   for _, item_data in pairs(self:_get_all_select_item_data_safe()) do
     if not exclude_select or item_data.server_data.StackGuid ~= cur_guid then
@@ -245,24 +247,16 @@ function M:on_update_bag_item_selected_num(server_data)
     return
   end
   local cur_num = self:get_cur_select_item_num()
-  if cur_num <= 0 then
-    self._stack_num_panel:change_state(EUIState.Hide)
-    return
-  end
-  local quote = sell_adapter.get_item_quote(server_data, self:_is_self_market(), self:_get_quote_cache())
+  local quote = sell_util.get_item_quote(server_data, self:_is_self_market(), self:_get_quote_cache())
   if quote == nil or not quote.is_sellable then
     self._stack_num_panel:change_state(EUIState.Hide)
     return
   end
   local tag_limit, total_limit = self:get_cur_select_sell_limit(server_data.ConfigId, true)
-  if 0 >= math.min(tag_limit, total_limit) then
-    self._stack_num_panel:change_state(EUIState.Hide)
-    return
-  end
   self._stack_num_panel:change_state(EUIState.Show)
   self._stack_num_panel:show({
-    cur_num = cur_num,
-    max_num = math.min(server_data.Count, tag_limit, total_limit),
+    cur_num = math.min(cur_num, math.max(tag_limit, 0), math.max(total_limit, 0)),
+    max_num = math.max(math.min(server_data.Count, tag_limit, total_limit), 0),
     server_data = server_data,
     price = quote.final_price,
     num_change_callback = function(new_num)
@@ -287,7 +281,7 @@ function M:refresh_detail_panel(select_item_data)
     if not self:_is_loader_panel_ready(self.item_detail_panel) then
       return
     end
-    local trend_value = sell_adapter.calc_display_trend_value(select_item_data.trend_value, select_item_data.server_data)
+    local trend_value = sell_util.get_display_trend_value(select_item_data.trend_value, select_item_data.server_data)
     self.item_detail_panel:change_state(EUIState.Show)
     self.item_detail_panel:show(select_item_data.server_data, {trend_value = trend_value, is_gelian_market = true})
   else
@@ -296,6 +290,9 @@ function M:refresh_detail_panel(select_item_data)
 end
 
 function M:_on_sell_requested()
+  if gelian_market_module:try_block_crop_market_sell_with_tip() then
+    return
+  end
   if self._is_waiting_sell_result then
     return
   end
@@ -305,6 +302,9 @@ function M:_on_sell_requested()
   end
   
   local function sell_callback()
+    if gelian_market_module:try_block_crop_market_sell_with_tip() then
+      return
+    end
     local items = {}
     for _, item_data in pairs(select_items) do
       items[item_data.server_data.StackGuid] = item_data.num
@@ -354,9 +354,9 @@ function M:_build_sell_confirm_items(select_items)
 end
 
 function M:_build_sell_confirm_groups(flat_items)
-  local groups = up_helper.group_items(flat_items)
+  local groups = season_up_util.group_items(flat_items)
   for i = 1, #groups do
-    local title_key = groups[i].key == up_helper.GroupKey.SeasonalUp and "Market_Sell_Group_Up" or "Market_Sell_Group_Normal"
+    local title_key = groups[i].key == season_up_util.GroupKey.SeasonalUp and "Market_Sell_Group_Up" or "Market_Sell_Group_Normal"
     groups[i].title = UIUtil.get_text_by_id(title_key)
     groups[i].price_fluctuate = self:_get_ordinary_crop_price_fluctuate(groups[i])
   end
@@ -364,10 +364,10 @@ function M:_build_sell_confirm_groups(flat_items)
 end
 
 function M:_get_ordinary_crop_price_fluctuate(group)
-  if group == nil or group.key ~= up_helper.GroupKey.Ordinary then
+  if group == nil or group.key ~= season_up_util.GroupKey.Ordinary then
     return 0
   end
-  return sell_adapter.get_ordinary_discount_basis_points() / 100
+  return sell_util.get_ordinary_discount_basis_points() / 100
 end
 
 function M:_on_sell_count_update()
@@ -417,7 +417,19 @@ end
 
 function M:_refresh_sell_bar(focused_server_data)
   local select_items = self:_get_all_select_item_data_safe()
-  self._all_price = sell_adapter.get_selected_item_total_price(select_items, self:_is_self_market(), self:_get_quote_cache())
+  if is_null(focused_server_data) then
+    focused_server_data = self:_get_cur_select_item_server_data_safe()
+  end
+  local has_tag_at_limit = self:_scan_selected_items(select_items, focused_server_data)
+  local is_total_at_limit = CsGeLianMarketModuleUtil.GetTotalSellLimit() <= 0
+  local has_focus = not is_null(focused_server_data) or 0 < #select_items
+  local is_limited = (has_tag_at_limit or is_total_at_limit) and has_focus
+  self:_apply_limit_states(is_limited, is_total_at_limit, has_tag_at_limit)
+  self:_notify_sell_bar_render(select_items)
+end
+
+function M:_scan_selected_items(select_items, focused_server_data)
+  self._all_price = sell_util.get_selected_item_total_price(select_items, self:_is_self_market(), self:_get_quote_cache())
   self._all_selected_protected_ids = {}
   local has_tag_at_limit = false
   for _, item_data in pairs(select_items) do
@@ -431,23 +443,34 @@ function M:_refresh_sell_bar(focused_server_data)
     end
   end
   if not has_tag_at_limit and not is_null(focused_server_data) then
-    local focused_quote = sell_adapter.get_item_quote(focused_server_data, self:_is_self_market(), self:_get_quote_cache())
+    local focused_quote = sell_util.get_item_quote(focused_server_data, self:_is_self_market(), self:_get_quote_cache())
     has_tag_at_limit = focused_quote ~= nil and focused_quote.is_sellable and 0 >= focused_quote.tag_limit_remaining
   end
-  local is_limited = has_tag_at_limit
+  return has_tag_at_limit
+end
+
+function M:_apply_limit_states(is_limited, is_total_at_limit, has_tag_at_limit)
+  if is_total_at_limit and not self._last_is_total_at_limit and not has_tag_at_limit then
+    UIUtil.show_tips_by_text_id("Market_TotalLimit_Tip")
+    self._last_is_total_at_limit = true
+  elseif not is_total_at_limit then
+    self._last_is_total_at_limit = false
+  end
   self._state_group_limited:SetState(is_limited and LimitState.Limited or LimitState.Normal)
-  if is_limited and self:_is_stack_num_panel_ready() then
-    self._stack_num_panel:change_state(EUIState.Hide)
+end
+
+function M:_notify_sell_bar_render(select_items)
+  if self._page_service == nil then
+    return
   end
-  if self._page_service ~= nil then
-    local left_area = self._page_service:get_port(market_page_service_cls.Port.LeftArea)
-    if left_area ~= nil then
-      left_area.refresh_sell_bar({
-        total_price = self._all_price,
-        select_count = #select_items
-      })
-    end
+  local left_area = self._page_service:get_port(market_page_service_cls.Port.LeftArea)
+  if left_area == nil then
+    return
   end
+  left_area.refresh_sell_bar({
+    total_price = self._all_price,
+    select_count = #select_items
+  })
 end
 
 function M:_is_self_market()
@@ -465,7 +488,7 @@ function M:_get_market_quote_by_config_id(config_id)
   if not config_id or config_id <= 0 then
     return nil
   end
-  return sell_adapter.get_item_quote_by_config_id(config_id, self:_is_self_market(), self:_get_quote_cache())
+  return sell_util.get_item_quote_by_config_id(config_id, self:_is_self_market(), self:_get_quote_cache())
 end
 
 function M:_get_all_select_item_data_safe()
@@ -482,10 +505,22 @@ function M:_get_cur_select_item_guid_safe()
   return self:get_cur_select_item_guid()
 end
 
+function M:_get_cur_select_item_server_data_safe()
+  if not self:_is_common_bag_panel_ready() then
+    return nil
+  end
+  local guid = self:get_cur_select_item_guid()
+  if guid <= 0 then
+    return nil
+  end
+  return self.common_bag_panel:get_item_by_guid(guid)
+end
+
 function M:_show_bag(payload, complete)
   if self:_is_common_bag_panel_ready() then
     self.common_bag_panel:change_state(EUIState.Show)
     self:refresh_common_bag_panel_data()
+    self:_refresh_sell_bar()
     if complete ~= nil then
       complete(true)
     end
@@ -515,6 +550,7 @@ function M:_try_flush_pending_bag_show()
   self._pending_bag_show = nil
   self.common_bag_panel:change_state(EUIState.Show)
   self:refresh_common_bag_panel_data()
+  self:_refresh_sell_bar()
   if pending.complete ~= nil then
     pending.complete(true)
   end
@@ -557,10 +593,8 @@ end
 
 function M:_on_action_back()
   local mode = self._page_service:get_mode()
-  if mode == self._page_service.Mode.Selling then
+  if mode == self._page_service.Mode.Selling or mode == self._page_service.Mode.LeaveMessage then
     self:_on_btn_bg()
-  elseif mode == self._page_service.Mode.LeaveMessage then
-    return
   else
     self:_on_close_requested()
   end
@@ -568,7 +602,7 @@ end
 
 function M:_on_help_requested()
   local mode = self._page_service:get_mode()
-  if mode == self._page_service.Mode.MarketOverview then
+  if mode == self._page_service.Mode.MarketOverview or mode == self._page_service.Mode.Selling then
     tutorial_module:open_tutorial_handbook_page_with_tutorial_id(3, 30, 1)
   elseif mode == self._page_service.Mode.Prediction then
     tutorial_module:open_tutorial_handbook_page_with_tutorial_id(3, 31, 1)

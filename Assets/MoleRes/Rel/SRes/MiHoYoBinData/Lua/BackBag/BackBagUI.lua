@@ -86,6 +86,10 @@ function back_bag_module:open_packet_page(parameters)
       show_mode = parameters[1],
       bag_main_type = parameters[2]
     }
+    if parameters[1] == back_bag_module.bag_show_type.bag then
+      extra_data.focus_cfg_id = parameters.focus_cfg_id
+      extra_data.focus_select = parameters.focus_select
+    end
     open_bag_function(extra_data, parameters)
   end
 end
@@ -147,6 +151,18 @@ local function _open_common_submit_packet_page(extra_data, parameters)
   back_bag_module:_open_submit_packet_page(extra_data)
 end
 
+local function _open_npc_diy_card_exchange_packet_page(extra_data, parameters)
+  UIManagerInstance:open("UI/NpcDiyCardExchange/NpcDiyCardExchangePacketPage", extra_data)
+end
+
+local function _open_insect_fight_packet_page(extra_data, parameters)
+  extra_data.interaction_id = parameters[3]
+  extra_data.on_player_selected_insect = parameters[4]
+  extra_data.on_insect_fight_begin = parameters[5]
+  extra_data.on_leave_insect_fight = parameters[6]
+  UIManagerInstance:open("UI/InsectFight/InsectFightMainPage", extra_data)
+end
+
 function back_bag_module:_open_submit_packet_page(extra_data)
   UIManagerInstance:open("UI/PacketView/SubmitPacketPage", extra_data)
 end
@@ -176,10 +192,15 @@ local function _open_npc_birthday_gift_packet_page(extra_data, parameters)
   extra_data = extra_data or {}
   extra_data.show_mode = back_bag_module.bag_show_type.npc_birthday_gift
   extra_data.birthday_npc_id = parameters[3]
+  extra_data.is_affair = parameters[4]
+  extra_data.affair_id = parameters[5]
   UIManagerInstance:open("UI/NpcBirthday/NpcBirthdayPacketGiftPage", extra_data)
 end
 
 local function _open_sell_packet_page(extra_data, parameters)
+  if shop_module:try_block_glenn_shop_with_tip() then
+    return
+  end
   if parameters then
     extra_data.tab = parameters[3]
     extra_data.npc_id = parameters[4]
@@ -226,7 +247,7 @@ local function _open_farming_packet_page(extra_data, parameters)
 end
 
 local function _open_gelian_market_packet_page(extra_data, parameters)
-  UIManagerInstance:open("UI/GeLianMarket/GeLianFoodMarketMainPage", extra_data)
+  gelian_market_module:open_main_page(extra_data)
 end
 
 local function _open_creature_tank_packet_page(extra_data, parameters)
@@ -243,7 +264,9 @@ local function _open_npc_cloth_packet_page(extra_data, parameters)
     extra_data.tab = parameters[2]
     npc_module:set_cur_npc_cfg_id(parameters[3])
   end
-  CsGameplayUtilitiesCameraUtil.SetAvatarCloseUp("NpcClothPacket", EntityUtil.get_entity(EntityUtil.get_npc_guid_by_config_id(parameters[3])))
+  if CsGameplayUtilitiesCameraUtil.CanPushAvatarCloseUp("NpcClothPacket", EntityUtil.get_entity(EntityUtil.get_npc_guid_by_config_id(parameters[3]))) then
+    CsGameplayUtilitiesCameraUtil.SetAvatarCloseUp("NpcClothPacket", EntityUtil.get_entity(EntityUtil.get_npc_guid_by_config_id(parameters[3])))
+  end
   UIManagerInstance:open("UI/PacketView/Npc/NpcClothPacketPage", extra_data)
 end
 
@@ -326,6 +349,8 @@ back_bag_module._open_bag_page_functions = {
   [back_bag_module.bag_show_type.gemstone] = _open_gemstone_packet_page,
   [back_bag_module.bag_show_type.interactive_gift] = _open_interactive_gift_packet_page,
   [back_bag_module.bag_show_type.npc_birthday_decor] = _open_npc_birthday_decor_packet_page,
-  [back_bag_module.bag_show_type.npc_birthday_gift] = _open_npc_birthday_gift_packet_page
+  [back_bag_module.bag_show_type.npc_birthday_gift] = _open_npc_birthday_gift_packet_page,
+  [back_bag_module.bag_show_type.npc_diy_card_exchange] = _open_npc_diy_card_exchange_packet_page,
+  [back_bag_module.bag_show_type.insect_fight] = _open_insect_fight_packet_page
 }
 return back_bag_module

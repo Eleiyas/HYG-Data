@@ -1,6 +1,7 @@
 local M = G.Class("GachaDrawShowPage", G.UIWindow)
 local base = G.UIWindow
 local item_v2_cls = item_module.item_v2_panel_cls_name
+local coin_item_view_cls = common_ui_module.common_coin_item_view_cls
 
 function M:init()
   base.init(self)
@@ -8,6 +9,9 @@ function M:init()
   self._ten_items = {}
   self._exchangeable_items = {}
   self.exchangeable_item_index = 0
+  self._is_ten = false
+  self._activity_cfg = nil
+  self._coin_items = {}
 end
 
 function M:on_create()
@@ -28,6 +32,7 @@ function M:on_destroy()
   self:_clear_custom_layout_items(self._single_custom_layout, self._single_items)
   self:_clear_custom_layout_items(self._ten_custom_layout, self._ten_items)
   self:_destroy_item_panels(self._exchangeable_items)
+  self._coin_items = {}
   base.on_destroy(self)
 end
 
@@ -95,7 +100,6 @@ function M:refresh_item_active(cls)
 end
 
 function M:on_items_refreshed(items)
-  self:_check_all_collect()
 end
 
 function M:_clear_custom_layout_items(custom_layout, items)
@@ -122,8 +126,14 @@ function M:refresh()
     return
   end
   self._gacha_id = last_draw_rsp_lua.gacha_id
+  self._activity_cfg = gacha_module:get_activity_cfg(self._gacha_id)
+  if self._activity_cfg == nil then
+    self:_on_click_close()
+    return
+  end
   local results = last_draw_rsp_lua.result_infos
   local is_ten = 1 < #results
+  self._is_ten = is_ten
   if is_ten then
     self:_refresh_items(last_draw_rsp_lua, self._ten_custom_layout, self._ten_items)
   else
@@ -131,11 +141,90 @@ function M:refresh()
   end
   UIUtil.set_active(self._ten_custom_layout, is_ten)
   UIUtil.set_active(self._single_custom_layout, not is_ten)
-  self:refresh_coin(self._gacha_id, last_draw_rsp_lua.result_infos)
+  self:_refresh_coin(self._activity_cfg)
   self:_refresh_exchange()
+  self:_refresh_extend()
+  self:_check_all_collect()
 end
 
-function M:refresh_coin(gacha_id, result_infos)
+function M:_refresh_coin(activity_cfg)
+  if activity_cfg == nil then
+    return
+  end
+  local is_t0 = gacha_module:is_t0_pool(activity_cfg)
+  local coins = {
+    {
+      coin_id = activity_cfg.exchangeshopcoinid,
+      show_add = 0
+    }
+  }
+  local cur_draw_coin_id = 0
+  local is_us_country = UIUtil.is_us_country()
+  if is_t0 then
+    local drw_coins = gacha_module:get_pool_show_coins(activity_cfg.pricestrategyid)
+    for _, coin in pairs(drw_coins) do
+      table.insert(coins, {
+        coin_id = coin.coinid,
+        show_add = coin.showadd
+      })
+    end
+    local cur_draw_coin_cfg = gacha_module:get_price(activity_cfg.pricestrategyid, 1)
+    cur_draw_coin_id = cur_draw_coin_cfg and cur_draw_coin_cfg.cointype or 0
+  end
+  local cur_coin_num = math.max(#self._coin_items, #coins)
+  for i = 1, cur_coin_num do
+    local coin_info = coins[i]
+    if coin_info then
+      local is_us_coin_add = is_us_country and cur_draw_coin_id == coin_info.coin_id
+      if self._coin_items[i] == nil then
+        self._coin_items[i] = self:_create_coin_item(coin_info.coin_id)
+      end
+      self._coin_items[i]:set_coin_id(coin_info.coin_id)
+      self._coin_items[i]:set_show_add(is_us_coin_add or (coin_info.show_add or 0) == 1)
+      self._coin_items[i]:set_active(true)
+    elseif self._coin_items[i] then
+      self._coin_items[i]:set_active(false)
+    end
+  end
+end
+
+function M:_create_coin_item(coin_id)
+  local obj = UIUtil.load_prefab_set_parent(self._obj_coin_item, self._right_layout_trans, coin_item_view_cls)
+  local coin_item = self:add_panel(coin_item_view_cls, obj, {
+    coin_id = coin_id,
+    auto_update = true,
+    show_detail = true,
+    extra_events = {
+      EventID.CoinExchangeResult
+    },
+    on_add_click = pack(self, M._on_coin_add_click)
+  })
+  return coin_item
+end
+
+function M:_on_coin_add_click(coin_id, num)
+  if coin_id <= 0 then
+    return
+  end
+  local activity_cfg = self._activity_cfg
+  if activity_cfg == nil then
+    return
+  end
+  local cur_draw_coin_cfg = gacha_module:get_price(activity_cfg.pricestrategyid, 1)
+  local cur_draw_coin_id = cur_draw_coin_cfg and cur_draw_coin_cfg.cointype or 0
+  local is_us_coin_add = UIUtil.is_us_country() and cur_draw_coin_id == coin_id
+  if is_us_coin_add then
+    gacha_module:show_us_direct_purchase_popup(activity_cfg.gachaid, coin_id, nil, true)
+    return
+  end
+  local const_coin_id = gacha_module:get_exchange_coin_id(coin_id)
+  if const_coin_id <= 0 then
+    return
+  end
+  if not common_ui_module:get_coin_exchange_cfg(coin_id, const_coin_id) then
+    return
+  end
+  common_ui_module:show_coin_exchange_dialog(coin_id, const_coin_id)
 end
 
 function M:_close_process_page()
@@ -151,7 +240,7 @@ function M:_refresh_exchange()
   local exchange_text_id = is_furniture and "Gacha_T0_MainScreen_Exchange_Furniture" or "Gacha_T0_MainScreen_Exchange_Cloth"
   UIUtil.set_text_by_id(self._txt_exchange, exchange_text_id)
   local progress_text_id = "Gacha_T0_ClothShop_SuitColloection"
-  local is_suit = activity_cfg.tab == GachaConst.tab.t0 and not is_furniture
+  local is_suit = gacha_module:is_t0_pool(activity_cfg) and not is_furniture
   if is_suit then
     progress_text_id = "Gacha_Common_SuitCollection_Show"
   end
@@ -202,6 +291,9 @@ end
 
 function M:_close_handler()
   self:close_self()
+end
+
+function M:_refresh_extend()
 end
 
 return M

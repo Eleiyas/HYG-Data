@@ -6,6 +6,7 @@ function M:init()
   self._color_id = nil
   self._is_display_only = false
   self._is_preview_only = false
+  self._countdown_font_size_max = nil
   self._on_click = nil
 end
 
@@ -25,6 +26,36 @@ function M:refresh(data)
     UIUtil.set_image_color(self._img_color, color)
   end
   self:set_selected((not self._is_display_only or self._is_preview_only) and data.selected == true)
+  self:refresh_countdown(data.remain_seconds or 0)
+end
+
+function M:refresh_countdown(remain_seconds)
+  if is_null(self._trans_count_down) then
+    return
+  end
+  local show_countdown = not self._owned and 0 < remain_seconds
+  UIUtil.set_active(self._trans_count_down, show_countdown)
+  if not show_countdown or is_null(self._txt_countdown) then
+    return
+  end
+  local text_id = "Common_LeftTime_LessOneMinute"
+  local count
+  if 86400 <= remain_seconds then
+    text_id, count = "Common_LeftTime_Day", math.floor(remain_seconds / 86400)
+  elseif 3600 <= remain_seconds then
+    text_id, count = "Common_LeftTime_Hour", math.floor(remain_seconds / 3600)
+  elseif 60 <= remain_seconds then
+    text_id, count = "Common_LeftTime_Minute", math.floor(remain_seconds / 60)
+  end
+  self._countdown_font_size_max = self._countdown_font_size_max or self._txt_countdown.fontSize
+  self._txt_countdown.fontSizeMax = self._countdown_font_size_max
+  self._txt_countdown.enableWordWrapping = false
+  self._txt_countdown.enableAutoSizing = true
+  if count ~= nil then
+    UIUtil.set_text_by_id(self._txt_countdown, text_id, count)
+  else
+    UIUtil.set_text_by_id(self._txt_countdown, text_id)
+  end
 end
 
 function M:get_color_id()

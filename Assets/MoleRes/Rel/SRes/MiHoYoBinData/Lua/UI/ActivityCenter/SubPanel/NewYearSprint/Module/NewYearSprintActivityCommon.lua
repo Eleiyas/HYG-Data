@@ -1,6 +1,8 @@
 new_year_sprint_activity_module = new_year_sprint_activity_module or {}
 new_year_sprint_activity_module.main_activity_id = 80030
 new_year_sprint_activity_module.main_page_id = 6
+new_year_sprint_activity_module.panel_state = {preheat = 0, opened = 1}
+new_year_sprint_activity_module.store_state = {preparing = 0, hot_selling = 1}
 new_year_sprint_activity_module.card_state = {
   normal_running = 0,
   timed_running = 1,

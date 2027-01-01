@@ -3,6 +3,8 @@ local base = G.UIPanel
 local list_item_ctl_class = "UI/Codex/TypePage/SubTypeListItem"
 local set_item_ctl_class = "UI/Codex/TypePage/CodexSetListItem"
 local gift_tips_item_class = "UI/Codex/Creature/CodexGiftPreviewTipsItem"
+local icon_cache_class = require("UI/Codex/TypePage/CodexIconCache")
+local hidden_icon_cache_tick_interval = 0.25
 
 function M:init()
   base.init(self)
@@ -18,6 +20,11 @@ function M:init()
   self._sort_order = codex_module.CodexSortOrder.Ascending
   self._active_renderer = nil
   self._renderer_cache = {}
+  self._icon_cache = G.New(icon_cache_class)
+  self._is_icon_cache_visible = false
+  self._icon_rebind_scroller = nil
+  self._hidden_icon_cache_timer = nil
+  self._hidden_icon_cache_tick = pack(self, M._on_hidden_icon_cache_tick)
   self._progress_item = nil
   self._is_gift_tips_showing = false
   self._gift_tips_package = nil
@@ -40,18 +47,108 @@ function M:on_create()
 end
 
 function M:on_enable()
+  self._is_icon_cache_visible = true
+  self._icon_cache:resume_loading()
+  self:_stop_hidden_icon_cache_timer()
   base.on_enable(self)
   self:_hide_gift_tips()
 end
 
 function M:on_disable()
+  self._is_icon_cache_visible = false
+  self._icon_rebind_scroller = nil
+  self._icon_cache:end_rebind()
+  self._icon_cache:pause_loading()
   base.on_disable(self)
   self:_hide_gift_tips()
+  self:_stop_hidden_icon_cache_timer()
+  if not self._icon_cache:is_empty() then
+    self._hidden_icon_cache_timer = CsTimerManagerUtil.StartTimer(hidden_icon_cache_tick_interval, self._hidden_icon_cache_tick, hidden_icon_cache_tick_interval, -1)
+  end
+end
+
+function M:on_close()
+  self._is_icon_cache_visible = false
+  self._icon_rebind_scroller = nil
+  self._icon_cache:pause_loading()
+  self:_stop_hidden_icon_cache_timer()
+  self._icon_cache:release()
+  base.on_close(self)
+end
+
+function M:update(deltaTime)
+  base.update(self, deltaTime)
+  if self._is_icon_cache_visible and self._icon_cache then
+    self:_complete_icon_rebind()
+    self._icon_cache:update()
+  end
+end
+
+function M:_complete_icon_rebind()
+  if self._icon_rebind_scroller == nil then
+    return
+  end
+  if not is_null(self._icon_rebind_scroller) and self._icon_rebind_scroller.IsFrameLoading then
+    return
+  end
+  self._icon_rebind_scroller = nil
+  self._icon_cache:end_rebind()
+end
+
+function M:_render_icon_list(renderer, init_position, collapsed_ids)
+  self._icon_rebind_scroller = nil
+  self._icon_cache:begin_rebind()
+  local success, message = pcall(renderer.render, renderer, init_position, collapsed_ids)
+  if not success then
+    self._icon_cache:end_rebind()
+    error(message, 0)
+  end
+  local scroller = self._display_mode == codex_module.CodexDisplayMode.Grouped and self:get_grouped_scroller() or nil
+  if not is_null(scroller) and scroller.IsFrameLoading then
+    self._icon_rebind_scroller = scroller
+  else
+    self._icon_cache:end_rebind()
+  end
+end
+
+function M:_on_hidden_icon_cache_tick()
+  if self._is_icon_cache_visible or self._icon_cache == nil then
+    self:_stop_hidden_icon_cache_timer()
+    return
+  end
+  self._icon_cache:update()
+  if self._icon_cache:is_empty() then
+    self:_stop_hidden_icon_cache_timer()
+  end
+end
+
+function M:_stop_hidden_icon_cache_timer()
+  if self._hidden_icon_cache_timer ~= nil then
+    CsTimerManagerUtil.StopTimer(self._hidden_icon_cache_timer)
+    self._hidden_icon_cache_timer = nil
+  end
+end
+
+function M:set_item_icon(image, item_id)
+  local item_cfg = item_module:get_cfg_by_id(item_id)
+  self._icon_cache:set_image(image, not is_null(item_cfg) and item_cfg.tooltableicon or nil)
+end
+
+function M:clear_item_icon(image)
+  if self._icon_cache then
+    self._icon_cache:clear_image(image)
+  end
 end
 
 function M:on_destroy()
+  self._is_icon_cache_visible = false
+  self._icon_rebind_scroller = nil
+  self._icon_cache:pause_loading()
+  self:_stop_hidden_icon_cache_timer()
   self:_clear_seen_new_items(true)
   base.on_destroy(self)
+  self._icon_cache:release()
+  self._icon_cache = nil
   for _, renderer in pairs(self._renderer_cache) do
     renderer:close()
   end
@@ -130,9 +227,9 @@ function M:refresh(sub_type_info, init_position, keep_sort, preserve_seen_new)
   self:_switch_renderer(renderer)
   local cached_state = not init_position and self._grouped_state_cache[sub_type_info.sub_type] or nil
   if cached_state then
-    renderer:render(cached_state.scroll_position, cached_state.collapsed_ids)
+    self:_render_icon_list(renderer, cached_state.scroll_position, cached_state.collapsed_ids)
   else
-    renderer:render(init_position)
+    self:_render_icon_list(renderer, init_position)
   end
 end
 
@@ -452,7 +549,7 @@ function M:set_list_mode(display_mode, sort_mode, sort_order)
   end
   local renderer = self:_get_or_create_renderer()
   self:_switch_renderer(renderer)
-  renderer:render()
+  self:_render_icon_list(renderer)
 end
 
 function M:set_creature_list_mode(display_mode, sort_mode, sort_order)

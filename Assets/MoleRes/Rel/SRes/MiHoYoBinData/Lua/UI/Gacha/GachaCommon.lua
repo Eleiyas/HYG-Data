@@ -23,9 +23,9 @@ GachaConst.page_path = {
   draw_transition_cover = "UI/Gacha/GachaDrawTransitionCover"
 }
 GachaConst.panel_path = {
-  pool_premium = "UI/Gacha/GachaDetailsFurnitureT00Panel",
-  pool_furniture = "UI/Gacha/GachaDetailsFurnitureT01Panel",
-  pool_cloth_scratch = "UI/Gacha/GachaDetailsClothT01Panel",
+  pool_premium = "UI/Gacha/GachaDetailsT00Panel",
+  pool_furniture = "UI/Gacha/GachaDetailsT01Panel",
+  pool_cloth_scratch = "UI/Gacha/GachaDetailsT01Panel",
   draw_show_t0 = "UI/Gacha/GachaResultClothT00Page",
   draw_show_t1 = "UI/Gacha/GachaResultFurnitureT01Page",
   cloth_new_obtain = "UI/Gacha/GachaShowClothT00Page",
@@ -59,7 +59,7 @@ GachaConst.rule_tab = {
   history = 3
 }
 GachaConst.price_not_enough_style = "TextWarning_Light"
-GachaConst.history_page_size = 10
+GachaConst.history_page_size = 5
 GachaConst.shop_category = {
   suit = 1,
   scatter = 2,
@@ -109,6 +109,10 @@ GachaConst.draw_performance_camera_mode_name = {
   normal = "GachaPage1",
   intro = "GachaPage1Intro"
 }
+GachaConst.cloth_shop_camera_mode_name = {
+  normal = "GachaPage2",
+  close_shot = "GachaPage2closeshot"
+}
 GachaConst.performance_type = {
   new_obtain = 1,
   draw_result = 2,
@@ -116,4 +120,5 @@ GachaConst.performance_type = {
 }
 GachaConst.new_item_show_tag = 1
 GachaConst.draw_show_timeout = 20
+GachaConst.request_draw_timeout = 1
 return gacha_module

@@ -42,13 +42,19 @@ function M:set_data(cfg)
     if is_on then
       lua_event_module:send_event(lua_event_module.event_type.on_galactic_bazaar_bulletin_select, self._id)
     end
+    self:refresh_reddot()
   end)
   self:_refresh_sub01_panel_title()
+  self:refresh_reddot()
   self:_refresh_tab_icon()
 end
 
 function M:refresh_reddot()
+  if is_null(self._reddot) then
+    return
+  end
   if self._id ~= 1 then
+    self._reddot:ShowRedPoint(RedPointType.None)
     return
   end
   self._reddot:ShowRedPoint(RedPointUtil:get_galacti_bazaar_reward_red_point_state())

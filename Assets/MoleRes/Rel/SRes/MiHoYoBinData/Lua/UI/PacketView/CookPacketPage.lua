@@ -1,6 +1,8 @@
 local M = G.Class("CookPacketPage", "UI/PacketView/PacketBaseWindow")
 local base = G.PacketBaseWindow
 local ingredient_num_min = 2
+local now_select_state = {normal = 0, daily_max = 1}
+local cookware_state = {unlock = 0, lock = 1}
 
 function M:init()
   base.init(self)
@@ -22,12 +24,14 @@ function M:init()
   self._is_syncing_stack_num = false
   self._is_can_batch_cook = false
   self._free_scroll_pos = 0
+  self._is_bag_show = false
 end
 
 function M:on_create()
   base.on_create(self)
   self._tag_item = self:add_panel("UI/PacketView/IngredientTagItem", self._ingredienttagitem)
   self._ingredient_cell_panel = self:add_panel("UI/PacketView/IngredientCellPanel", self._ingredientcellpanel)
+  self._trans_top_tips = self._txt_tips.transform.parent
   if not is_null(self._trans_chef_level_item) then
     self._chef_level_item = self:add_panel("UI/PacketView/ChefLevelItem", self._trans_chef_level_item)
   end
@@ -55,6 +59,7 @@ function M:on_disable()
     self._cook_guess_panel:change_state(EUIState.Hide)
   end
   self._cur_menu_mode_state = cooking_module.menu_mode_state.none
+  cooking_module:set_select_ingredient_data(nil)
   self:_refresh_menu_mode_ui()
 end
 
@@ -84,6 +89,9 @@ function M:register_events()
   end)
   self:add_lua_listener(lua_event_module.event_type.cookware_switch, function()
     self:_set_cookware_ui(cooking_module:get_cur_selected_cook_ware_cfg_id())
+  end)
+  self:add_evt_listener(EventID.OnCookRecipeDataChangeNotify, function()
+    self:_refresh_now_select_daily_tip()
   end)
 end
 
@@ -264,14 +272,7 @@ function M:_on_btn_cook_guess_guess()
   local recipe_id = cooking_module:get_selected_recipe_id()
   local recipe_data = CsCookModuleUtil.GetCookRecipeDataById(recipe_id)
   self._btn_switch_cookware.interactable = not recipe_data.IsCookwareDiscovered
-  if self._cook_guess_panel == nil then
-    self:add_panel_async("UI/PacketView/CookGuessPanel", nil, self.trans, function(panel)
-      self._cook_guess_panel = panel
-      self._cook_guess_panel:set_recipe_id(cooking_module:get_cur_need_make_cook_recipe_id())
-      self._cook_guess_panel:set_extra_data(nil)
-      self._cook_guess_panel:change_state(EUIState.Show)
-    end)
-  else
+  if self._cook_guess_panel ~= nil then
     self._cook_guess_panel:set_recipe_id(cooking_module:get_cur_need_make_cook_recipe_id())
     self._cook_guess_panel:set_extra_data(nil)
     self._cook_guess_panel:change_state(EUIState.Show)
@@ -364,19 +365,16 @@ function M:_on_btn_start_cook_click()
   local cook_recipe_id = cooking_module:get_cur_need_make_cook_recipe_id()
   
   local function do_start_cook()
-    if cook_recipe_id and 0 < cook_recipe_id then
-      cooking_module:save_recipe_ingredient_memory_from_cells(cook_recipe_id, all_cell_data)
-    end
     CsGameplayUtilitiesCookUtil.StartCookFood(player_module:get_player_guid(), cooking_module:get_cur_selected_cook_ware_guid(), tbl_send_data, cook_recipe_id or 0, is_free_mode)
   end
   
   if is_free_mode then
-    local has_task_item, has_not_donated = self:_check_free_cook_warn_flags(all_cell_data)
-    if has_task_item or has_not_donated then
+    local has_task_item, has_not_donated, has_lustrous = self:_check_free_cook_warn_flags(all_cell_data)
+    if has_task_item or has_not_donated or has_lustrous then
       local text_id
-      if has_task_item and has_not_donated then
+      if has_lustrous then
         text_id = "Cook_Free_Consume_Block_3"
-      elseif has_task_item then
+      elseif has_not_donated then
         text_id = "Cook_Free_Consume_Block_1"
       else
         text_id = "Cook_Free_Consume_Block_2"
@@ -421,6 +419,7 @@ end
 function M:_check_free_cook_warn_flags(all_cell_data)
   local has_task_item = false
   local has_not_donated = false
+  local has_lustrous = false
   for _, cell_data in ipairs(all_cell_data or {}) do
     for _, item in ipairs(cell_data.items or {}) do
       if item.num > 0 and not_null(item.server_data) then
@@ -432,13 +431,16 @@ function M:_check_free_cook_warn_flags(all_cell_data)
         if item_cfg and item_module:is_animal(cfg_id, item_cfg) and not CsGalleryModuleUtil.HasDonated(cfg_id) then
           has_not_donated = true
         end
-        if has_task_item and has_not_donated then
-          return true, true
+        if cooking_module:is_stack_lustrous(item.server_data) then
+          has_lustrous = true
+        end
+        if has_task_item and has_not_donated and has_lustrous then
+          return true, true, true
         end
       end
     end
   end
-  return has_task_item, has_not_donated
+  return has_task_item, has_not_donated, has_lustrous
 end
 
 function M:_check_cook_ingredients(check_rank)
@@ -454,9 +456,12 @@ function M:_check_cook_ingredients(check_rank)
   local has_rank_exceed = false
   local has_not_donated = false
   local has_task_item = false
+  local has_lustrous = false
   local ingredients = {}
+  local cook_recipe_id = cooking_module:get_cur_need_make_cook_recipe_id() or 0
   for index, cell_data in ipairs(all_cell_data or {}) do
     local info = ingredient_infos and ingredient_infos[index]
+    local is_unlock = cook_recipe_id <= 0 or CsCookModuleUtil.IngredientCellIsUnlockByIndex(cook_recipe_id, index - 1)
     local slot_rank_tag = not (not info or info:IsNull()) and info:GetRankTag() or 0
     local stacks = {}
     local accumulated = 0
@@ -478,6 +483,9 @@ function M:_check_cook_ingredients(check_rank)
         if item.server_data.isProtectedItem then
           has_task_item = true
         end
+        if cooking_module:is_stack_lustrous(item.server_data) then
+          has_lustrous = true
+        end
         for _ = 1, used_num do
           table.insert(stacks, {
             cfg_id = cfg_id,
@@ -489,25 +497,24 @@ function M:_check_cook_ingredients(check_rank)
       end
     end
     if 0 < #stacks then
-      table.insert(ingredients, {info = info, stacks = stacks})
+      table.insert(ingredients, {
+        info = info,
+        stacks = stacks,
+        is_unlock = is_unlock,
+        check_rank = check_rank
+      })
     end
   end
-  if has_rank_exceed or has_not_donated or has_task_item then
+  if has_rank_exceed or has_not_donated or has_task_item or has_lustrous then
     local title_text_id
-    if has_rank_exceed and has_not_donated and has_task_item then
-      title_text_id = "Batch_Cook_Consume_Block_7"
-    elseif has_not_donated and has_task_item then
-      title_text_id = "Batch_Cook_Consume_Block_6"
-    elseif has_rank_exceed and has_task_item then
-      title_text_id = "Batch_Cook_Consume_Block_5"
-    elseif has_task_item then
+    if has_lustrous then
       title_text_id = "Batch_Cook_Consume_Block_4"
-    elseif has_rank_exceed and has_not_donated then
-      title_text_id = "Batch_Cook_Consume_Block_3"
+    elseif has_rank_exceed then
+      title_text_id = "Batch_Cook_Consume_Block_1"
     elseif has_not_donated then
       title_text_id = "Batch_Cook_Consume_Block_2"
     else
-      title_text_id = "Batch_Cook_Consume_Block_1"
+      title_text_id = "Batch_Cook_Consume_Block_3"
     end
     return true, ingredients, title_text_id
   end
@@ -563,9 +570,6 @@ function M:_start_batch_cook()
     table.insert(round_guids, round_list)
   end
   CsGameplayUtilitiesCookUtil.StartCookFoodBatch(player_module:get_player_guid(), cooking_module:get_cur_selected_cook_ware_guid(), cook_recipe_id, false, round_guids)
-  if cook_recipe_id and 0 < cook_recipe_id then
-    cooking_module:save_recipe_ingredient_memory_from_cells(cook_recipe_id, all_cell_data)
-  end
 end
 
 function M:_refresh_batch_cook_ui()
@@ -599,6 +603,7 @@ function M:_refresh_batch_cook_ui()
   self._ingredient_cell_panel:refresh_batch_cook_ui_show_state()
   UIUtil.set_active(self._obj_slider_num, self._is_can_batch_cook and 0 < self._batch_cook_max_num and self._cur_menu_mode_state == cooking_module.menu_mode_state.none)
   self:_refresh_batch_cook_max_tip()
+  self:_refresh_now_select_daily_tip()
   self:_refresh_stack_num_panel(self._select_stack)
   if not self:_is_stack_num_panel_visible() then
     self:_refresh_stack_select_size_panel()
@@ -621,6 +626,26 @@ function M:_refresh_batch_cook_max_tip()
   end
   local is_show = self._is_can_batch_cook and self._cur_menu_mode_state == cooking_module.menu_mode_state.none and batch_limit <= self._batch_cook_num
   UIUtil.set_active(self._obj_max, is_show)
+end
+
+function M:_refresh_now_select_daily_tip()
+  if is_null(self._state_group_now_select) then
+    return
+  end
+  local state = now_select_state.normal
+  if self._tog_type == cooking_module.cook_view_mode.menu_mode and self._cur_menu_mode_state == cooking_module.menu_mode_state.none then
+    local recipe_id = cooking_module:get_selected_recipe_id() or 0
+    local recipe = 0 < recipe_id and CsCookModuleUtil.GetCookRecipeDataById(recipe_id) or nil
+    if not is_null(recipe) and recipe.IsLearned then
+      local is_max = (recipe.ProficiencyRatio or 0) >= 100
+      local daily = recipe.DailyProficiencyProgress
+      local daily_max = not is_null(daily) and 0 < daily.Goal and daily.Current >= daily.Goal
+      if not is_max and daily_max then
+        state = now_select_state.daily_max
+      end
+    end
+  end
+  self._state_group_now_select:SetState(state)
 end
 
 function M:_sync_slider_from_cells()
@@ -790,13 +815,20 @@ function M:_refresh_cookware_name(is_show)
     end
     self:_set_cookware_ui(cookware_id)
   else
-    UIUtil.set_text(self._txt_cookware_name, "???")
-    self:_refresh_cookware_icon(0)
+    self:_set_cookware_state(cookware_state.lock)
   end
+end
+
+function M:_set_cookware_state(state)
+  if is_null(self._state_group_cookware) then
+    return
+  end
+  self._state_group_cookware:SetState(state)
 end
 
 function M:_set_cookware_ui(cookware_id)
   cookware_id = cookware_id or 0
+  self:_set_cookware_state(cookware_state.unlock)
   if 0 < cookware_id then
     item_module:set_item_name(self._txt_cookware_name, cookware_id)
   else
@@ -841,8 +873,10 @@ end
 
 function M:_refresh_bag_ui_show_state(is_show)
   if is_show then
+    self._ui_state_replace:SetState(self._cur_menu_mode_state)
     self.common_bag_panel:change_state(EUIState.Show)
   else
+    UIUtil.set_active(self._trans_top_tips, false)
     self.common_bag_panel:change_state(EUIState.Hide)
   end
 end
@@ -1206,8 +1240,8 @@ function M:_change_ingredient(cell_cls)
     end
     self:refresh_data()
     self:reload_bag()
-    self:_refresh_bag_ui_show_state(true)
     self._cur_menu_mode_state = cooking_module.menu_mode_state.replace
+    self:_refresh_bag_ui_show_state(true)
     self:_refresh_menu_mode_ui()
     self._ingredient_cell_panel:refresh_cell_item_select(cell_cls)
     self._ingredient_cell_panel:refresh_batch_cook_ui_show_state()
@@ -1248,10 +1282,10 @@ function M:_refresh_mode_tog_state()
 end
 
 function M:_refresh_menu_mode_ui()
-  self._ui_state_replace:SetState(self._cur_menu_mode_state)
   self:_refresh_mode_tog_state()
   self:_refresh_chef_level_item_show()
   self:_refresh_cookware_red()
+  self:_refresh_now_select_daily_tip()
   if self._cur_menu_mode_state == cooking_module.menu_mode_state.replace then
     local data = cooking_module:get_select_ingredient_data()
     local info = data.info

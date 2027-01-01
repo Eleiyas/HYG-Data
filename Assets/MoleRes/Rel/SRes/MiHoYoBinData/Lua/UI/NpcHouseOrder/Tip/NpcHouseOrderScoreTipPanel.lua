@@ -8,6 +8,8 @@ local LightUpScoreSoundMap = {
   [4] = WType.event.Play_ui_fb_score_scoreProgressBar_star_04,
   [5] = WType.event.Play_ui_fb_score_scoreProgressBar_star_05
 }
+local lerp_ratio = 0.2
+local lerp_threshold = 5
 
 function M:init()
   base.init(self)
@@ -35,11 +37,11 @@ function M:update(deltaTime)
   end
   if self._is_lerping and self._score_level then
     local diff = math.abs(self._cur_score - self._display_score)
-    if diff < 1 then
+    if diff < lerp_threshold then
       self._display_score = self._cur_score
       self._is_lerping = false
     else
-      self._display_score = self:_lerp(self._display_score, self._cur_score, 0.1)
+      self._display_score = self:_lerp(self._display_score, self._cur_score, lerp_ratio)
     end
     while self._next_score_index <= #self._score_level and self._display_score >= self._score_level[self._next_score_index] do
       local item_index = #self._score_level - self._next_score_index + 1

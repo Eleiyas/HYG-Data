@@ -39,6 +39,15 @@ function M:init()
   self._fruit_king_color_tab_items = {}
   self._is_calendar_season_menu_open = false
   self._has_applied_tree_season_preview = false
+  self._model_preview_token = nil
+  self._model_preview_requested = false
+end
+
+function M:set_extra_data(data)
+  base.set_extra_data(self, data)
+  if data and data.enter_type == codex_module.codex_page_enter_type.codex_search and self.is_active and UIManagerInstance:is_show_by_guid(self.guid) ~= nil then
+    self:refresh()
+  end
 end
 
 function M:on_create()
@@ -84,8 +93,7 @@ function M:on_disable()
   self:_close_calendar_season_menu()
   self:_close_search_panel(true)
   self:_cancel_model_guard()
-  self:_hide_model_preview()
-  ModelPreviewManagerIns:set_use_separate_scale(true)
+  self:_release_model_preview()
   self._enter_type = nil
   self._from_search_navigation = false
 end
@@ -94,10 +102,17 @@ function M:_guard_model_reload()
   self:_cancel_model_guard()
   self._model_guard_co = CsCoroutineManagerUtil.InvokeAfterFrames(2, function()
     self._model_guard_co = nil
-    if self.item_data then
+    if self.item_data and self:_is_model_preview_lost() then
       self:_refresh_left_display()
     end
   end)
+end
+
+function M:_is_model_preview_lost()
+  if not self._model_preview_requested then
+    return false
+  end
+  return not ModelPreviewManagerIns:is_preview_active(self._model_preview_token)
 end
 
 function M:_cancel_model_guard()
@@ -303,22 +318,27 @@ function M:_init_data(extra_data)
   if is_null(item_data) then
     return false
   end
+  local sub_type_controller = codex_module:get_sub_type_controller(item_data.Type, item_data.SubType)
+  local group_index, sequence = sub_type_controller:get_group_sequence_by_id(extra_data.item_id)
+  if group_index == 0 or sequence == 0 then
+    return false
+  end
   local new_enter_type = extra_data.enter_type
   if self._enter_type == codex_module.codex_page_enter_type.codex_search and new_enter_type == codex_module.codex_page_enter_type.item_detail_dialog then
     self:_close_search_result_page()
     self._enter_type = new_enter_type
     self._from_search_navigation = true
+  elseif new_enter_type == codex_module.codex_page_enter_type.codex_search then
+    self._enter_type = new_enter_type
+    self._from_search_navigation = false
   else
     self._enter_type = self._enter_type or new_enter_type
   end
   self._curr_enter_type = new_enter_type
   self.item_data = item_data
   self._view_strategy = codex_module:get_type_view_strategy(item_data.Type)
-  self._sub_type_controller = codex_module:get_sub_type_controller(item_data.Type, item_data.SubType)
-  self.group_index, self.sequence = self._sub_type_controller:get_group_sequence_by_id(extra_data.item_id)
-  if self.group_index == 0 or self.sequence == 0 then
-    return false
-  end
+  self._sub_type_controller = sub_type_controller
+  self.group_index, self.sequence = group_index, sequence
   self._is_unlocked = item_data.IsUnlocked
   self:_init_plant_preview_options()
   return true
@@ -397,6 +417,24 @@ end
 
 function M:_hide_model_preview()
   ModelPreviewManagerIns:hide()
+  self._model_preview_token = nil
+  self._model_preview_requested = false
+  self._has_applied_tree_season_preview = false
+end
+
+function M:_show_model_preview(config_id, load_callback)
+  self._model_preview_requested = true
+  self._model_preview_token = ModelPreviewManagerIns:show_item_by_id(self._trans_model, config_id, load_callback, {
+    view_name = self.__cname
+  })
+end
+
+function M:_release_model_preview()
+  if self._model_preview_token ~= nil then
+    ModelPreviewManagerIns:hide(self._model_preview_token)
+    self._model_preview_token = nil
+  end
+  self._model_preview_requested = false
   self._has_applied_tree_season_preview = false
 end
 
@@ -556,6 +594,7 @@ function M:_refresh_fruit_king_color_tabs()
       end
     end
   end
+  self:_refresh_plant_preview_item_selection()
 end
 
 function M:_refresh_calendar_season_visibility()
@@ -730,8 +769,7 @@ function M:_refresh_left_display()
     else
       UIUtil.set_active(self._trans_pic_group, false)
       UIUtil.set_active(self._img_item_icon, false)
-      ModelPreviewManagerIns:set_use_separate_scale(false)
-      ModelPreviewManagerIns:show_item_by_id(self._trans_model, self:_get_display_preview_config_id(), pack(self, M._on_model_preview_loaded))
+      self:_show_model_preview(self:_get_display_preview_config_id(), pack(self, M._on_model_preview_loaded))
     end
   elseif is_package then
     self:_hide_model_preview()
@@ -747,8 +785,7 @@ function M:_refresh_left_display()
   else
     UIUtil.set_active(self._trans_pic_group, false)
     UIUtil.set_active(self._img_item_icon, false)
-    ModelPreviewManagerIns:set_use_separate_scale(false)
-    ModelPreviewManagerIns:show_item_by_id(self._trans_model, self:_get_display_preview_config_id(), pack(self, M._on_model_preview_loaded))
+    self:_show_model_preview(self:_get_display_preview_config_id(), pack(self, M._on_model_preview_loaded))
   end
   self:_refresh_date()
 end
@@ -767,13 +804,11 @@ function M:_refresh_left_display_food()
   if unlock_state == FUS.Cooked then
     self._ui_state_group:SetState(0)
     UIUtil.set_active(self._img_item_icon, false)
-    ModelPreviewManagerIns:set_use_separate_scale(false)
-    ModelPreviewManagerIns:show_item_by_id(self._trans_model, self.item_data.IdCfg.id)
+    self:_show_model_preview(self.item_data.IdCfg.id)
   elseif unlock_state == FUS.RecipeLearned or unlock_state == FUS.PartialUnlocked then
     self._ui_state_group:SetState(1)
     UIUtil.set_active(self._img_item_icon, false)
-    ModelPreviewManagerIns:set_use_separate_scale(false)
-    ModelPreviewManagerIns:show_item_by_id(self._trans_model, self.item_data.IdCfg.id)
+    self:_show_model_preview(self.item_data.IdCfg.id)
   else
     self._ui_state_group:SetState(1)
     self:_hide_model_preview()

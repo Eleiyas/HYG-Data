@@ -34,7 +34,7 @@ function M:set_data(data)
   if not_null(self._txt_title) then
     UIUtil.set_text_by_id(self._txt_title, data.text_key)
   end
-  local jumpable = type(data.jump) == "function"
+  local jumpable = type(data.jump) == "function" and (data.open_state == nil or OpenStateUtil.GetStateIsOpen(data.open_state))
   self._jump_callback = jumpable and data.jump or nil
   if not_null(self._ui_state_group_jump) then
     self._ui_state_group_jump:SetState(jumpable and STATE_JUMPABLE or STATE_NOT_JUMPABLE)

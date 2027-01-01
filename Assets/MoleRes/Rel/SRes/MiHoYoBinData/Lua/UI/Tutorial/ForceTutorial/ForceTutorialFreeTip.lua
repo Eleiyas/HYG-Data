@@ -40,7 +40,7 @@ function M:refresh_tip(tip_data)
     end
     if tip_data.showSubTip and tip_data.subTipData then
       UIUtil.set_active(self._sub_tip, true)
-      UIUtil.set_text(self._sub_tip, tip_data.subTipData.tip)
+      UIUtil.set_text_with_dynamic_sprite(self._sub_tip, UIUtil.layout_text_filter(tip_data.subTipData.tip))
       if self._sub_tip_orientation then
         self._sub_tip_orientation:SetOrientationType(tip_data.subTipData.orientation)
       end

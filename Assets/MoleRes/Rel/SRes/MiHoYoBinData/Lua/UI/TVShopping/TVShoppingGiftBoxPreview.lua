@@ -145,6 +145,9 @@ function M:_on_close()
 end
 
 function M:_on_buy()
+  if tvshop_module:try_block_tv_shop_with_tip() then
+    return
+  end
   if self._page_id and tvshop_module:is_purchase_blocked_by_time(self._page_id) then
     UIUtil.show_tips_by_text_id("TVShopping_item_off_shelf")
     self:close_self()
@@ -181,6 +184,9 @@ function M:_on_buy()
         return tvshop_module:calc_total_buy_price(raw_data, count)
       end,
       buy_callback = function(count)
+        if tvshop_module:try_block_tv_shop_with_tip() then
+          return false
+        end
         if page_id and tvshop_module:is_purchase_blocked_by_time(page_id) then
           UIUtil.show_tips_by_text_id("TVShopping_item_off_shelf")
           EventCenter.Broadcast(EventID.UpdateTVShopping, "TVShopEventStateChanged")

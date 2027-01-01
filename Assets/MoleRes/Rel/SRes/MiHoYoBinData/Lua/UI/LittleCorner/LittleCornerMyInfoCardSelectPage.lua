@@ -55,6 +55,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:bind_callback(self._btn_close_normal, pack(self, M._on_btn_close))
   self:bind_callback(self._btn_change_custom, pack(self, M._on_btn_change_custom))
   self:bind_callback(self._btn_upload, pack(self, M._on_btn_change_custom))
@@ -323,9 +324,7 @@ function M:_refresh_custom_preview()
   local has_custom_set = applied_custom_key ~= ""
   local has_picked = not is_null(self._picked_custom_photo)
   if not unlocked then
-    self._preview_pic_key = nil
-    self:_release_held_bg()
-    self:_show_custom_default_bg()
+    self:_show_custom_unset_default()
     self:_set_affordance_active(false, false, true)
     local unlock_level = little_corner_module:get_custom_homepage_bg_unlock_level()
     UIUtil.set_text_by_id(self._txt_unlock_condition, "LittleCorner_UI_013", unlock_level)
@@ -370,19 +369,6 @@ function M:_show_custom_applied_bg(custom_key)
         _set_aspect_ratio(self._img_pic_custom_ratio, photo_data.photoSprite)
       end)
     end)
-  end
-end
-
-function M:_show_custom_default_bg()
-  local default_cfg = little_corner_module:get_homepage_bg_cfg(little_corner_module.default_homepage_bg_id)
-  if default_cfg == nil then
-    return
-  end
-  if not_null(self._img_pic_custom) then
-    UIUtil.set_image(self._img_pic_custom, default_cfg.path1, self:get_load_proxy())
-  end
-  if self._id_card_bg ~= nil then
-    self._id_card_bg:show_preset(default_cfg)
   end
 end
 

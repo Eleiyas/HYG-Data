@@ -49,12 +49,7 @@ function M:refresh(node_data)
   end
   self._group_type = node_data.group_type
   self:_refresh_ui()
-  local is_select = self._node_data.is_select
-  if is_select then
-    self:on_btn_select_click()
-  else
-    self:refresh_select()
-  end
+  self:refresh_select()
 end
 
 function M:refresh_select()
@@ -62,12 +57,10 @@ function M:refresh_select()
   self._btn_select:SetSelect(self._is_select)
 end
 
-function M:refresh_pos(pos_index)
-  self.rect_trans:SetAnchoredPosY(self._height * pos_index)
-end
-
 function M:_refresh_ui()
   UIUtil.set_text(self._txt_title, self._node_data.title)
+  UIUtil.set_text(self._txt_condition_des, "")
+  self:_refresh_new()
   if is_null(self._node_data.tracking_tree) then
     return
   end
@@ -94,7 +87,6 @@ function M:_refresh_ui()
     des = ""
   end
   UIUtil.set_text(self._txt_condition_des, des .. plan_str)
-  self:_refresh_new()
 end
 
 function M:_refresh_new()

@@ -21,6 +21,15 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+  self:_reset_touch_hold()
+end
+
+function M:on_destroy()
+  if not is_null(self._btn) and self._btn_click_callback then
+    self._btn.onClick:RemoveListener(self._btn_click_callback)
+    self._btn_click_callback = nil
+  end
+  base.on_destroy(self)
 end
 
 function M:register_events()
@@ -34,6 +43,7 @@ end
 function M:update(deltaTime)
   if self.is_active then
     self:_update_time_process_mask_ui(deltaTime)
+    self:_tick_touch_hold(deltaTime)
   end
 end
 
@@ -42,7 +52,9 @@ function M:bind_input_action()
 end
 
 function M:_add_ui_listener()
-  self:bind_callback(self._btn, pack(self, M.press))
+  self._btn_click_callback = pack(self, M._on_btn_click)
+  self._btn.onClick:AddListener(self._btn_click_callback)
+  self.binder:AddPointerChangeCallback(self._btn, pack(self, M._on_pointer_change))
   self:add_lua_listener(lua_event_module.event_type.pick_show_or_hide_tip, function(data)
     if InputManagerIns:is_touch() then
       return
@@ -52,9 +64,9 @@ function M:_add_ui_listener()
     end
     if data then
       self._is_show_time_process_mask = true
-      self._progress.fillAmount = 0
       self._cur_process_mask_time = -data.delay_time
       self._max_process_mask_time = data.time
+      self:_refresh_progress_ui(self._cur_process_mask_time, self._max_process_mask_time)
     else
       self._is_show_time_process_mask = false
       self:default()
@@ -69,6 +81,9 @@ function M:refresh(data)
     self:default()
   end
   self._is_show_time_process_mask = false
+  if self._touch_hold_data == nil then
+    self:_refresh_progress_ui(0, 0)
+  end
 end
 
 function M:mobile()
@@ -104,20 +119,74 @@ function M:_update_time_process_mask_ui(deltaTime)
     if self._cur_process_mask_time < self._max_process_mask_time then
       local less_than_0 = self._cur_process_mask_time < 0
       self._cur_process_mask_time = self._cur_process_mask_time + deltaTime
-      if self._cur_process_mask_time < 0 then
-        self._progress.fillAmount = 0
-      else
-        if less_than_0 then
-          self:progress()
-        end
-        self._progress.fillAmount = self._cur_process_mask_time / self._max_process_mask_time
+      if less_than_0 and self._cur_process_mask_time >= 0 then
+        self:progress()
       end
+      self:_refresh_progress_ui(self._cur_process_mask_time, self._max_process_mask_time)
     end
   end
 end
 
+function M:_refresh_progress_ui(cur_time, max_time)
+  if is_null(self._progress) then
+    return
+  end
+  if cur_time <= 0 or max_time <= 0 then
+    self._progress.fillAmount = 0
+  else
+    self._progress.fillAmount = math.min(cur_time / max_time, 1)
+  end
+end
+
+function M:_tick_touch_hold(delta_time)
+  if self._touch_hold_data == nil then
+    return
+  end
+  if not self._btn.IsPointerPressed or player_controller_module:get_long_pick_data() ~= self._touch_hold_data then
+    self:_reset_touch_hold()
+    return
+  end
+  self._touch_hold_time = self._touch_hold_time + delta_time
+  local max_time = self._touch_hold_data.press_time
+  self:_refresh_progress_ui(self._touch_hold_time, max_time)
+  if max_time <= self._touch_hold_time then
+    self:_reset_touch_hold()
+    self:press()
+  end
+end
+
+function M:_reset_touch_hold()
+  if self._touch_hold_data == nil then
+    return
+  end
+  self._touch_hold_data = nil
+  self._touch_hold_time = 0
+  self:_refresh_progress_ui(0, 0)
+end
+
+function M:_on_pointer_change(is_down)
+  if not is_down or not InputManagerIns:is_touch() then
+    return
+  end
+  local data = player_controller_module:get_long_pick_data()
+  if data == nil or data.press_time <= 0 then
+    return
+  end
+  self._touch_hold_data = data
+  self._touch_hold_time = 0
+  self:_refresh_progress_ui(0, data.press_time)
+end
+
+function M:_on_btn_click()
+  if InputManagerIns:is_touch() then
+    return
+  end
+  self:press()
+end
+
 function M:press()
   player_controller_module:press_long_pick()
+  AudioManagerIns:play_btn_sfx()
 end
 
 return M

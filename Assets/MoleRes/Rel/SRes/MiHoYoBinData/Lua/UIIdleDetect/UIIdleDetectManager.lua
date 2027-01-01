@@ -1,6 +1,7 @@
 local M = G.Class("UIIdleDetectManager")
 local processor_cls = "UIIdleDetect/UIIdleTransactionProcessor"
 local wait_main_page_idle_frame = 5
+local wait_main_page_stable_open_time = 0.4
 
 function M:__ctor()
   self._events = nil
@@ -13,6 +14,8 @@ function M:__ctor()
   self._cur_wait_main_page_active_frame = 0
   self.main_exist = false
   self._cur_wait_main_page_exist_frame = 0
+  self._main_exist_duration = 0
+  self.main_stable_open = false
   self.bubble_scene_active = false
   self.public_chat_active = false
   self._favour_presentations = {}
@@ -53,6 +56,15 @@ function M:update(deltaTime)
   local current_is_exist, current_is_idle, current_is_active, current_is_quick_plant_page_show = UIManagerInstance:get_main_page_state()
   if current_is_idle and not self.main_idle and CsPerformanceManagerUtil ~= nil and CsPerformanceManagerUtil.IsPerformanceShowing() then
     current_is_idle = false
+  end
+  if current_is_exist then
+    self._main_exist_duration = self._main_exist_duration + deltaTime
+  else
+    self._main_exist_duration = 0
+  end
+  local current_is_stable_open = current_is_exist and self._main_exist_duration >= wait_main_page_stable_open_time
+  if self.main_stable_open ~= current_is_stable_open then
+    self:_set_main_stable_open(current_is_stable_open)
   end
   if current_is_exist then
     if not self.main_exist then
@@ -130,6 +142,11 @@ function M:_set_main_exist(is_exist, current_is_quick_plant_page_show)
   end
 end
 
+function M:_set_main_stable_open(is_stable_open)
+  self.main_stable_open = is_stable_open
+  lua_event_module:send_event(lua_event_module.event_type.main_page_stable_open_change, is_stable_open)
+end
+
 function M:force_show_favour_level_up_tip()
   if self._processor then
     self._processor:force_show_favour_level_up_tip()
@@ -200,9 +217,19 @@ function M:has_favour_presentation()
   return self._favour_presentation_count > 0
 end
 
+function M:get_favour_presentation_count()
+  return self._favour_presentation_count
+end
+
 function M:enqueue_after_loading_transaction(key, execute)
   if self._processor then
     self._processor:enqueue_after_loading_transaction(key, execute)
+  end
+end
+
+function M:enqueue_after_daily_process_transaction(key, callback)
+  if self._processor then
+    self._processor:enqueue_after_daily_process_transaction(key, callback)
   end
 end
 

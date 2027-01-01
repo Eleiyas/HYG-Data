@@ -34,7 +34,7 @@ function M:on_enable()
   local secret_santa_id = CsSecretSantaModuleUtil.GetSecretSantaId()
   self._secret_santa_cfg = ExcelDataUtil.get_value(typeof(BSecretSantaActivityCfg), secret_santa_id)
   self._message_chars_limit = self._secret_santa_cfg and self._secret_santa_cfg.messagecharslimit or 0
-  self._input_message.characterLimit = self._message_chars_limit
+  self._input_message.maxCharacters = self._message_chars_limit
   self._is_requesting = false
   self:_apply_extra_data()
   self:_refresh()
@@ -185,7 +185,7 @@ function M:_refresh_receive()
   if card.Slot == ESecretSantaGiftSlot.SecretSantaGiftSlotSwap then
     UIUtil.set_text_by_id(self._to_text, "SantaStar_GiftCard_Send_01")
     local message = card.Message or ""
-    if card.IsReported then
+    if card.IsReported or not card.IsBot and not string.is_valid(message) then
       message = UIUtil.get_text_by_id("SecretSanta_Rejected_Tips")
     elseif not string.is_valid(message) then
       math.randomseed(player_module:get_player_uid())
@@ -392,6 +392,9 @@ function M:_on_access_click()
 end
 
 function M:_on_apply_click()
+  if social_module:try_block_friend_request_with_tip() then
+    return
+  end
   local card = CsSecretSantaModuleUtil.GetGiftCard(self._slot)
   CsSocialModuleUtil.AddPasserByReqBySourceType(card.SenderUid, AddPasserBySourceType.StarGift)
 end

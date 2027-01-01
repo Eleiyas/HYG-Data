@@ -102,14 +102,18 @@ function M:_refresh_ui(recipe_ids)
   self._recipe_id = recipe_id
   self._cur_show_time = 3
   self._type_state:SetState(0)
-  local item_icon = recipe_module:get_recipe_item_icon(recipe_id)
-  UIUtil.set_image(self._img_icon, item_icon, self:get_load_proxy())
+  item_module:set_recipe_card(self._img_recipe_bg, recipe_id, self:get_load_proxy())
+  local recipe_cfg = recipe_module:get_recipe_cfg_by_id(recipe_id)
+  local item_id = not is_null(recipe_cfg) and recipe_cfg.itemid or 0
+  local item_cfg = item_module:get_cfg_by_id(item_id)
+  item_module:set_item_big_icon(self._img_icon, item_id, item_cfg, self:get_load_proxy())
+  self._group_quality:SetState(not is_null(item_cfg) and (item_cfg.rank or 0) or 0)
   if 1 < #recipe_ids then
     UIUtil.set_text_by_id(self._txt_title, "Item_LearnBookMulti_Title")
     UIUtil.set_text_by_id(self._txt_name, "Item_LearnBookMulti_Name", #recipe_ids)
   else
     UIUtil.set_text_by_id(self._txt_title, "LearnRecipeFinishDialog_txt_title_3")
-    UIUtil.set_text(self._txt_name, item_module:get_item_name_by_id(recipe_id))
+    UIUtil.set_text(self._txt_name, not is_null(item_cfg) and item_cfg.name or "")
   end
   self.binder:PlayAnimation("ShowLearnRecipeFinishInfoAnim")
   local x, y, z = player_module:get_player_pos_new()

@@ -5,6 +5,7 @@ friend_level_module.friend_interact_record_cls = friend_level_module.good_friend
 friend_level_module.best_friend_banner_cls = "UI/BestFriend/BestFriendBannerItem"
 friend_level_module.player_intimacy_loading_page_path = "UI/Social/PlayerIntimacyLoadingPage"
 friend_level_module.player_intimacy_star_select_dialog_path = "UI/Social/PlayerIntimacyStarSelectDialog"
+friend_level_module.best_friend_boating_entrance_page_path = "UI/Friend/EntrancePage"
 
 function friend_level_module:open_player_intimacy_loading_page(args)
   UIManagerInstance:open(friend_level_module.player_intimacy_loading_page_path, args)
@@ -25,6 +26,17 @@ function friend_level_module:close_player_intimacy_star_select_dialog()
   local dialog = UIManagerInstance:is_show(friend_level_module.player_intimacy_star_select_dialog_path)
   if dialog then
     dialog:close_self()
+  end
+end
+
+function friend_level_module:open_best_friend_boating_entrance_page()
+  UIManagerInstance:open(friend_level_module.best_friend_boating_entrance_page_path)
+end
+
+function friend_level_module:close_best_friend_boating_entrance_page()
+  local page = UIManagerInstance:is_in_stack(friend_level_module.best_friend_boating_entrance_page_path)
+  if page then
+    page:close_self()
   end
 end
 

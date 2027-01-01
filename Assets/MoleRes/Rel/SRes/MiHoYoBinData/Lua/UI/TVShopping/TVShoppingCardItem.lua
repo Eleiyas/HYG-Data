@@ -1,12 +1,5 @@
 local M = G.Class("TVShoppingCardItem", G.UIPanel)
 local base = G.UIPanel
-local item_type = {
-  Normal = 0,
-  Recipe = 1,
-  Cookbook = 2,
-  AppearanceCard = 3,
-  ColorCard = 4
-}
 local quality_state = {
   Grey = 0,
   Green = 1,
@@ -62,7 +55,7 @@ end
 
 function M:_refresh_icon(item_id, cfg)
   if cfg and cfg.tooltableicon then
-    item_module:set_item_icon_sprite(self._img_icon, cfg.tooltableicon, self._load_proxy, self._img_icon_prismatic)
+    UIUtil.set_image(self._img_icon, cfg.tooltableicon, self._load_proxy)
   end
 end
 
@@ -75,17 +68,7 @@ function M:_refresh_quality(item_id, cfg)
 end
 
 function M:_refresh_item_type(item_id)
-  if item_module:item_is_recipe(item_id) then
-    self._ui_state_group_state_item:SetState(item_type.Recipe)
-  elseif item_module:is_unlock_appearance_card(item_id) then
-    if item_module:is_hair_color_unlock(item_id) or item_module:is_eye_color_unlock(item_id) then
-      self._ui_state_group_state_item:SetState(item_type.ColorCard)
-    else
-      self._ui_state_group_state_item:SetState(item_type.AppearanceCard)
-    end
-  else
-    self._ui_state_group_state_item:SetState(item_type.Normal)
-  end
+  self._ui_state_group_state_item:SetState(item_module:get_card_item_show_type(item_id))
 end
 
 function M:_refresh_price()
@@ -192,12 +175,13 @@ function M:_on_click(is_on)
 end
 
 function M:_on_click_btn_collection()
+  if tvshop_module:try_block_tv_shop_with_tip() then
+    return
+  end
   if self._raw_data then
     local add = not self._raw_data.IsFavorite
     if add and tvshop_module:is_favorite_full() then
-      local count = tvshop_module:get_favorite_count()
-      local limit = tvshop_module:get_favorite_limit()
-      UIUtil.show_tips_by_text_id("TVShopping_FavorLimit", count, limit)
+      UIUtil.show_tips_by_text_id("TVShopping_tips_error_9708")
       return
     end
     CsShopModuleUtil.shopData:MarkTVShopGoodsFavoriteLocal(self._raw_data.GoodsId, add)
@@ -206,7 +190,9 @@ function M:_on_click_btn_collection()
       self._btn_collection:SetSelect(add)
     end
     if add then
-      UIUtil.show_tips_by_text_id("TVShopping_FavorSuccess")
+      EventCenter.Broadcast(EventID.UpdateTVShopping, "TVShopFavoriteAddLocal")
+    else
+      UIUtil.show_tips_by_text_id("TVShopping_FavorRemoveTip")
     end
   end
 end
@@ -243,6 +229,14 @@ function M:set_empty(style)
   end
   if not_null(self._trans_tracking_item) then
     UIUtil.set_active(self._trans_tracking_item, false)
+  end
+  UIUtil.set_active(self._trans_coin_item, false)
+  UIUtil.set_active(self._txt_soldout, false)
+  if not_null(self._btn_collection) then
+    UIUtil.set_active(self._btn_collection, false)
+  end
+  if not_null(self._icon_time_limit) then
+    UIUtil.set_active(self._icon_time_limit, false)
   end
   self.is_new = false
   if not_null(self._red_point) then
@@ -319,6 +313,10 @@ end
 function M:set_tutorial_dynamic_key()
   if self._raw_data and self._raw_data.ItemConfigId then
     local item_id = self._raw_data.ItemConfigId
+    if item_id == 30200 then
+      self._tutorial_marker:ActiveDynamicTutorialKey(TutorialUIKey.Luomi_LuomiStarAnchor)
+      return
+    end
     local dynamic_tutorial_ui_key = tutorial_module:check_tutorial_dynamic_key(GraphDynamicUIKeyType.TVShoppingItem, item_id)
     if dynamic_tutorial_ui_key and dynamic_tutorial_ui_key ~= 0 then
       self._tutorial_marker:ActiveDynamicTutorialKey(dynamic_tutorial_ui_key)

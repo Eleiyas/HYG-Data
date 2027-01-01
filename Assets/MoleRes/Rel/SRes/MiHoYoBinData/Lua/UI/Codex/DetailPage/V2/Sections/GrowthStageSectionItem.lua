@@ -1,5 +1,6 @@
 local stage_item_class = "UI/Codex/DetailPage/V2/Sections/GrowthStageItem"
 local hybrid_item_class = "UI/Codex/DetailPage/V2/Sections/GrowthStageHybridItem"
+local _fruit_plant_cache = {}
 local M = G.Class("GrowthStageSectionItem", G.UIPanel)
 local base = G.UIPanel
 
@@ -8,7 +9,7 @@ function M:on_create()
   self._stage_panels = {}
   self._seed_panel = nil
   self._hybrid_panel = nil
-  self._default_title = not_null(self._txt_title_state_seed) and self._txt_title_state_seed.text or ""
+  self._default_title = "CodexInfoPageV2_txt_title_state_seed_10"
   if not_null(self._item_stage_template) then
     self._item_stage_template.gameObject:SetActive(false)
   end
@@ -160,7 +161,7 @@ end
 
 function M:_set_default_title()
   if not_null(self._txt_title_state_seed) then
-    UIUtil.set_text(self._txt_title_state_seed, self._default_title)
+    UIUtil.set_text_by_id(self._txt_title_state_seed, self._default_title)
   end
 end
 
@@ -275,12 +276,29 @@ function M:_collect_crop_stages(crop_data, item_data)
     local fruit_count = crop_cfg.fruitplantidlistLength
     if 0 < fruit_count then
       table.insert(stages, {
-        entity_id = crop_cfg:fruitplantidlist(0),
+        entity_id = self:_get_fruit_plant_id(crop_cfg, item_data),
         first_time = crop_data.FruitPlantFirstTime or 0
       })
     end
   end
   return 0 < #stages and stages or nil
+end
+
+function M:_get_fruit_plant_id(crop_cfg, item_data)
+  local fruit_id = item_data.ServerData and item_data.ServerData.Id or 0
+  local cached = _fruit_plant_cache[fruit_id]
+  if cached then
+    return cached
+  end
+  local count = math.min(crop_cfg.fruitidlistLength, crop_cfg.fruitplantidlistLength)
+  for i = 0, count - 1 do
+    local fid = crop_cfg:fruitidlist(i)
+    local pid = crop_cfg:fruitplantidlist(i)
+    if 0 < fid and 0 < pid then
+      _fruit_plant_cache[fid] = pid
+    end
+  end
+  return _fruit_plant_cache[fruit_id] or crop_cfg:fruitplantidlist(0)
 end
 
 function M:_is_hybrid_flower(item_data)

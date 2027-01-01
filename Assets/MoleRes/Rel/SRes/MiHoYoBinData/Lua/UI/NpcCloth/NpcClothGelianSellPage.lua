@@ -86,6 +86,15 @@ function M:refresh_ui()
   self:_refresh_recycle_btn_ui()
 end
 
+function M:bind_input_action()
+  base.bind_input_action(self)
+  self:bind_input_and_fun(ActionType.Act.Back, pack(self, M._on_back_action))
+end
+
+function M:_on_back_action()
+  self:close_self()
+end
+
 function M:_add_ui_listener()
   self:bind_callback(self._btn_close_sell, function()
     self:close_self()
@@ -94,9 +103,15 @@ function M:_add_ui_listener()
     self:close_self()
   end)
   self:bind_callback(self._btn_buy_tab, function()
+    if shop_module:try_block_glenn_shop_with_tip() then
+      return
+    end
     self:_switch_tab(false)
   end)
   self:bind_callback(self._btn_recycle_tab, function()
+    if shop_module:try_block_glenn_shop_with_tip() then
+      return
+    end
     self:_switch_tab(true)
   end)
   self:bind_callback(self._btn_recycle or self._btn_sell, pack(self, M._on_btn_recycle_click))
@@ -171,7 +186,8 @@ function M:_refresh_all_price()
     local config_id = item_data.server_data and item_data.server_data.ConfigId or 0
     self._all_price = math.floor(self._all_price + CsShopModuleUtil.GetNpcClothRecyclePrice(config_id) * (item_data.num or 0))
   end
-  UIUtil.set_text(self._txt_recycle_price or self._txt_item_sell_price, math.modf(self._all_price))
+  local price, _ = math.modf(self._all_price)
+  UIUtil.set_text(self._txt_recycle_price or self._txt_item_sell_price, price)
 end
 
 function M:_refresh_recycle_btn_ui()
@@ -250,6 +266,9 @@ function M:_get_recycle_unit_price(server_data)
 end
 
 function M:_on_btn_recycle_click()
+  if shop_module:try_block_glenn_shop_with_tip() then
+    return
+  end
   local select_items = self:get_all_select_item_data() or {}
   if #select_items <= 0 then
     return
@@ -262,6 +281,9 @@ function M:_on_btn_recycle_click()
   end
   
   local function recycle_callback()
+    if shop_module:try_block_glenn_shop_with_tip() then
+      return
+    end
     CsShopModuleUtil.NpcClothRecycleReq(item_counts, function(retcode)
       if retcode and retcode <= 0 then
         self:_try_play_player_recycle_atl()

@@ -4,7 +4,8 @@ function family_comment_module:add_event()
   self:remove_event()
   self._events = {
     [EventID.OnPlayerVisitMsgBoardChange] = pack(self, family_comment_module._on_message_board_changed),
-    [EventID.LuaMessageBoardLikeChange] = pack(self, family_comment_module._on_like_changed)
+    [EventID.LuaMessageBoardLikeChange] = pack(self, family_comment_module._on_like_changed),
+    [EventID.onAfterLanguageChange] = pack(self, family_comment_module._on_after_language_change)
   }
   for event_id, callback in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, callback)
@@ -23,6 +24,10 @@ end
 
 function family_comment_module:_on_message_board_changed()
   lua_event_module:send_event(lua_event_module.event_type.family_comment_data_changed)
+end
+
+function family_comment_module:_on_after_language_change()
+  self:_refresh_social_tag_texts()
 end
 
 function family_comment_module:_on_like_changed()
@@ -97,10 +102,8 @@ function family_comment_module:submit_comment(content, tags, callback)
   CsPlayerVisitModuleUtil.MessageBoardAddMessageReq(content or "", tag_ids, callback)
 end
 
-function family_comment_module:set_permission(permission)
-  self._mock_permission = permission
-  Logger.LogWarning("[FamilyComment] TODO: waiting for light tower permission protocol")
-  return true
+function family_comment_module:set_lighthouse_visibility(visibility, callback)
+  CsPlayerVisitModuleUtil.MessageBoardSetLighthouseVisibilityReq(visibility, callback)
 end
 
 function family_comment_module:request_comment_translation(guid, content, target_language, callback)
@@ -117,7 +120,7 @@ function family_comment_module:request_comment_translation(guid, content, target
     return true
   end
   self._translation_pending[cache_key] = callback or false
-  CsChatModuleUtil.RequestTranslateText(content, "", target_language, function(success, result, error_message)
+  CsChatModuleUtil.TranslateOnce(content, function(success, result, error_message)
     local latest_callback = self._translation_pending[cache_key]
     self._translation_pending[cache_key] = nil
     if not success or not string.is_valid(result) then

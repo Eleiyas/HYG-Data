@@ -34,7 +34,27 @@ hair_dyeing_module.cam_state = {
   mode_select = "HairDyeingModeSelect",
   flower = "HairDyeingFlower",
   dye = "HairDyeingDye",
-  exchange = "HairDyeingExchange"
+  exchange = "HairDyeingExchange",
+  perform = "HairDyeingPerform",
+  fail = "HairDyeingFail"
+}
+hair_dyeing_module.dye_perform = {
+  min_duration = 2.5,
+  timeout = 12,
+  rainbow_cutscene_id = 0,
+  rainbow_video_part01 = "CG/Cutscene/Cs_95_Systems_HairDyeingCS_Part01_enc",
+  rainbow_video_part02 = "CG/Cutscene/Cs_96_Systems_HairDyeingCS_Part02_enc"
+}
+hair_dyeing_module.dye_perform_atl = {
+  [hair_dyeing_module.dye_mode.dye] = "ATLState_Avatar_ClothPose_MoFaPaoPaoDyeingDisplay"
+}
+hair_dyeing_module.flower_dye_action = {
+  atl = "ATLState_Avatar_ClothPose_DyeingDisplay",
+  duration = 3.53
+}
+hair_dyeing_module.rainbow_exchange_perform = {
+  atl = "ATLState_Avatar_ClothPose_CuiCanDyeingDisplay",
+  min_duration = 4.0
 }
 hair_dyeing_module.tab_cfg_id = {
   mode_select = 1,
@@ -47,6 +67,16 @@ hair_dyeing_module.ui_prefab_path = {
   flower = "UI/HairDyeing/HairDyeingFlowerPanel",
   dye = "UI/HairDyeing/HairDyeingMoneyPanel",
   fail_result = "UI/HairDyeing/HairDyeingFailDialog",
-  exchange = "UI/HairDyeing/HairDyeingExchangePage"
+  exchange = "UI/HairDyeing/HairDyeingExchangePage",
+  rainbow_obtain = "UI/HairDyeing/HairDyeingGetDyeItemPage"
+}
+hair_dyeing_module.help_introduction_id = 31
+hair_dyeing_module.before_dye_action = {
+  switch_dye_part = 1,
+  click_exchange = 2,
+  click_haircut = 3,
+  select_flower = 4,
+  select_color_sys = 5,
+  click_filter = 6
 }
 return hair_dyeing_module

@@ -173,6 +173,13 @@ function M:on_npc_item_click(npc, id)
   if is_null(npc) or is_null(id) then
     return
   end
+  local selected_sequence = self:_find_selected_sequence(id)
+  if selected_sequence ~= nil then
+    self:_set_temporary_slot_npc(selected_sequence, nil)
+    self:_set_npc_select_slot(selected_sequence, false)
+    self:_set_npc_info_visible(false)
+    return
+  end
   local sequence = self._npc_select_slot
   if sequence ~= 1 and sequence ~= 2 then
     sequence = self:_get_available_sequence()
@@ -181,16 +188,6 @@ function M:on_npc_item_click(npc, id)
       return
     end
     self:_set_npc_select_slot(sequence)
-  end
-  local selected_sequence = self:_find_selected_sequence(id)
-  if selected_sequence ~= nil and selected_sequence ~= sequence then
-    self:_show_npc_info(id)
-    return
-  end
-  if selected_sequence == sequence then
-    self:_set_temporary_slot_npc(sequence, nil)
-    self:_set_npc_info_visible(false)
-    return
   end
   if npc:get_select_state() ~= npc_select_state.unselected then
     return

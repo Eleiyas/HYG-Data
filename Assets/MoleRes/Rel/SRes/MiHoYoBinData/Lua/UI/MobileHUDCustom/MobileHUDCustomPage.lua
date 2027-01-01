@@ -252,16 +252,14 @@ function M:_update_size_text(scale)
   if is_null(self._txt_size) then
     return
   end
-  local percent = math.floor(scale * 100 + 0.5)
-  UIUtil.set_text(self._txt_size, string.format("%d%%", percent))
+  UIUtil.set_text(self._txt_size, TextMapFormatUtil.FormatPercent(scale, 0))
 end
 
 function M:_update_alpha_text(alpha)
   if is_null(self._txt_alpha) then
     return
   end
-  local percent = math.floor(alpha * 100 + 0.5)
-  UIUtil.set_text(self._txt_alpha, string.format("%d%%", percent))
+  UIUtil.set_text(self._txt_alpha, TextMapFormatUtil.FormatPercent(alpha, 0))
 end
 
 return M

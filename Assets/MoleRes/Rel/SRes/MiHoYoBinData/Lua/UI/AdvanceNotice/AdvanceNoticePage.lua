@@ -4,7 +4,7 @@ local move_speed = 10
 local source_type = {
   Announce = 0,
   Banner = 1,
-  ActivityBanner = 2
+  ActivityCfg = 2
 }
 
 function M:init()
@@ -106,7 +106,7 @@ end
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.LuaSetLoadingState, function(is_loading)
-    if is_loading and self._cur_data ~= nil and self._cur_data.Source == source_type.ActivityBanner then
+    if is_loading and self._cur_data ~= nil and self._cur_data.Source == source_type.ActivityCfg then
       self:_close()
     end
   end)

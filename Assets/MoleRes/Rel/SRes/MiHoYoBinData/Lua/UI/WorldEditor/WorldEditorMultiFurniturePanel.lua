@@ -8,6 +8,7 @@ local NodeItemBase = G.UIBase
 
 function NodeItem:init()
   NodeItemBase.init(self)
+  self._item_config_id = nil
 end
 
 function NodeItem:on_create()
@@ -33,6 +34,16 @@ function NodeItem:on_create()
       end
     end)
   end
+  if not_null(self._btn_item) then
+    self:bind_callback(self._btn_item, pack(self, NodeItem._on_btn_item_click))
+  end
+end
+
+function NodeItem:_on_btn_item_click()
+  if self._item_config_id == nil or self._item_config_id == 0 then
+    return
+  end
+  item_module:open_item_info_dialog(self._item_config_id)
 end
 
 function NodeItem:refresh()
@@ -40,6 +51,7 @@ function NodeItem:refresh()
   if not data then
     return
   end
+  self._item_config_id = data.configId
   if not_null(self._txt_name) then
     UIUtil.set_text(self._txt_name, data.name)
   end
@@ -65,10 +77,21 @@ local SubItemBase = G.UIBase
 
 function SubItem:init()
   SubItemBase.init(self)
+  self._item_config_id = nil
 end
 
 function SubItem:on_create()
   SubItemBase.on_create(self)
+  if not_null(self._btn_item) then
+    self:bind_callback(self._btn_item, pack(self, SubItem._on_btn_item_click))
+  end
+end
+
+function SubItem:_on_btn_item_click()
+  if self._item_config_id == nil or self._item_config_id == 0 then
+    return
+  end
+  item_module:open_item_info_dialog(self._item_config_id)
 end
 
 function SubItem:refresh()
@@ -76,6 +99,7 @@ function SubItem:refresh()
   if not data then
     return
   end
+  self._item_config_id = data.configId
   if not_null(self._txt_name) then
     UIUtil.set_text(self._txt_name, data.name)
   end
@@ -92,7 +116,6 @@ function M:init()
   self.config.prefab_path = "UI/WorldEditor/WorldEditorMultiFurniturePanel"
   self._is_expanded = false
   self._is_holding_snapshot = false
-  self._is_item_info_open = false
   self._node_cls_cache = {}
   self._item_cls_cache = {}
   self._entity_data_list = {}
@@ -128,9 +151,8 @@ end
 
 function M:on_disable()
   base.on_disable(self)
-  local editor = RuntimeWorldEditor.Current
-  if not is_null(editor) then
-    editor:SetCameraInputSuspended(false)
+  if self.holder and self.holder._sync_camera_input_suspend then
+    self.holder:_sync_camera_input_suspend()
   end
 end
 
@@ -151,24 +173,35 @@ function M:bind_input_action()
     end
     self:_on_btn_withdraw_click()
   end)
-  self:bind_input_and_fun(ActionType.Act.ButtonNorth, function()
-    if not InputManagerIns:is_joystick() then
-      return false
-    end
-    if not self._is_expanded then
-      return false
-    end
-    self:_on_btn_back_click()
-    return true
+  self:bind_input_and_fun(ActionType.Act.R3, function()
+    return self:_on_act_r3_show_item_info()
   end, ActionType.EType.ButtonPressed)
-  self:bind_input_and_fun(ActionType.Act.R3, self._on_preview_item_info)
+end
+
+function M:_on_act_r3_show_item_info()
+  local inst = self:_get_navi_selected_item_inst()
+  if not inst or inst._item_config_id == nil or inst._item_config_id == 0 then
+    return false
+  end
+  item_module:open_item_info_dialog(inst._item_config_id)
+  return true
+end
+
+function M:_get_navi_selected_item_inst()
+  for _, inst in pairs(self._node_cls_cache) do
+    if not_null(inst._navi_cell) and inst._navi_cell.isSelect then
+      return inst
+    end
+  end
+  for _, inst in pairs(self._item_cls_cache) do
+    if not_null(inst._navi_cell) and inst._navi_cell.isSelect then
+      return inst
+    end
+  end
+  return nil
 end
 
 function M:try_handle_back()
-  if self._is_item_info_open then
-    self._is_item_info_open = false
-    return true
-  end
   if self._is_expanded then
     self:_on_btn_collapse_click()
     return true
@@ -268,9 +301,8 @@ function M:_set_expanded(expanded)
   if not_null(self._state_group_panel) then
     self._state_group_panel:SetState(expanded and STATE_PANEL_EXPANDED or STATE_PANEL_COLLAPSED)
   end
-  local editor = RuntimeWorldEditor.Current
-  if not is_null(editor) then
-    editor:SetCameraInputSuspended(expanded)
+  if self.holder and self.holder._sync_camera_input_suspend then
+    self.holder:_sync_camera_input_suspend()
   end
 end
 
@@ -329,6 +361,9 @@ function M:_on_btn_withdraw_click()
 end
 
 function M:_on_btn_save_blueprint_click()
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
+    return
+  end
   if not new_blueprint_module:is_custom_blueprint_unlocked() then
     return
   end
@@ -349,12 +384,18 @@ function M:_on_btn_save_blueprint_click()
     UIUtil.show_tips(orphan_tip)
     return
   end
+  if new_blueprint_module:try_popup_compliance_notice() then
+    return
+  end
   if editCtrl:HasBlueprintBlockedInMultiSelection() then
     UIUtil.show_tips_by_text_id("WorldEditor_MultiSelect_BlueprintBlockedTip")
   end
   local COVER_FILL_RATIO = 0.8
   local COVER_MOVE_DURATION = 0.35
   local ok = CsNewBlueprintModuleUtil.FocusCameraOnRuntimeMultiSelect(COVER_FILL_RATIO, COVER_MOVE_DURATION, function()
+    if blueprint_habitat_module:try_block_habitat_with_tip() then
+      return
+    end
     CsNewBlueprintModuleUtil.SetRuntimeCoverStageActive(false)
     CsCameraManagerUtil.CreatePictureCenter(0, 0, function(guid)
       UIManagerInstance:open("UI/BlueprintHabitat/BlueprintSaveDataDialog", {cover_guid = guid})
@@ -400,48 +441,46 @@ function M:_build_entity_data_list()
   local guids = editCtrl.MultiSelectedEntityGuids
   local entityManager = editCtrl.entityManager
   local enumerator = guids:GetEnumerator()
-  local flat_index = 0
   while enumerator:MoveNext() do
     local guid = enumerator.Current
     local entity = entityManager:GetEntity(guid)
     if not_null(entity) then
       local configId = entity.ConfigId
       local cfg = self:_get_entity_cfg(configId)
-      local children = {}
-      local child_guids = CsGameplayUtilitiesFurniture.GetEntitiesOnFurniturePlane(guid)
-      local root_flat_index = flat_index
-      if child_guids and 0 < child_guids.Count then
-        for i = 0, child_guids.Count - 1 do
-          local child_guid = child_guids[i]
-          local child_entity = entityManager:GetEntity(child_guid)
-          if not_null(child_entity) then
-            local child_cfg_id = child_entity.ConfigId
-            local child_cfg = self:_get_entity_cfg(child_cfg_id)
-            local value = {
-              guid = child_guid,
-              configId = child_cfg_id,
-              name = child_cfg and child_cfg.name or "",
-              icon = child_cfg and child_cfg.icon or "",
-              load_value = CsGameplayUtilitiesFurniture.GetEntityLoadValue(child_guid)
-            }
-            table.insert(children, value)
-            self._entity_data_flat_list[flat_index + 1] = value
-            flat_index = flat_index + 1
+      if cfg then
+        local children = {}
+        local child_guids = CsGameplayUtilitiesFurniture.GetEntitiesOnFurniturePlane(guid)
+        if child_guids and child_guids.Count > 0 then
+          for i = 0, child_guids.Count - 1 do
+            local child_guid = child_guids[i]
+            local child_entity = entityManager:GetEntity(child_guid)
+            if not_null(child_entity) then
+              local child_cfg_id = child_entity.ConfigId
+              local child_cfg = self:_get_entity_cfg(child_cfg_id)
+              if child_cfg then
+                local value = {
+                  guid = child_guid,
+                  configId = child_cfg_id,
+                  name = child_cfg.name or "",
+                  icon = child_cfg.icon or "",
+                  load_value = CsGameplayUtilitiesFurniture.GetEntityLoadValue(child_guid)
+                }
+                table.insert(children, value)
+              end
+            end
           end
         end
+        local value = {
+          guid = guid,
+          configId = configId,
+          name = cfg.name or "",
+          icon = cfg.icon or "",
+          children = children,
+          load_value = CsGameplayUtilitiesFurniture.GetEntityLoadValue(guid),
+          selected = true
+        }
+        table.insert(self._entity_data_list, value)
       end
-      local value = {
-        guid = guid,
-        configId = configId,
-        name = cfg and cfg.name or "",
-        icon = cfg and cfg.icon or "",
-        children = children,
-        load_value = CsGameplayUtilitiesFurniture.GetEntityLoadValue(guid),
-        selected = true
-      }
-      table.insert(self._entity_data_list, value)
-      self._entity_data_flat_list[root_flat_index] = value
-      flat_index = flat_index + 1
     end
   end
   enumerator:Dispose()
@@ -471,13 +510,8 @@ function M:_refresh_scroll()
 end
 
 function M:_on_selection_changed_in_list()
-  local count = 0
-  for _, data in ipairs(self._entity_data_list) do
-    if data.selected then
-      count = count + 1
-    end
-  end
-  self:_update_count_display(count)
+  local editCtrl = RuntimeWorldEditor.Current.eicEntityEditHandler.editCtrl
+  self:_update_count_display(editCtrl.MultiSelectedCount)
 end
 
 function M:_get_or_create_cls(trans, cache, cls_template)
@@ -524,20 +558,6 @@ function M:_on_item_bind(item, nodeIndex, itemIndex)
   local cls = self:_get_or_create_cls(item, self._item_cls_cache, SubItem)
   cls:set_extra_data(child)
   cls:refresh()
-end
-
-function M:_on_preview_item_info()
-  if self._navi_scroll == nil then
-    return
-  end
-  local curSelectIndex = self._navi_scroll.curIndex
-  if self._entity_data_flat_list[curSelectIndex] == nil or self._entity_data_flat_list[curSelectIndex].configId == nil then
-    return
-  end
-  local item_config_id = self._entity_data_flat_list[curSelectIndex].configId
-  if item_module:open_item_info_dialog(item_config_id) ~= nil then
-    self._is_item_info_open = true
-  end
 end
 
 return M

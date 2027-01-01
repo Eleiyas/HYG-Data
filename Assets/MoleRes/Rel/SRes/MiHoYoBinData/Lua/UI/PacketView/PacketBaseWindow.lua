@@ -18,6 +18,7 @@ function M:init()
   self.is_move = false
   self.cur_select_item = nil
   self.bag_tog_hide_type = {}
+  self._is_close = false
 end
 
 function M:on_create()
@@ -44,6 +45,7 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self._is_close = false
   if self.item_option_panel then
     self.item_option_panel:hide()
   end
@@ -90,10 +92,15 @@ function M:on_input_bag_action()
 end
 
 function M:close_self()
+  base.close_self(self)
+end
+
+function M:on_close()
+  self._is_close = true
   if self.common_bag_panel then
     self.common_bag_panel:close_self()
   end
-  base.close_self(self)
+  base.on_close(self)
 end
 
 function M:_on_btn_enter_move_module_click()
@@ -150,6 +157,16 @@ function M:refresh_common_bag_panel_data()
   self.common_bag_panel:set_extra_data(extra_data.bag_main_type)
   self.common_bag_panel:set_cur_item_select_type(self.cur_item_select_type)
   self.common_bag_panel:refresh_data(self.bag_show_type)
+  self.common_bag_panel:set_focus_cfg_id(extra_data.focus_cfg_id, extra_data.focus_select)
+  extra_data.focus_cfg_id = nil
+  extra_data.focus_select = nil
+end
+
+function M:focus_item_by_cfg_id(cfg_id, is_select)
+  if is_null(self.common_bag_panel) then
+    return
+  end
+  self.common_bag_panel:focus_item(cfg_id, is_select)
 end
 
 function M:refresh_bag_show_type(new_type)
@@ -200,7 +217,7 @@ function M:refresh_option_panel(select_item_data)
   if self.item_option_panel == nil then
     return
   end
-  if not is_null(select_item_data) then
+  if not_null(select_item_data) and not_null(select_item_data.server_data) then
     if self.is_move then
       return
     end

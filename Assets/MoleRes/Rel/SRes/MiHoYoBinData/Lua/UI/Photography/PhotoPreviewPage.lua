@@ -11,23 +11,36 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_btn_listener()
   self._preview_panel = self:add_panel(preview_panel_cls, self._obj_photo_previrw_panel)
   self._preview_panel:set_active(false)
 end
 
+function M:on_open()
+  base.on_open(self)
+  self._preview_session_id = (self._preview_session_id or 0) + 1
+end
+
 function M:on_enable()
   base.on_enable(self)
   self._is_close = false
+  self._preview_panel:reset_after_parent_disable()
   local data = self:get_extra_data()
   if data then
-    self.callback = data.action
+    self:set_extra_data(nil)
+    local callback = data.action
+    local preview_session_id = self._preview_session_id
     
     function data.action()
+      if self._preview_session_id ~= preview_session_id then
+        return
+      end
       self:close_self()
-      if self.callback then
-        self.callback()
-        self.callback = nil
+      if callback then
+        local cb = callback
+        callback = nil
+        cb()
       end
     end
     

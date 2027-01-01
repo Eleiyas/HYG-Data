@@ -10,9 +10,9 @@ MainPanelType = {
   MenuWheel = 256,
   NpcWalkTogether = 1024,
   Blueprint = 4096,
-  BPCoin = 8192,
   JellyCollision = 16384,
-  NpcHangoutGame = 32768
+  NpcHangoutGame = 32768,
+  HUDCountdownTip = 65536
 }
 local M = G.Class("MainPage", "UIFramework/Base/UIWindow")
 local base = G.UIWindow
@@ -61,10 +61,10 @@ local main_panel_class_name = {
   [MainPanelType.FunctionBuilding] = "UI/MainPage/FunctionBuildingPanel",
   [MainPanelType.NpcWalkTogether] = "UI/MainPage/NpcWalkTogetherPanel",
   [MainPanelType.Blueprint] = "UI/Blueprint/BlueprintHUDPanel",
-  [MainPanelType.BPCoin] = "UI/MainPage/BPCoinPanel",
   [MainPanelType.JellyCollision] = "UI/JellyCollision/JellyCollisionPanel",
   [MainPanelType.NpcHangoutGame] = "UI/NpcHangoutGame/NpcHangoutGameMainPanel",
-  [MainPanelType.MenuWheel] = "UI/MainPage/MenuWheelPanel"
+  [MainPanelType.MenuWheel] = "UI/MainPage/MenuWheelPanel",
+  [MainPanelType.HUDCountdownTip] = "UI/AdvanceNotice/HUDCountdownTip"
 }
 
 function M:init()
@@ -106,17 +106,22 @@ function M:on_create()
 end
 
 function M:on_enable()
+  self:_sync_blueprint_tracking_request()
   base.on_enable(self)
   _log_main_page_diag(self, "on_enable")
   self:show_panels()
   self:_set_camera_state(true)
+  local entrance_panel = self:get_panel(MainPanelType.EntranceButton)
+  if entrance_panel == nil or is_null(entrance_panel.game_obj) then
+    self:refresh_ability_availability()
+  end
   overhead_hint_module:show_all_hint()
   CsDynamicDialogModuleUtil.ShowNext()
   overhead_hint_module:show_hint_by_orders({
     overhead_hint_module.overhead_hint_order.tracking
   })
   lua_event_module:send_event(lua_event_module.event_type.dispatch_main_page_active, true)
-  self:_refresh_bp_coin()
+  self:_refresh_hud_tip(CsAdvanceNoticeModuleUtil.GetCurHudTip())
 end
 
 function M:on_disable()
@@ -177,10 +182,10 @@ function M:register_events()
     self:hide_panel(MainPanelType.DynamicDialog)
   end)
   self:add_evt_listener(EventID.LuaOpenBlueprintHUD, function(guid)
-    self:_set_tracking_area_panel_active(MainPanelType.Blueprint, true)
+    self:set_tracking_area_panel_active(MainPanelType.Blueprint, true)
   end)
   self:add_evt_listener(EventID.LuaCloseBlueprintHUD, function(guid)
-    self:_set_tracking_area_panel_active(MainPanelType.Blueprint, false)
+    self:set_tracking_area_panel_active(MainPanelType.Blueprint, false)
   end)
   self:add_evt_listener(EventID.OnNpcPartnerStatusChange, function(guid)
     self:_refresh_npc_walk_together()
@@ -188,7 +193,7 @@ function M:register_events()
   self:add_lua_listener(lua_event_module.event_type.refresh_main_page_panel, function(panel_type, is_active)
     if panel_type ~= nil then
       if tracking_area_panel_set[panel_type] then
-        self:_set_tracking_area_panel_active(panel_type, is_active)
+        self:set_tracking_area_panel_active(panel_type, is_active)
       elseif is_active then
         self:show_panel(panel_type)
       else
@@ -196,16 +201,18 @@ function M:register_events()
       end
     end
   end)
-  self:add_evt_listener(EventID.RefreshBpUI, function()
-    self:_refresh_bp_coin()
+  self:add_evt_listener(EventID.LuaRefreshHudTip, function(data)
+    self:_refresh_hud_tip(data)
   end)
   self:add_lua_listener(lua_event_module.event_type.on_friend_connect, function(add_uid)
     social_module:open_friend_connect_info(add_uid, false)
   end)
   self:add_lua_listener(lua_event_module.event_type.get_new_card_item, pack(self, M._on_get_new_card_item))
-  self:add_evt_listener(EventID.OnJellyCollisionStart, function(end_time)
+  self:add_evt_listener(EventID.OnJellyCollisionStart, function(ctx)
+    local end_time = ctx and ctx.expireTime or 0
+    jelly_collision_module:set_cur_item_id(ctx and ctx.itemConfigId or nil)
     local is_show = self:is_panel_active(MainPanelType.JellyCollision)
-    if not is_show or is_null(is_show) then
+    if not is_show or is_null(is_show) or not jelly_collision_module:has_remain_time() then
       jelly_collision_module:set_show_countdown(false)
       self:show_panel(MainPanelType.JellyCollision, function(success)
         if success then
@@ -217,9 +224,16 @@ function M:register_events()
       end)
     else
       jelly_collision_module:set_end_time(end_time)
+      local panel = self:get_panel(MainPanelType.JellyCollision)
+      if not_null(panel) then
+        panel:refresh_item_style()
+      end
     end
   end)
-  self:add_evt_listener(EventID.OnJellyCollisionEnd, function()
+  self:add_evt_listener(EventID.OnJellyCollisionEnd, function(config_id)
+    if jelly_collision_module:get_cur_item_id() ~= config_id then
+      return
+    end
     local is_show = self:is_panel_active(MainPanelType.JellyCollision)
     if is_show and not is_null(is_show) then
       self:hide_panel(MainPanelType.JellyCollision)
@@ -292,7 +306,7 @@ function M:show_panel(itype, callback)
   if self._p[itype] then
     local panel = self._p[itype]
     panel:change_state(EUIState.Show)
-    if panel.refresh then
+    if panel.refresh and not_null(panel.game_obj) then
       panel:refresh()
     end
     if self._show_list & itype == 0 then
@@ -382,16 +396,26 @@ function M:is_panel_active(type)
   return self._p[type] and self._p[type].is_active
 end
 
+function M:is_all_panels_ready()
+  if not self.is_active or self._p == nil or self:is_play_anim() then
+    return false
+  end
+  local show_list = self._show_list
+  for panel_type, panel in pairs(self._p) do
+    if show_list & panel_type == panel_type and (not panel.is_active or panel:is_play_anim()) then
+      return false
+    end
+  end
+  return true
+end
+
 function M:on_destroy()
   base.on_destroy(self)
 end
 
 function M:refresh_ability_availability()
   _log_main_page_diag(self, "refresh_ability_availability_begin", "ability_state=" .. tostring(player_module:get_ability_availability_state()))
-  if not UIManagerInstance:is_top(self.guid) then
-    _log_main_page_diag(self, "refresh_ability_availability_skip_not_top")
-    return
-  end
+  local is_top = UIManagerInstance:is_top(self.guid)
   local state = player_module:get_ability_availability_state()
   if state == false then
     self.config.player_ctrl_cfg = {
@@ -421,8 +445,10 @@ function M:refresh_ability_availability()
     }
   end
   self:_refresh_hud_solo_ui_cfg()
-  if self.is_active then
+  if self.is_active and is_top then
     player_controller:apply_player_ctrl_cfg(self, self.config.player_ctrl_cfg)
+  elseif not is_top then
+    _log_main_page_diag(self, "refresh_ability_availability_skip_not_top")
   end
   _log_main_page_diag(self, "refresh_ability_availability_end")
 end
@@ -508,8 +534,26 @@ function M:_set_camera_state(state)
   player_controller:sync_page_ctrl_to_cs(self.config.player_ctrl_cfg.ctrl_cfg)
 end
 
-function M:_refresh_bp_coin()
-  self:hide_panel(MainPanelType.BPCoin)
+function M:_refresh_hud_tip(data)
+  self._hud_tip_data = data
+  if is_null(data) then
+    self:hide_panel(MainPanelType.HUDCountdownTip)
+    return
+  end
+  self:show_panel(MainPanelType.HUDCountdownTip, function(success)
+    if not success then
+      return
+    end
+    local cur = self._hud_tip_data
+    if is_null(cur) then
+      self:hide_panel(MainPanelType.HUDCountdownTip)
+      return
+    end
+    local panel = self:get_panel(MainPanelType.HUDCountdownTip)
+    if not_null(panel) then
+      panel:set_data(cur)
+    end
+  end)
 end
 
 function M:_refresh_npc_walk_together()
@@ -531,6 +575,14 @@ function M:_check_is_show_enter_theme_season_scene_tips()
       scene_name = scene_name:ToStringExplicit()
     end
     EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("SeasonStory_EnterSceneTip", scene_name))
+  end
+end
+
+function M:_sync_blueprint_tracking_request()
+  self._tracking_area_requests[MainPanelType.Blueprint] = CsBlueprintModuleUtil.CurrentOpenBlueprintGUID > 0
+  local blueprint_panel = self._p and self._p[MainPanelType.Blueprint]
+  if blueprint_panel and not self._tracking_area_requests[MainPanelType.Blueprint] then
+    blueprint_panel._holder_cascade_show_state = nil
   end
 end
 
@@ -556,7 +608,7 @@ function M:_get_tracking_area_panel()
   return nil
 end
 
-function M:_set_tracking_area_panel_active(panel_type, is_active)
+function M:set_tracking_area_panel_active(panel_type, is_active)
   self._tracking_area_requests[panel_type] = is_active == true
   local active_panel_type = self:_get_tracking_area_panel()
   for _, tracking_panel_type in ipairs(tracking_area_panel_priority) do
@@ -564,6 +616,10 @@ function M:_set_tracking_area_panel_active(panel_type, is_active)
       self:show_panel(tracking_panel_type)
     else
       self:hide_panel(tracking_panel_type)
+      local panel = self._p[tracking_panel_type]
+      if panel and panel:is_play_anim() then
+        panel:stop_playing_anim()
+      end
     end
   end
 end

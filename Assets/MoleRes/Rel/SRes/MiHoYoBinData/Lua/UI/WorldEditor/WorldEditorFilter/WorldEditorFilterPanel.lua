@@ -1,5 +1,6 @@
 local M = G.Class("WorldEditorFilterPanel", G.UIPanel)
 local base = G.UIPanel
+local FocusMachine = require("UI/UINavigation/FocusMachine")
 local choose_panel_cls = "UI/WorldEditor/WorldEditorFilter/WorldEditorChooseFilterPanel"
 local search_panel_cls = "UI/WorldEditor/WorldEditorFilter/WorldEditorFilterSearchPanel"
 local type_panel_cls = "UI/WorldEditor/WorldEditorFilter/WorldEditorFilterTypePanel"
@@ -71,6 +72,7 @@ function M:on_create()
   self._show_entity_data = {}
   self._tag_to_icon = {}
   self._ownership_type = world_editor_module.ownership_type.all
+  self:_init_focus_machine()
 end
 
 function M:bind_input_action()
@@ -95,6 +97,8 @@ function M:on_enable()
   self:_refresh_ui()
   self.trans:SetAsLastSibling()
   self._scroll_rect.verticalNormalizedPosition = 1
+  self._focus_sm:reset()
+  self._focus_sm:refresh()
 end
 
 function M:init_filter_data()
@@ -210,7 +214,7 @@ function M:init_suit_group(datas)
   }
   local id_cfgs = ExcelDataUtil.get_table(typeof(BIdCfg)) or {}
   for suit_id, cfg in pairs(id_cfgs) do
-    if cfg.type == IdType.Suite and item_module:is_furniture_set(suit_id) then
+    if cfg.type == IdType.Suite and item_module:is_furniture_set(suit_id) and CsCodexModuleUtil.GetCodexDataById(suit_id) ~= nil then
       local suit_cfg = ExcelDataUtil.get_value(typeof(BItemCfg), suit_id)
       if suit_cfg then
         local icon_path = suit_cfg.setpic
@@ -446,6 +450,7 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+  self:play_anim("anim_chooespanel_out")
   RuntimeWorldEditor.Current.cameraEditHandler:Enable()
 end
 
@@ -515,6 +520,7 @@ function M:_on_btn_reset_click()
     end
   end
   self._choose_panel:set_active(false)
+  self._focus_sm:refresh()
 end
 
 function M:_on_btn_clear_input_click()
@@ -568,6 +574,9 @@ function M:set_input_search(text)
 end
 
 function M:search_all_march_items()
+  if not string.is_valid(self._input_search.text) then
+    return
+  end
   local march_ids = {}
   local text = ""
   for i, item_data in ipairs(self._march_items) do
@@ -579,6 +588,7 @@ function M:search_all_march_items()
   end
   if not string.is_valid(text) and string.is_valid(self._input_search.text) then
     text = self._input_search.text
+    table.insert(march_ids, 0)
   end
   if not string.is_valid(text) then
     return
@@ -619,6 +629,7 @@ function M:on_start_choose_btn_click(group_id)
   self._choose_panel:refresh()
   self._choose_panel:set_active(true)
   self:play_anim("anim_chooespanel_in")
+  self._focus_sm:fire("focus_left")
 end
 
 function M:_refresh_dream_house_recommend_tag()
@@ -680,6 +691,48 @@ end
 function M:on_destroy()
   self._input_search.onValueChanged:RemoveAllListeners()
   base.on_destroy(self)
+end
+
+local NAVI_RIGHT = 0
+local NAVI_LEFT = 1
+local CFG = {
+  initial = "right",
+  states = {
+    right = {
+      parents = {},
+      locate = NAVI_RIGHT
+    },
+    list = {
+      parents = {"right"},
+      can_hold = function(S)
+        return S.left_expanded
+      end,
+      locate = NAVI_LEFT
+    }
+  },
+  edges = {
+    {
+      action = "focus_left",
+      from = "right",
+      to = "list",
+      history = "descend"
+    }
+  }
+}
+
+function M:get_focus_machine()
+  return self._focus_sm
+end
+
+function M:_collect_ui_group_state()
+  return {
+    left_expanded = not is_null(self._choose_panel) and self._choose_panel.is_active or false
+  }
+end
+
+function M:_init_focus_machine()
+  self._focus_sm = G.New(FocusMachine)
+  self._focus_sm:init(CFG, self, M._collect_ui_group_state, self._navi_router)
 end
 
 return M

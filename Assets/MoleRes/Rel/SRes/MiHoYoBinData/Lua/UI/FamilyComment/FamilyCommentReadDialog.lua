@@ -6,13 +6,12 @@ function M:init()
   self.config.prefab_path = "UI/FamilyComment/FamilyCommentReadDialog"
   self.config.type = EUIType.Dialog
   self._translation_enabled = false
-  self._translate_ready = false
 end
 
 function M:on_create()
   base.on_create(self)
-  UIUtil.set_active(self._toggle_translate, not CsGameManagerUtil.gameConfig:IsCN())
-  UIUtil.set_active(self._obj_translate, not CsGameManagerUtil.gameConfig:IsCN())
+  UIUtil.set_active(self._toggle_translate, chat_module:is_translation_available())
+  UIUtil.set_active(self._obj_translate, chat_module:is_translation_available())
 end
 
 function M:on_enable()
@@ -25,18 +24,6 @@ function M:on_enable()
   self._translation_enabled = false
   self._toggle_translate:SetIsOnWithoutNotify(false)
   self:_refresh()
-  self._translate_ready = false
-  if not CsGameManagerUtil.gameConfig:IsCN() then
-    CsChatModuleUtil.InitTranslateModule(function(success, _)
-      if success then
-        CsChatModuleUtil.SetTranslateContextByContent("")
-        self._translate_ready = true
-        if self._translation_enabled then
-          self:_refresh_content()
-        end
-      end
-    end)
-  end
 end
 
 function M:bind_input_action()
@@ -109,7 +96,6 @@ function M:_on_btn_delete_click()
     on_confirm = function(guid_list)
       family_comment_module:delete_comments(guid_list)
       self:close_self()
-      return true
     end
   })
 end
@@ -150,15 +136,7 @@ function M:_refresh_content()
   end
   local guid = self._data and self._data.Guid
   local target_language = CsLocalizationManagerUtil.curLanguageStr or "zh-cn"
-  local translated = family_comment_module:get_cached_translation(guid, target_language)
-  if string.is_valid(translated) then
-    UIUtil.set_text(self._txt_comment, translated)
-    return
-  end
   UIUtil.set_text(self._txt_comment, content)
-  if not self._translate_ready then
-    return
-  end
   family_comment_module:request_comment_translation(guid, content, target_language, function(success, result)
     if not success or is_null(self._txt_comment) then
       return

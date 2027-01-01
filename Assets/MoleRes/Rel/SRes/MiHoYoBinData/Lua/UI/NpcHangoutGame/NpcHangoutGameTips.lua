@@ -15,6 +15,8 @@ function M:on_enable()
   UIUtil.set_image(self._img_taskicon, data.icon, self:get_load_proxy())
   self._ui_change_group:SetState(data.state or 0)
   self:start_close_timer(show_duration)
+  local event_id = data.state == 1 and WType.event.Play_ui_fb_hangOutGame_start or WType.event.Play_ui_fb_hangOutGame_end
+  AudioManagerIns:post_event(event_id)
 end
 
 return M

@@ -7,18 +7,12 @@ function M:init()
   self._categories = {}
   self._context = {}
   self._category_items = {}
-  self._is_scroller_init = false
-  self._category_count = 0
 end
 
 function M:refresh(categories, context, reset_position, force_reinit)
   self._categories = categories or {}
   self._context = context or self._context or {}
-  if force_reinit == true then
-    self._is_scroller_init = false
-    self._category_count = 0
-  end
-  self:_refresh_category_items(reset_position == true)
+  self:_refresh_category_items()
 end
 
 function M:set_current_category(category_id, focus_item)
@@ -27,77 +21,64 @@ function M:set_current_category(category_id, focus_item)
     return
   end
   self._context.current_category_id = category_id
-  self:_refresh_category_items(false)
-  if focus_item == true then
-    self:_ensure_category_visible(category_id)
-  end
+  self:_refresh_category_items()
 end
 
-function M:_refresh_category_items(reset_position)
-  if is_null(self._scroll_tab_bar) then
-    return
+function M:_get_template_and_parent()
+  local template = self._trans_tab_item_template
+  local parent = self._trans_tab_content
+  if is_null(template) or is_null(parent) then
+    return nil, nil
   end
-  local count = #(self._categories or {})
-  if not self._is_scroller_init then
-    self._category_items = {}
-    self._scroll_tab_bar:Init(pack(self, M._refresh_category_item), count)
-    self._is_scroller_init = true
-    self._category_count = count
-    return
-  end
-  if self._category_count ~= count then
-    self._scroll_tab_bar:ReLoad(pack(self, M._refresh_category_item), count)
-    self._category_count = count
-  else
-    self._scroll_tab_bar:RefreshCurrent()
-  end
-  if reset_position then
-    self._scroll_tab_bar:MoveTo(0)
-  end
+  return template, parent
 end
 
-function M:_refresh_category_item(trans, index)
-  local category = self._categories[index + 1]
-  local instance_id = trans:GetInstanceID()
-  local item = self._category_items[instance_id]
-  if not item then
-    item = self:add_panel(CATEGORY_ITEM_CLS, trans)
-    self._category_items[instance_id] = item
+function M:_clear_cloned_items(template, parent)
+  local to_destroy = {}
+  for i = 0, parent.childCount - 1 do
+    local child = parent:GetChild(i)
+    if child ~= template then
+      to_destroy[#to_destroy + 1] = child.gameObject
+    end
   end
-  item:refresh(category, {
-    current_category_id = self._context.current_category_id,
-    on_click_category = pack(self, M._on_click_category)
-  })
+  for _, go in ipairs(to_destroy) do
+    GameObject.Destroy(go)
+  end
+  self._category_items = {}
+end
+
+function M:_refresh_category_items()
+  local template, parent = self:_get_template_and_parent()
+  if is_null(template) or is_null(parent) then
+    return
+  end
+  UIUtil.set_active(template, false)
+  self:_clear_cloned_items(template, parent)
+  local count = #self._categories
+  for index = 1, count do
+    local category = self._categories[index]
+    local item = self._category_items[index]
+    if is_null(item) then
+      local go = UIUtil.load_prefab_set_parent(template, parent)
+      item = self:add_panel(CATEGORY_ITEM_CLS, go.transform)
+      self._category_items[index] = item
+    end
+    item:refresh(category, {
+      current_category_id = self._context.current_category_id,
+      on_click_category = pack(self, M._on_click_category)
+    })
+  end
 end
 
 function M:_on_click_category(category_id, category)
   if category and category.interactable == false then
-    self:_refresh_category_items(false)
+    self:_refresh_category_items()
     return
   end
   self:set_current_category(category_id, false)
   if self._context and self._context.on_click_category then
     self._context.on_click_category(category_id, category)
   end
-end
-
-function M:_ensure_category_visible(category_id)
-  if is_null(self._scroll_tab_bar) then
-    return
-  end
-  local category_index = self:_get_category_index(category_id)
-  if category_index then
-    self._scroll_tab_bar:EnsureItemVisible(category_index - 1)
-  end
-end
-
-function M:_get_category_index(category_id)
-  for index, category in ipairs(self._categories or {}) do
-    if category.category_id == category_id then
-      return index
-    end
-  end
-  return nil
 end
 
 return M

@@ -5,6 +5,7 @@ local MiTaiUtil = require("UI/MiTai/MiTaiUtil")
 function M:init()
   base.init(self)
   self.config.prefab_path = "UI/MiTai/MiTaiContractPanel"
+  self._is_placing_order = false
 end
 
 function M:on_create()
@@ -14,6 +15,7 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self._is_placing_order = false
 end
 
 function M:on_disable()
@@ -23,7 +25,6 @@ end
 function M:refresh_panel(order, selected_color_id)
   self._order = order
   self._selected_color_id = selected_color_id or 0
-  self._is_placing_order = false
 end
 
 function M:bind_callbacks()
@@ -78,14 +79,16 @@ function M:try_place_order(house_cfg)
       else
         result_code = 1
       end
-    elseif rsp.Retcode == 602 then
+    elseif rsp.Retcode == 151 then
       result_code = 2
     else
       result_code = 3
-      UIUtil.show_tips_by_text_id("MiTai_Server_Error")
     end
-    self._is_placing_order = false
+    Logger.Log("[MiTaiOrderTrace] order callback, order=" .. tostring(order.Id) .. ", retcode=" .. tostring(rsp.Retcode) .. ", result=" .. tostring(result_code))
     self.holder:on_place_order_finished(order, result_code, is_success)
+    if not is_success then
+      self._is_placing_order = false
+    end
   end)
 end
 
@@ -94,6 +97,7 @@ function M:_on_btn_back()
 end
 
 function M:guard_buttons(interactable)
+  Logger.Log("[MiTaiOrderTrace] contract guard_buttons, interactable=" .. tostring(interactable))
   if self._btn_sign then
     self._btn_sign.interactable = interactable
   end

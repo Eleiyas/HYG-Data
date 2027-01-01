@@ -20,6 +20,13 @@ function M:on_create()
   self:_add_ui_listener()
 end
 
+function M:on_destroy()
+  if self.holder and self.holder.clear_item_icon then
+    self.holder:clear_item_icon(self._img_icon_dynamic)
+  end
+  base.on_destroy(self)
+end
+
 function M:register_events()
   base.register_events(self)
   self:add_lua_listener(lua_event_module.event_type.on_record_codex_item_red_point, function(id)
@@ -79,7 +86,7 @@ function M:_refresh_icon()
   if is_null(self._img_icon_dynamic) then
     return
   end
-  item_module:set_item_big_icon_with_prismatic(self._img_icon_dynamic, 0, item_module:get_cfg_by_id(self._data.IdCfg.id), self:get_load_proxy(), self._img_furniture_dynamic_prismatic)
+  self.holder:set_item_icon(self._img_icon_dynamic, self._data.IdCfg.id)
 end
 
 function M:_refresh_state()

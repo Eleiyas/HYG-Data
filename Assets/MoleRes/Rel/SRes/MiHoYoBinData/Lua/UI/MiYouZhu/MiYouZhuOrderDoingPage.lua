@@ -145,6 +145,8 @@ function M:_handle_unfinished_order()
   end
 end
 
+local enter_editor_net_tip_delay = 3
+
 function M:_enter_edit_mode(order_cfg_id)
   if world_editor_module:try_block_npc_house_decor_with_tip() then
     return
@@ -156,9 +158,19 @@ function M:_enter_edit_mode(order_cfg_id)
     CsMiTaiModuleUtil.curOrder = self.order
   end
   world_editor_module:set_pending_miyouzhu_order_entry(true)
-  if not world_editor_module:enter_world_editor() then
+  if world_editor_module:enter_world_editor() then
+    self:_schedule_enter_editor_net_tip()
+  else
     world_editor_module:set_pending_miyouzhu_order_entry(false)
   end
+end
+
+function M:_schedule_enter_editor_net_tip()
+  CsCoroutineManagerUtil.Invoke(enter_editor_net_tip_delay, function()
+    if not UIManagerInstance:is_show("UI/WorldEditor/WorldEditorPage") then
+      UIUtil.show_tips_by_text_id("NpcDecorNetCrushTips")
+    end
+  end)
 end
 
 function M:_show_travel_confirmation()
@@ -170,7 +182,7 @@ function M:_show_travel_confirmation()
   end
   popup:set_texts(UIUtil.get_text_by_id("Npc_HouseOrder_Jump_To_Npc_House_Content", npc_name), UIUtil.get_text_by_id("Npc_HouseOrder_Jump_To_Npc_House_Yes"), UIUtil.get_text_by_id("Npc_HouseOrder_Jump_To_Npc_House_No"), nil)
   popup:set_callbacks(function()
-    GameSceneUtility.JumpToNpcHouse(self.quest_cfg.npcid)
+    CsGameplayUtilitiesSceneUtil.JumpToNpcHouseByPlayerRequest(self.quest_cfg.npcid)
     self:close_self()
   end)
   popup:show()

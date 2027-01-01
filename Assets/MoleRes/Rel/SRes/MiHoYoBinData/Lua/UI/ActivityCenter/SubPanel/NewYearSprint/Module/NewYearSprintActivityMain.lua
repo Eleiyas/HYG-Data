@@ -1,5 +1,6 @@
 new_year_sprint_activity_module = new_year_sprint_activity_module or {}
 local TRACKING_NAVIGATION_RESOLVER_KEY = "new_year_sprint"
+local HOT_SELLING_NOT_SELF_WORLD_TIPS_TEXT_ID = "LuomiStore_Activity_Button_Tips"
 
 function new_year_sprint_activity_module:register_tracking_navigation()
   activity_center_module:register_tracking_navigation_resolver(TRACKING_NAVIGATION_RESOLVER_KEY, function(source_activity_id)
@@ -36,18 +37,23 @@ function new_year_sprint_activity_module:open_hot_selling()
   if not self:is_main_activity_running() then
     return
   end
+  if not level_module:is_in_self_main_island_or_indoor() then
+    UIUtil.show_tips(UIUtil.get_text_by_id(HOT_SELLING_NOT_SELF_WORLD_TIPS_TEXT_ID))
+    return
+  end
   local main_activity_id = self.main_activity_id
   local main_tab_id = tvshop_module:get_main_tab_id_by_activity_id(main_activity_id)
   if main_tab_id == nil then
     Logger.LogWarning("[NewYearSprint] no BTVShopMainTabCfg matches activity " .. tostring(main_activity_id))
     return
   end
-  self:mark_slot_read(self.red_dot_slot.hot_selling)
-  UIManagerInstance:open("UI/TVShopping/TVShoppingNewPage", {
+  if tvshop_module:open_main_page({
     tab_type = tvshop_module.TabsType.TvShopTabsLuomi,
     enter_by_ad = false,
     main_tab_id = main_tab_id
-  })
+  }) then
+    self:mark_slot_read(self.red_dot_slot.hot_selling)
+  end
 end
 
 new_year_sprint_activity_module._last_reported_slot_mask = nil

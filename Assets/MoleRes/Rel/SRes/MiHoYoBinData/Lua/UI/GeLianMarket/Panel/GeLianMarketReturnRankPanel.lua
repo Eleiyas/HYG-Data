@@ -9,6 +9,7 @@ function M:init()
   self._items = {}
   self._self_item = nil
   self._is_scroller_inited = false
+  self._scroller_row_count = -1
   self._is_updating_hidden_toggle = false
 end
 
@@ -46,6 +47,7 @@ function M:on_destroy()
   self._items = {}
   self._self_item = nil
   self._is_scroller_inited = false
+  self._scroller_row_count = -1
   base.on_destroy(self)
 end
 
@@ -68,10 +70,16 @@ function M:render(view_data)
   self._tog_switch_show:SetIsOnWithoutNotify(not rank_data or not rank_data.self_hidden)
   self._is_updating_hidden_toggle = false
   if self._is_scroller_inited then
-    self._grid_scroller:ReLoad(pack(self, M._refresh_item), #self._list_rows)
+    if #self._list_rows == self._scroller_row_count then
+      self._grid_scroller:RefreshCurrent()
+    else
+      self._grid_scroller:ReLoad(pack(self, M._refresh_item), #self._list_rows)
+      self._scroller_row_count = #self._list_rows
+    end
   else
     self._grid_scroller:Init(pack(self, M._refresh_item), #self._list_rows)
     self._is_scroller_inited = true
+    self._scroller_row_count = #self._list_rows
   end
 end
 

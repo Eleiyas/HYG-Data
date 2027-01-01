@@ -72,6 +72,11 @@ function M:on_enable()
   self:active_dialog_txt(false)
   self._canSkip = CsCutsceneManagerUtil.CanSkip()
   UIUtil.set_active(self._btn_skip, self._canSkip)
+  if self._extra_data ~= nil then
+    local on_show = self._extra_data
+    self:set_extra_data(nil)
+    on_show()
+  end
   if CsCutsceneManagerUtil.TryConsumePendingFullScreenUIVideo then
     local pending = CsCutsceneManagerUtil.TryConsumePendingFullScreenUIVideo()
     if pending ~= nil then

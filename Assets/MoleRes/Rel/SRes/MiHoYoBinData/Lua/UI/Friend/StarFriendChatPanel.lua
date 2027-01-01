@@ -28,6 +28,7 @@ function M:on_enable()
     UIUtil.set_active(self._btn_bg, false)
   end
   self:refresh_view()
+  self._chat_input_field_panel:set_chat_range_state(0)
 end
 
 function M:on_disable()
@@ -53,8 +54,12 @@ end
 function M:bind_input_action()
   base.bind_input_action(self)
   self:bind_input_and_btn(ActionType.Act.Back, self._btn_round_close)
-  self:bind_input_and_fun(ActionType.Act.Enter, function()
+  self:bind_input_and_fun(ActionType.Act.OpenChat, function()
     if self._chat_input_field_panel then
+      if self._chat_input_field_panel:is_voicing() then
+        self._chat_input_field_panel:_stop_voicing(true)
+        return
+      end
       self._chat_input_field_panel:on_enter_click()
     end
   end)
@@ -117,6 +122,26 @@ function M:refresh_view()
   else
     self:_set_chat_view(star_friend_social_module.cur_friend_uid)
   end
+end
+
+function M:refresh_list_view()
+  chat_module:clear_private_chat()
+  if not social_module:is_friend(self._cur_uid) then
+    star_friend_social_module:clear_friend_info_scene()
+    local friend_info_tbl = social_module:get_friend_info_with_chat_order()
+    local first_friend = friend_info_tbl[1]
+    if not first_friend then
+      chat_module:set_cur_chat_uid(-1)
+      self._cur_uid = -1
+      star_friend_social_module.is_far = true
+      star_friend_social_module:exit_star_friend_chat_camera()
+      star_friend_social_module:to_star_friend_info_camera()
+      self.holder:chat_panel_to_ope_panel(-1)
+      return
+    end
+    self:_set_chat_view(first_friend.uid)
+  end
+  self:_refresh_chat_list_order()
 end
 
 function M:_on_friend_list(trans, index)

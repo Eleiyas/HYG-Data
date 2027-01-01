@@ -14,6 +14,7 @@ function M:init()
   self._cur_exchange_num = 0
   self._cur_introduction_id = spring_festival_exchange_module.EXCHANGE_INTRODUCTION_ID or 0
   self._activity_end_dialog_shown = false
+  self._pending_exchange = false
 end
 
 function M:on_create()
@@ -25,6 +26,7 @@ end
 function M:on_enable()
   base.on_enable(self)
   self._activity_end_dialog_shown = false
+  self._pending_exchange = false
   self:_refresh_all()
 end
 
@@ -92,7 +94,7 @@ function M:_show_activity_end_dialog()
   self._activity_end_dialog_shown = true
   local popup = UIUtil.get_confirm_popup()
   popup:set_style(ConfirmPopupStyle.ForcedPopup)
-  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, nil)
+  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, UIUtil.get_text_by_id("Activity_EndDialog_Title"))
   popup:set_callbacks(function()
     self:_on_click_close()
   end)
@@ -100,15 +102,28 @@ function M:_show_activity_end_dialog()
 end
 
 function M:_on_click_confirm()
+  if self._pending_exchange then
+    return
+  end
   if (self._cur_exchange_num or 0) == 0 then
     UIUtil.show_tips_by_text_id("SpringFestival_HUDCommonTip_Rule")
     return
   end
-  spring_festival_exchange_module:send_exchange_req(self._cur_exchange_num)
+  if spring_festival_exchange_module:send_exchange_req(self._cur_exchange_num) then
+    self._pending_exchange = true
+    self:_refresh_confirm_btn()
+  end
+end
+
+function M:_refresh_confirm_btn()
+  if not is_null(self._btn_lv1) then
+    self._btn_lv1.interactable = not self._pending_exchange
+  end
 end
 
 function M:_on_exchange_rsp(arg)
   local retcode = tonumber(arg) or -1
+  self._pending_exchange = false
   self:_refresh_all()
   if retcode == 0 then
     self:close_self()
@@ -155,6 +170,7 @@ function M:_refresh_all()
   self:_refresh_introduction_btn()
   self:_refresh_token_icons()
   self:_refresh_slider()
+  self:_refresh_confirm_btn()
 end
 
 function M:_refresh_fukubag_nums()
@@ -175,7 +191,7 @@ function M:_refresh_fukubag_nums()
           end
         end
       end
-      local can_combine = per <= sum
+      local can_combine = 0 < per and per <= sum
       local can_flash = can_combine
       entry.cell:refresh(cur, need, can_combine, can_flash)
     end

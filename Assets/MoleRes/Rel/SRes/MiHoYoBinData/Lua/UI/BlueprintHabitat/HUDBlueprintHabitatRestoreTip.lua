@@ -13,8 +13,21 @@ function M:on_create()
   base.on_create(self)
 end
 
+function M:register_events()
+  base.register_events(self)
+  self:add_evt_listener(EventID.Performance.OnShowChanged, function(is_show)
+    if is_show and self.is_active then
+      self:close_self()
+    end
+  end)
+end
+
 function M:on_enable()
   base.on_enable(self)
+  if CsPerformanceManagerUtil.IsPerformanceShowing() then
+    self:start_close_timer(0)
+    return
+  end
   self:start_close_timer(default_show_time)
   local extra_data = self:get_extra_data()
   self._habitat_id = extra_data ~= nil and extra_data.habitat_id or 0

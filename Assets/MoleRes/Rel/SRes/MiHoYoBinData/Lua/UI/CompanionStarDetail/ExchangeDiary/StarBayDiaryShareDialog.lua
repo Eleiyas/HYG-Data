@@ -2,6 +2,7 @@ local M = G.Class("StarBayDiaryShareDialog", G.UIWindow)
 local base = G.UIWindow
 local share_platform_item_cls = "UI/Share/SharePlatformItem"
 local share_platform_item = require(share_platform_item_cls)
+local diary_util = require("UI/CompanionStarDetail/ExchangeDiary/StarBayDiaryUtil")
 local LayoutVersion = CS.miHoYo.HYG.UI.LayoutVersion
 local UIAdaptiveUtils = CS.miHoYo.HYG.UI.UIAdaptiveUtils
 local save_result_tip_duration = 1.0
@@ -12,11 +13,6 @@ local function clear_image_if_valid(target)
     return
   end
   target.sprite = nil
-end
-
-local function format_diary_date(timestamp)
-  local date_time = TimeUtil.ChangeServerUtcTimeToServerLocalTime(timestamp or 0)
-  return TextMapFormatUtil.FormatDateYMD(date_time)
 end
 
 local function get_save_result_tip_cooldown_remain_time()
@@ -107,16 +103,28 @@ function M:_is_async_request_valid(bind_version, album_photo)
   return not self._is_close and not is_null(self.game_obj) and self.is_active and self._view_bind_version == bind_version and (album_photo == nil or self._album_photo == album_photo)
 end
 
+function M:_get_display_text()
+  if is_null(self._view_data) then
+    return ""
+  end
+  local text = CsCompanionStarModuleUtil.GetDiaryDisplayTextForLua(self._view_data.npcId, self._view_data.unlockIndex)
+  return text or ""
+end
+
 function M:_refresh_view()
   local bind_version = self:_advance_view_bind_version()
   clear_image_if_valid(self._img_photo)
   if self._entry_cfg == nil or self._view_data == nil then
     return
   end
-  UIUtil.set_text(self._txt_title, self._entry_cfg.title)
-  UIUtil.set_text(self._txt_content, self._entry_cfg.content)
-  UIUtil.set_text(self._txt_unlock_date, format_diary_date(self._view_data.unlockTimestamp))
-  UIUtil.set_text(self._txt_share_date, format_diary_date(CsServerTimeModuleUtil.ServerUtcNowTimeStamp()))
+  UIUtil.set_text(self._txt_title, self._entry_cfg.title:ToStringExplicit())
+  UIUtil.set_text(self._txt_content, self:_get_display_text())
+  if not is_null(self._scroll_content) then
+    self._scroll_content.velocity = Vector2.zero
+    self._scroll_content.verticalNormalizedPosition = 1
+  end
+  UIUtil.set_text(self._txt_unlock_date, diary_util.format_diary_date(self._view_data.unlockTimestamp))
+  UIUtil.set_text(self._txt_share_date, diary_util.format_diary_date(CsServerTimeModuleUtil.ServerUtcNowTimeStamp()))
   UIUtil.set_text(self._txt_name, player_module:get_player_name())
   local avatar_id = player_module:get_player_data() and player_module:get_player_data().playerServerData and player_module:get_player_data().playerServerData.AvatarID or 0
   if avatar_id ~= 0 then

@@ -26,19 +26,20 @@ function M:on_login()
     return
   end
   local current = self.server_list[self._dp_servers.value + 1]
+  local keep_predownload = CsDownloadManagerUtil.IsInGamePreDownloadEnabled()
   
   local function enter_game()
-    if CsDownloadManagerUtil.IsPreDownloading() then
-      EventCenter.Broadcast(EventID.onCancelPreDownload)
+    if not keep_predownload and CsDownloadManagerUtil.IsPreDownloading() then
+      CsDownloadManagerUtil.PausePreDownloadWithReason(PreDownloadReportEnum.pause_reason.enter_game)
       if self.holder then
-        self.holder:on_predownload_cancelled()
+        self.holder:on_predownload_paused()
       end
     end
     CsNetManagerUtil.SelectServer(current)
     self:_do_login()
   end
   
-  if CsDownloadManagerUtil.IsPreDownloading() then
+  if not keep_predownload and CsDownloadManagerUtil.IsPreDownloading() then
     local popup = UIUtil.get_confirm_popup()
     popup:set_style(ConfirmPopupStyle.NormalWithoutClose)
     popup:set_texts(UIUtil.get_text_by_id("Pre_Download_Tips_01"), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), nil)
@@ -65,8 +66,7 @@ function M:refresh()
     self.action = self._extra_data.onChoicePress
   end
   self:_init_server_list()
-  local show_selector = #self.server_list > 1
-  UIUtil.set_active(self._dp_servers, show_selector)
+  UIUtil.set_active(self._dp_servers, true)
   UIUtil.set_active(self._btn_enter_game, true)
   InputManagerIns:unlock_input(input_lock_from.Common)
   if self.holder and self.holder._uid_input_panel then
@@ -82,6 +82,10 @@ function M:_init_server_list()
   end
   for i = 1, #self.server_list do
     self:_add_drop_item(self._dp_servers, tostring(self.server_list[i].title))
+  end
+  local restore_index = self:_find_server_index(self._selected_server_name)
+  if restore_index ~= nil then
+    self._dp_servers:SetValueWithoutNotify(restore_index - 1)
   end
   self._dp_servers:RefreshShownValue()
   self:bind_callback(self._dp_servers, pack(self, M._on_select))
@@ -115,6 +119,22 @@ function M:_sort_server_list_by_dispatch_rtt()
   Logger.Log(string.format("[ServerSelectPanel] first oversea install selects dispatch RTT server=%s rtt=%dms total=%d", tostring(selected.name), selected.pingRtt, #self.server_list))
 end
 
+function M:_get_server_key(server)
+  return server.name or tostring(server.title)
+end
+
+function M:_find_server_index(server_key)
+  if server_key == nil then
+    return nil
+  end
+  for i = 1, #self.server_list do
+    if self:_get_server_key(self.server_list[i]) == server_key then
+      return i
+    end
+  end
+  return nil
+end
+
 function M:_on_dropdown_show_hide(is_active)
   self:_update_arrow(is_active)
 end
@@ -124,10 +144,10 @@ function M:_on_select(index)
   if current == nil then
     return
   end
-  local server_name = current.name or tostring(current.title)
+  local server_name = self:_get_server_key(current)
   local is_server_changed = index ~= nil and self._selected_server_name ~= nil and self._selected_server_name ~= server_name
   if is_server_changed and CsDownloadManagerUtil.IsPreDownloading() then
-    EventCenter.Broadcast(EventID.onCancelPreDownload)
+    CsDownloadManagerUtil.CancelPreDownload(PreDownloadReportEnum.cancel_reason.switch_server)
     if self.holder then
       self.holder:on_predownload_cancelled()
     end

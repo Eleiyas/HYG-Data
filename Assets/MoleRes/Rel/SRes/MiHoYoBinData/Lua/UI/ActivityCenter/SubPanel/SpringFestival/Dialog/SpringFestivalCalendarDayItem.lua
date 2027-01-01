@@ -29,13 +29,20 @@ function M:_refresh_date_text()
 end
 
 function M:_refresh_lunar_text()
-  if is_null(self._text_lunarcalendar) then
-    return
-  end
   local text_id = self._data.lunar_text_id
   local has_lunar_name = string.is_valid(text_id)
-  UIUtil.set_active(self._text_lunarcalendar, has_lunar_name)
-  if has_lunar_name then
+  local time_type_enum = spring_festival_activity_module.calendar_time_type
+  local time_type = self._data.time_type
+  local is_special = time_type == time_type_enum.new_year_eve or time_type == time_type_enum.lantern
+  local is_spring_festival = time_type == time_type_enum.spring_festival
+  local show_special = has_lunar_name and is_special
+  local show_lunar = has_lunar_name and is_spring_festival
+  UIUtil.set_active(self._layout_specialday, show_special)
+  UIUtil.set_active(self._text_lunarcalendar, show_lunar)
+  if show_special then
+    UIUtil.set_text_by_id(self._text_specialday, text_id)
+  end
+  if show_lunar then
     UIUtil.set_text_by_id(self._text_lunarcalendar, text_id)
   end
 end

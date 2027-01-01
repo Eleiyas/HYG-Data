@@ -16,14 +16,20 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_ui_listener()
+end
+
+function M:on_open()
+  base.on_open(self)
+  self._view_level = crop_growth_module:get_cur_level()
 end
 
 function M:on_enable()
   base.on_enable(self)
   self._cur_level = crop_growth_module:get_cur_level()
   self._max_level = crop_growth_module:get_max_level()
-  self._view_level = crop_growth_module:get_display_level()
+  self._view_level = math.max(math.min(self._view_level, self._max_level), 1)
   self._red_point_next:ShowRedPoint(RedPointType.None)
   self:_refresh_all()
 end
@@ -39,14 +45,14 @@ end
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.OnCropGrowthLevelChanged, function(new_level)
-    self:_on_level_changed(new_level)
+    self:_on_level_changed()
   end)
   self:add_evt_listener(EventID.OnMainSceneCropDataUpdate, function()
     self:_refresh_max_crop_num()
   end)
 end
 
-function M:_on_level_changed(new_level)
+function M:_on_level_changed()
   self._cur_level = crop_growth_module:get_cur_level()
   self._max_level = crop_growth_module:get_max_level()
   if self._cur_level > self._max_level then
@@ -55,7 +61,18 @@ function M:_on_level_changed(new_level)
     self._view_level = self._cur_level - 1
     self._red_point_next:ShowRedPoint(RedPointType.NewRp)
   end
-  self:_refresh_all()
+  local level = self._view_level
+  UIUtil.set_text(self._txt_level, tostring(level))
+  self:_refresh_task_list(level)
+  self:_refresh_finish_btn(level)
+  self:_refresh_max_crop_num()
+end
+
+function M:_on_reward_dialog_close()
+  self:_refresh_rights_list(self._view_level, true)
+  self:_refresh_reward_list(self._view_level)
+  self:_refresh_page_btn(self._view_level)
+  self:_refresh_finish_state(self._view_level)
 end
 
 function M:_add_ui_listener()
@@ -73,6 +90,7 @@ function M:_refresh_all()
   self:_refresh_rights_list(level)
   self:_refresh_reward_list(level)
   self:_refresh_finish_btn(level)
+  self:_refresh_finish_state(level)
   self:_refresh_page_btn(level)
   self:_refresh_max_crop_num()
 end
@@ -94,7 +112,7 @@ function M:_refresh_task_list(level)
   end
 end
 
-function M:_refresh_rights_list(level)
+function M:_refresh_rights_list(level, show_finish_anim)
   local unlocked = self:_is_unlocked(level)
   local rights_id_list = crop_growth_module:get_rights_id_list(level)
   local count = #rights_id_list
@@ -105,7 +123,7 @@ function M:_refresh_rights_list(level)
       item = self:add_panel("UI/CropGrowth/CropGrowthRightsItem", go)
       self._rights_items[i] = item
     end
-    item:refresh(rights_id_list[i], unlocked)
+    item:refresh(rights_id_list[i], unlocked, show_finish_anim)
   end
   for i = count + 1, #self._rights_items do
     self._rights_items[i]:set_active(false)
@@ -132,9 +150,18 @@ function M:_refresh_reward_list(level)
   end
 end
 
-function M:_refresh_finish_btn(level)
+function M:_refresh_finish_state(level)
   local is_finished = self:_is_unlocked(level)
   self._ui_state_group_finish:SetState(is_finished and 1 or 0)
+end
+
+function M:_refresh_finish_btn(level)
+  if level > self._cur_level then
+    self._state_group_finish_btn:SetState(4)
+    self._red_point:ShowRedPoint(RedPointType.None)
+    return
+  end
+  local is_finished = self:_is_unlocked(level)
   if is_finished then
     self._state_group_finish_btn:SetState(2)
     self._red_point:ShowRedPoint(RedPointType.None)
@@ -145,7 +172,7 @@ function M:_refresh_finish_btn(level)
     self._state_group_finish_btn:SetState(1)
     self._red_point:ShowRedPoint(RedPointType.GiftRP)
   else
-    self._state_group_finish_btn:SetState(0)
+    self._state_group_finish_btn:SetState(3)
     self._red_point:ShowRedPoint(RedPointType.None)
   end
 end
@@ -156,31 +183,30 @@ function M:_refresh_page_btn(level)
   local has_next = next_level <= self._max_level
   UIUtil.set_active(self._btn_next, has_next)
   if has_next then
-    self._ui_state_group_next:SetState(self:_can_view(next_level) and 0 or 1)
+    self._ui_state_group_next:SetState(0)
   end
 end
 
 function M:_refresh_max_crop_num()
-  if not GameSceneUtility.GetCurrentSceneId() == 2 or not player_module:is_local_player_scene_owner() then
+  if GameSceneUtility.GetCurrentSceneId() ~= 2 or not player_module:is_local_player_scene_owner() then
     UIUtil.set_active(self._txt_max_crop_num, false)
     return
   end
   UIUtil.set_active(self._txt_max_crop_num, true)
-  local max_crop_num = CsWorldInfoLuaBridgeUtil.GetMaxCropNum()
-  UIUtil.set_text_by_id(self._txt_max_crop_num, "CropManagement_PlantMax_Num", tostring(max_crop_num))
+  UIUtil.set_text_by_id(self._txt_max_crop_num, "CropManagement_PlantMax_Num", tostring(CsWorldInfoLuaBridgeUtil.GetCurCropNum()) .. "/" .. tostring(CsWorldInfoLuaBridgeUtil.GetMaxCropNum()))
 end
 
 function M:_on_help_click()
-  tutorial_module:open_tutorial_handbook_page_with_tutorial_id(6, 1, 1)
+  if CsTutorialModuleUtil.IsHandbookUnlock(6, 1, 1) then
+    tutorial_module:open_tutorial_handbook_page_with_tutorial_id(6, 1, 1)
+  else
+    tutorial_module:open_tutorial_handbook_page_with_tutorial_id(6, 3, 1)
+  end
 end
 
 function M:_on_next_click()
   local next_level = self._view_level + 1
   if next_level > self._max_level then
-    return
-  end
-  if not self:_can_view(next_level) then
-    UIUtil.show_tips_by_text_id("PlantGrowth_NextLockTip")
     return
   end
   self._view_level = next_level
@@ -220,12 +246,10 @@ function M:_on_upgrade_result(level, success)
   end
   local reward_list = crop_growth_module:get_reward_item_list(level)
   if 0 < #reward_list then
-    common_ui_module:show_reward_dialog(nil, nil, reward_list)
+    common_ui_module:show_reward_dialog_with_callback(nil, nil, reward_list, function()
+      self:_on_reward_dialog_close()
+    end)
   end
-end
-
-function M:_can_view(level)
-  return level <= crop_growth_module:get_display_level()
 end
 
 function M:_is_unlocked(level)

@@ -16,6 +16,7 @@ function M:on_create()
   base.on_create(self)
   self:bind_callback(self._btn_interrupt, pack(self, M._on_btn_interrupt_click))
   UIUtil.set_text_by_id(self._txt_interrupt, "GoodmanInterview_End")
+  UIUtil.set_text_by_id(self._txt_title, "GoodmanInterview_Title")
 end
 
 function M:register_events()
@@ -42,10 +43,8 @@ function M:_refresh_npc()
   self._npc_config_id = npc_config_id
   local npc_cfg = 0 < npc_config_id and ExcelDataUtil.get_value(typeof(BNpcCfg), npc_config_id) or nil
   if not npc_cfg then
-    UIUtil.set_text(self._txt_title, "")
     return
   end
-  UIUtil.set_text(self._txt_title, npc_cfg.name)
   UIUtil.set_image(self._img_npc, npc_cfg.iconnamesmall, self:get_load_proxy())
 end
 

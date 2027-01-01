@@ -13,7 +13,7 @@ function M:bind_input_action()
   base.bind_input_action(self)
 end
 
-function M:_refresh_view(player_data, activity_id)
+function M:_refresh_view(player_data, activity_id, match_leader_uid)
   if is_null(player_data) then
     return
   end
@@ -24,21 +24,22 @@ function M:_refresh_view(player_data, activity_id)
   end
   if player_data == "fake" then
     self._ui_state:SetState(2)
+    self:_set_role_state(false)
     self._player_data = nil
     return
   end
   self._player_data = player_data
   UIUtil.set_text(self._txt_name, player_data.PlayerName)
-  if activity_id == 1 then
-    local join_info = player_data.JoinInfo
-    local vote_info = join_info and join_info.MusicVoteInfo
-    local music_id = vote_info and vote_info.MusicId or 0
-    local diff = vote_info and vote_info.Difficulty or 0
-    UIUtil.set_text(self._txt_music_name, galactic_bazaar_module:get_dance_music_name(music_id))
-    self._level_state:SetState(diff)
-  end
+  self:_set_role_state(match_leader_uid ~= 0 and match_leader_uid == player_data.PlayerUid)
   self._ui_state:SetState(player_module:get_player_data().playerServerData.UID == self._player_data.PlayerUid and 0 or 1)
   self:_set_head_icon()
+end
+
+function M:_set_role_state(is_leader)
+  if is_null(self._role_state) then
+    return
+  end
+  self._role_state:SetState(is_leader and 1 or 0)
 end
 
 function M:_set_head_icon()

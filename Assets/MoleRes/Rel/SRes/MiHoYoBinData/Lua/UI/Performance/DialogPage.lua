@@ -33,8 +33,8 @@ function M:init()
   self._visibility_mode = nil
   self._visibility_mode_active_states = nil
   self._pause_time = 0
-  self._voice_playing_id = 0
-  self._cur_lip_guid = 0
+  self._voice_playing_ids = {}
+  self._cur_lip_guids = {}
   self._data_initialized = false
   self._frame_style_id = 0
 end
@@ -108,9 +108,10 @@ function M:play_exit_anim()
 end
 
 function M:on_disable()
+  self._content_request_id = (self._content_request_id or 0) + 1
   base.on_disable(self)
   self:_close_options_dialog()
-  if self._cur_dialog ~= nil and self._cur_dialog.textGuid ~= nil and self._cur_dialog.textGuid > 0 then
+  if self._cur_dialog ~= nil and self._cur_dialog.textGuid ~= nil and 0 < self._cur_dialog.textGuid then
     CsPerformanceManagerUtil.EndDialogScope(self._cur_dialog.textGuid)
   end
   self:_stop_voice()
@@ -472,6 +473,9 @@ function M:_check_next()
     self:_show_remain()
     return
   end
+  if self._cur_dialog == nil then
+    return
+  end
   if self._cur_dialog.autoNext then
     self:_next()
   else
@@ -533,57 +537,64 @@ end
 function M:_play_voice(dialog_info)
   self:_stop_voice()
   local token = CsAudioManagerUtil.GetDialogDubbingGeneration()
-  if string.is_valid(dialog_info.voiceId) then
-    self._cur_voice_id = dialog_info.voiceId
-    CsAudioManagerUtil.PlayDialogDubbingByPath(dialog_info.voiceId, function(asset)
-      if self == nil or CsAudioManagerUtil.GetDialogDubbingGeneration() ~= token then
-        if not is_null(asset) then
-          CsAudioManagerUtil.StopDubbing(asset.playingID)
+  local keys = list_to_table(dialog_info.speakerKeys) or {}
+  local paths = list_to_table(dialog_info.voicePaths) or {}
+  for i = 1, #paths do
+    local speaker_key = keys[i]
+    local voice_path = paths[i]
+    if string.is_valid(voice_path) then
+      CsAudioManagerUtil.PlayDialogDubbingByPath(voice_path, function(asset)
+        if self == nil or CsAudioManagerUtil.GetDialogDubbingGeneration() ~= token then
+          if not is_null(asset) then
+            CsAudioManagerUtil.StopDubbing(asset.playingID)
+          end
+          return
         end
-        return
-      end
-      if is_null(asset) then
-        self:_play_lip(dialog_info)
-        return
-      end
-      self._voice_playing_id = asset.playingID
-      self:_play_lip(dialog_info)
-    end)
-  else
-    self:_play_lip(dialog_info)
+        if is_null(asset) then
+          return
+        end
+        self._voice_playing_ids[#self._voice_playing_ids + 1] = asset.playingID
+        self:_play_lip(dialog_info, speaker_key)
+      end)
+    end
   end
 end
 
-function M:_play_lip(dialog_info)
-  self:_stop_lip()
+function M:_play_lip(dialog_info, speaker_key)
   if dialog_info == nil or dialog_info.textGuid == nil or dialog_info.textGuid == 0 then
     return
   end
   if dialog_info.pageType ~= DialogPageType.Normal then
     return
   end
-  local speaker_guid = CsPerformanceManagerUtil.GetCurSpeakerEntityGuid()
+  if not string.is_valid(speaker_key) then
+    return
+  end
+  local speaker_guid = CsUIUtil.GetSpeakerEntityGuid(speaker_key)
   if speaker_guid == nil or speaker_guid == 0 then
     return
   end
-  self._cur_lip_guid = speaker_guid
-  CsUIUtil.PlayDialogLip(speaker_guid, dialog_info.textGuid, dialog_info.speakerKey, dialog_info.voidOverride or 0)
+  self._cur_lip_guids[#self._cur_lip_guids + 1] = speaker_guid
+  CsUIUtil.PlayDialogLip(speaker_guid, dialog_info.textGuid, speaker_key, dialog_info.voidOverride or 0)
 end
 
 function M:_stop_lip()
-  if 0 < (self._cur_lip_guid or 0) then
-    CsUIUtil.StopDialogLip(self._cur_lip_guid)
-    self._cur_lip_guid = 0
+  if self._cur_lip_guids ~= nil then
+    for i = 1, #self._cur_lip_guids do
+      CsUIUtil.StopDialogLip(self._cur_lip_guids[i])
+    end
+    self._cur_lip_guids = {}
   end
 end
 
 function M:_stop_voice()
   CsAudioManagerUtil.InvalidateDialogDubbingGeneration()
   self:_stop_lip()
-  self._cur_voice_id = nil
-  if self._voice_playing_id ~= 0 then
-    CsAudioManagerUtil.StopDubbing(self._voice_playing_id)
-    self._voice_playing_id = 0
+  if self._voice_playing_ids ~= nil then
+    for i = 1, #self._voice_playing_ids do
+      CsAudioManagerUtil.StopDubbing(self._voice_playing_ids[i])
+    end
+    self._voice_playing_ids = {}
   end
 end
 
@@ -600,8 +611,19 @@ function M:_set_content(dialog_info)
     txt_content = self._txt_narrotor
     typewriter = self._typewriter_narrotor
   end
-  UIUtil.set_text_with_dynamic_sprite(txt_content, dialog_info.content)
-  self:_do_typewriter(typewriter)
+  self._content_request_id = (self._content_request_id or 0) + 1
+  local request_id = self._content_request_id
+  if self._typewriter then
+    self._typewriter:ClearAction()
+    self._typewriter:ShowAllText()
+  end
+  self._typewriter = nil
+  UIUtil.set_text_with_dynamic_sprite(txt_content, dialog_info.content, function(success)
+    if not (self._content_request_id == request_id and self._is_enable) or self._cur_dialog ~= dialog_info or is_null(typewriter) then
+      return
+    end
+    self:_do_typewriter(typewriter)
+  end)
 end
 
 function M:_close_options_dialog()

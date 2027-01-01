@@ -1,6 +1,7 @@
 local M = G.Class("NickNamePage", G.UIWindow)
 local base = G.UIWindow
 local dialog_page_name = "UI/Npc/NpcNickNameConfirmDialog"
+local max_name_length = 14
 
 function M:init()
   base.init(self)
@@ -13,14 +14,18 @@ function M:_bind_callbacks()
   self:bind_callback(self._btn_close, function()
     self:_close_ui(1)
   end)
-  self.binder:AddValueChangedCallback(self._inputfield, function(str)
-    if string.is_valid(str) then
-      local count = CsUIUtil.GetStringCount(str)
-      UIUtil.set_text(self._num_txt, tostring(math.floor(count / 2)) .. "/7")
-    else
-      UIUtil.set_text(self._num_txt, "0/7")
-    end
-  end)
+  if not_null(self._btn_close_popup) then
+    self:bind_callback(self._btn_close_popup, function()
+      self:_close_ui(1)
+    end)
+  end
+end
+
+function M:bind_input_action()
+  base.bind_input_action(self)
+  if not_null(self._btn_close_popup) then
+    self:bind_input_and_btn(ActionType.Act.Back, self._btn_close_popup)
+  end
 end
 
 function M:_confirm_nickname()
@@ -76,23 +81,13 @@ function M:_close_ui(failed)
 end
 
 function M:_check_name(name)
-  if CsUIUtil.IsTextValid(name) ~= 0 then
-    UIUtil.show_tips_by_text_id("Name_Illegal_Character")
-    return false
-  end
-  local count = CsUIUtil.GetStringCount(name)
-  if count == 0 then
-    UIUtil.show_tips_by_text_id("Name_Is_Null")
-    return false
-  elseif 14 < count then
-    UIUtil.show_tips_by_text_id("Name_Is_Too_Long")
-    return false
-  end
-  return true
+  return UIUtil.check_name_rule(name, max_name_length)
 end
 
 function M:on_create()
   base.on_create(self)
+  self._inputfield.maxCharacters = max_name_length
+  self._pure_digit_listener = UIUtil.bind_pure_digit_limit(self._inputfield)
   self:_bind_callbacks()
 end
 
@@ -109,6 +104,12 @@ end
 function M:on_disable()
   EventCenter.Broadcast(EventID.LuaSetOverheadHintShowState, true)
   base.on_disable(self)
+end
+
+function M:on_destroy()
+  UIUtil.unbind_pure_digit_limit(self._inputfield, self._pure_digit_listener)
+  self._pure_digit_listener = nil
+  base.on_destroy(self)
 end
 
 return M

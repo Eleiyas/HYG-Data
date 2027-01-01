@@ -1,13 +1,14 @@
 local M = G.Class("ChefLevelAwardItem", G.UIPanel)
 local base = G.UIPanel
 local slider_min_height = 75
-local slider_max_height = 175
+local slider_max_height = 250
 local award_state = {
   locked = 0,
   claimable = 1,
   claimed = 2,
   no_reward = 3
 }
+local mission_state = {normal = 0, blocked = 1}
 
 function M:init()
   base.init(self)
@@ -21,7 +22,7 @@ function M:on_create()
   self:bind_callback(self._btn, pack(self, M._on_btn_claim_click))
 end
 
-function M:refresh(cfg, current_level, total)
+function M:refresh(cfg, current_level, total, blocked_level)
   if is_null(cfg) then
     return
   end
@@ -30,6 +31,7 @@ function M:refresh(cfg, current_level, total)
   self._has_reward = 0 < (cfg.rewarditemidlistLength or 0)
   self:_refresh_state(total)
   self:_refresh_info(cfg)
+  self:_refresh_condition(blocked_level)
   self:_refresh_reward(cfg)
 end
 
@@ -107,6 +109,27 @@ function M:_refresh_info(cfg)
   UIUtil.set_text(self._txt_lv, tostring(self._level))
   self:_set_describe_text(self._txt_describe1 or self.txt_describe1, cfg.chefunlockdesc1 or "")
   self:_set_describe_text(self._txt_describe2, cfg.chefunlockdesc or "")
+end
+
+function M:_refresh_condition(blocked_level)
+  self:_set_describe_text(self._txt_title, self:_get_condition_text())
+  local is_blocked = blocked_level ~= nil and 0 < blocked_level and blocked_level == self._level
+  self._state_group_mission:SetState(is_blocked and mission_state.blocked or mission_state.normal)
+end
+
+function M:_get_condition_text()
+  local list = list_to_table(CsCookModuleUtil.GetChefLevelConditionDisplayList(self._level)) or {}
+  local parts = {}
+  for _, info in ipairs(list) do
+    if not is_null(info) then
+      local goal = info.GoalCount
+      local count = math.min(info.TriggerCount, goal)
+      if not is_null(info.desc) then
+        table.insert(parts, info.desc:ToStringExplicitWithParams(goal, count))
+      end
+    end
+  end
+  return table.concat(parts, "\n")
 end
 
 function M:_set_describe_text(txt, content)

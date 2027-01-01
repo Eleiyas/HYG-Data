@@ -371,9 +371,11 @@ end
 
 function codex_module:get_item_color_tag_name(id, id_cfg)
   id_cfg = id_cfg or ExcelDataUtil.get_value(typeof(BIdCfg), id)
-  if id_cfg and string.is_valid(id_cfg.tag_color) then
-    local all_tags = TagUtil.get_gameplay_tags_by_string(id_cfg.tag_color)
-    return self:_join_tag_names(all_tags)
+  if id_cfg then
+    local all_tags = list_to_table(CsDyeingModuleUtil.GetFurnitureDefaultColorTagNames(id_cfg.id))
+    if 0 < #all_tags then
+      return self:join_texts(all_tags)
+    end
   end
   return nil
 end
@@ -394,6 +396,29 @@ function codex_module:get_item_area_tag_name(id, id_cfg)
     return self:_join_tag_names(all_tags)
   end
   return nil
+end
+
+function codex_module:get_tag_names_by_path_string(path_str)
+  if not string.is_valid(path_str) then
+    return nil
+  end
+  local parts = {}
+  for path in string.gmatch(path_str, "[^;,|%s]+") do
+    local tag_id = EntityTagTags.Tags[string.lower(path)]
+    local name = tag_id ~= nil and TagUtil.get_tag_name_in_game(tag_id) or nil
+    if string.is_valid(name) then
+      table.insert(parts, name)
+    end
+  end
+  return 0 < #parts and self:join_texts(parts) or nil
+end
+
+function codex_module:get_creature_info_text(key)
+  if not string.is_valid(key) then
+    return nil
+  end
+  local cfg = LocalDataUtil.get_value(typeof(CS.CodexCreatureInfoCfg), key)
+  return not is_null(cfg) and cfg.DisplayText or nil
 end
 
 function codex_module:get_common_delimiter()

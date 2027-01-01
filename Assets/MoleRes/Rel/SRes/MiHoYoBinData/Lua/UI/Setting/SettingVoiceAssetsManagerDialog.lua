@@ -76,7 +76,9 @@ function M:_refresh_data()
     local config = configs[i]
     if not is_null(config) then
       local data = self:_build_voice_data(config, cur_folder)
-      if data.is_in_use or data.is_downloading or 0 < data.occupied then
+      if data.is_in_use then
+        table.insert(self._voice_list, 1, data)
+      elseif data.is_downloading or 0 < data.occupied then
         table.insert(self._voice_list, data)
       end
     end

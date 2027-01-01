@@ -26,6 +26,10 @@ function M:refresh(npc_id, label_cfg)
   end
   UIUtil.set_text(self._txt_title, label_cfg.labelname)
   local tag_cfgs = companion_star_module:get_tag_list_by_label(npc_id, label_cfg.labelemotion) or {}
+  if #tag_cfgs == 0 then
+    self:set_active(false)
+    return
+  end
   local tag_t = self:_get_tag_type_by_label(label_cfg.labelemotion)
   local max_num = math.max(#self._tag_items, #tag_cfgs)
   for i = 1, max_num do

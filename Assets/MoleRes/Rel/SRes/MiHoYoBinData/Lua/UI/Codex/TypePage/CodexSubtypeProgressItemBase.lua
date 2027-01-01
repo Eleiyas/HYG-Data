@@ -2,6 +2,7 @@ local M = G.Class("CodexSubtypeProgressItemBase", G.UIPanel)
 local base = G.UIPanel
 local progress_bar_panel_class = "UI/Codex/TypePage/CodexProgressBarPanel"
 local progress_tips_item_class = "UI/Codex/TypePage/CodexProgressTipsItem"
+local TIPS_EDGE_MARGIN = 2
 
 function M:init()
   base.init(self)
@@ -24,9 +25,12 @@ function M:init()
   self._progress_tips_cfg = nil
   self._progress_tips_creature_rd = nil
   self._progress_tips_tag_num_rd = nil
+  self._progress_tips_anchor = nil
   self._icon_tips_panel = nil
   self._is_icon_tips_showing = false
   self._icon_tips_data = nil
+  self._icon_tips_anchor = nil
+  self._tips_parent_rects = {}
   self._creature_tag_reward_list = nil
   self._is_expanded = false
 end
@@ -99,8 +103,69 @@ function M:_add_ui_listener()
 end
 
 function M:_on_scroll_value_changed()
-  self:close_progress_tips()
-  self:close_icon_tips()
+  if self._is_progress_tips_showing then
+    self:_follow_tips_anchor(self._trans_hide_progress_tips, self._progress_tips_anchor, M._align_progress_tips_x, M._close_progress_tips)
+  end
+  if self._is_icon_tips_showing then
+    self:_follow_tips_anchor(self._trans_hide_progress_icon_tips, self._icon_tips_anchor, M._align_icon_tips_x, M.close_icon_tips)
+  end
+end
+
+function M:_follow_tips_anchor(tips_trans, anchor_rect, align_fn, close_fn)
+  if is_null(tips_trans) or is_null(anchor_rect) then
+    close_fn(self)
+    return
+  end
+  if is_null(tips_trans.parent) then
+    close_fn(self)
+    return
+  end
+  if not self:_is_anchor_in_scroll_view(anchor_rect) then
+    close_fn(self)
+    return
+  end
+  align_fn(self, anchor_rect)
+end
+
+function M:_is_anchor_in_scroll_view(anchor_rect)
+  local scroll = self._scroll_bar_rect
+  if is_null(scroll) then
+    return true
+  end
+  local viewport = scroll.viewport
+  if is_null(viewport) then
+    return true
+  end
+  local anchor_min_x, anchor_max_x = self:_get_x_range_in(viewport, anchor_rect)
+  if anchor_min_x == nil then
+    return true
+  end
+  local view_rect = viewport.rect
+  return anchor_max_x >= view_rect.xMin and anchor_min_x <= view_rect.xMax
+end
+
+function M:_get_x_range_in(reference, target)
+  if is_null(reference) or is_null(target) then
+    return nil, nil
+  end
+  local corners = CsUIUtil.GetWorldCorners(target)
+  if is_null(corners) or corners.Count < 4 then
+    return nil, nil
+  end
+  local min_x, max_x
+  for i = 0, corners.Count - 1 do
+    local pt = reference:InverseTransformPoint(corners[i])
+    if min_x == nil or min_x > pt.x then
+      min_x = pt.x
+    end
+    if max_x == nil or max_x < pt.x then
+      max_x = pt.x
+    end
+  end
+  if min_x == nil or max_x == nil or min_x > max_x then
+    return nil, nil
+  end
+  return min_x, max_x
 end
 
 function M:_on_btn_expand()
@@ -531,11 +596,12 @@ function M:_show_progress_tips(cfg, anchor_rect)
   end
   self._is_progress_tips_showing = true
   self._progress_tips_cfg = cfg
+  self._progress_tips_anchor = anchor_rect
   self._progress_tips_creature_rd = nil
   self._progress_tips_tag_num_rd = nil
-  self:_align_progress_tips_x(anchor_rect)
   self._progress_tips_panel:refresh(cfg, self._unlocked_item_count)
   UIUtil.set_active(self._trans_hide_progress_tips, true)
+  self:_align_progress_tips_x(anchor_rect)
   if self.holder and self.holder.show_fullscreen_close then
     self.holder:show_fullscreen_close()
   end
@@ -548,11 +614,12 @@ function M:_show_tag_num_reward_tips(reward_data, anchor_rect)
   end
   self._is_progress_tips_showing = true
   self._progress_tips_cfg = nil
+  self._progress_tips_anchor = anchor_rect
   self._progress_tips_creature_rd = nil
   self._progress_tips_tag_num_rd = reward_data
-  self:_align_progress_tips_x(anchor_rect)
   self._progress_tips_panel:refresh_tag_num(reward_data)
   UIUtil.set_active(self._trans_hide_progress_tips, true)
+  self:_align_progress_tips_x(anchor_rect)
   if self.holder and self.holder.show_fullscreen_close then
     self.holder:show_fullscreen_close()
   end
@@ -565,23 +632,144 @@ function M:_show_creature_tag_reward_tips(reward_data, anchor_rect)
   end
   self._is_progress_tips_showing = true
   self._progress_tips_cfg = nil
+  self._progress_tips_anchor = anchor_rect
   self._progress_tips_creature_rd = reward_data
   self._progress_tips_tag_num_rd = nil
-  self:_align_progress_tips_x(anchor_rect)
   self._progress_tips_panel:refresh_creature_tag(reward_data)
   UIUtil.set_active(self._trans_hide_progress_tips, true)
+  self:_align_progress_tips_x(anchor_rect)
   if self.holder and self.holder.show_fullscreen_close then
     self.holder:show_fullscreen_close()
   end
 end
 
-function M:_align_progress_tips_x(anchor_rect)
-  local world_pos = anchor_rect.position
-  local tips_trans = self._trans_hide_progress_tips
-  local tips_parent = tips_trans.parent
-  local local_pos = tips_parent:InverseTransformPoint(world_pos)
+function M:_align_tips_to_anchor(tips_trans, anchor_rect)
+  if is_null(tips_trans) or is_null(anchor_rect) then
+    return
+  end
+  local tips_parent = self._tips_parent_rects[tips_trans]
+  if is_null(tips_parent) then
+    local tips_parent_trans = tips_trans.parent
+    if is_null(tips_parent_trans) then
+      return
+    end
+    tips_parent = tips_parent_trans:GetComponent(typeof(RectTransform))
+    if not is_null(tips_parent) then
+      self._tips_parent_rects[tips_trans] = tips_parent
+    end
+  end
+  if is_null(tips_parent) then
+    return
+  end
+  local anchor_local_x = tips_parent:InverseTransformPoint(anchor_rect.position).x
   local cur = tips_trans.localPosition
-  tips_trans.localPosition = Vector3(local_pos.x, cur.y, cur.z)
+  local target_x = anchor_local_x
+  local tips_width = tips_trans.rect.width
+  local bleed = self:_get_tips_bleed(tips_trans, tips_width)
+  local bound_min, bound_max = self:_get_tips_bound_x(tips_parent)
+  if bound_min < bound_max and 0 < tips_width then
+    local tips_pivot_x = tips_trans.pivot.x
+    local min_left = bound_min + TIPS_EDGE_MARGIN - bleed
+    local max_left = bound_max - TIPS_EDGE_MARGIN - tips_width + bleed
+    local left = target_x - tips_width * tips_pivot_x
+    if max_left < left then
+      left = max_left
+    end
+    if min_left > left then
+      left = min_left
+    end
+    target_x = left + tips_width * tips_pivot_x
+  end
+  tips_trans.localPosition = Vector3(target_x, cur.y, cur.z)
+  self:_align_tips_arrow(tips_trans, anchor_local_x, tips_width, bleed)
+end
+
+function M:_get_tips_bound_x(tips_parent)
+  local reference = self.rect_trans
+  if is_null(reference) then
+    reference = tips_parent
+  end
+  if is_null(tips_parent) or is_null(reference) then
+    return 0, 0
+  end
+  local min_x, max_x = self:_get_x_range_in(tips_parent, reference)
+  if min_x ~= nil and min_x < max_x then
+    return min_x, max_x
+  end
+  local rect = tips_parent.rect
+  local pivot_x = tips_parent.pivot.x
+  return -rect.width * pivot_x, rect.width * (1 - pivot_x)
+end
+
+function M:_get_tips_bleed(tips_trans, width)
+  if not (not is_null(tips_trans) and width) or width <= 0 then
+    return 0
+  end
+  local panel = self:_get_tips_panel(tips_trans)
+  local outline = panel and panel._trans_outline or nil
+  if is_null(outline) then
+    return 0
+  end
+  local bleed = (width - outline.rect.width) * 0.5
+  if bleed < 0 then
+    return 0
+  end
+  return bleed
+end
+
+function M:_align_tips_arrow(tips_trans, anchor_local_x, width, bleed)
+  local arrow = self:_get_tips_arrow(tips_trans)
+  if not (not is_null(arrow) and width) or width <= 0 then
+    return
+  end
+  bleed = bleed or 0
+  local pivot_x = tips_trans.pivot.x
+  local center = anchor_local_x - tips_trans.localPosition.x
+  local half_arrow = arrow.rect.width * 0.5
+  local min_center = -pivot_x * width + bleed + half_arrow
+  local max_center = (1 - pivot_x) * width - bleed - half_arrow
+  if min_center > max_center then
+    min_center = (min_center + max_center) * 0.5
+    max_center = min_center
+  end
+  if center > max_center then
+    center = max_center
+  end
+  if min_center > center then
+    center = min_center
+  end
+  local anchor_ref_x = (arrow.anchorMin.x - pivot_x) * width
+  local pos = arrow.anchoredPosition
+  arrow.anchoredPosition = Vector2(center - anchor_ref_x, pos.y)
+end
+
+function M:_get_tips_panel(tips_trans)
+  if is_null(tips_trans) then
+    return nil
+  end
+  if tips_trans == self._trans_hide_progress_tips then
+    return self._progress_tips_panel
+  end
+  if tips_trans == self._trans_hide_progress_icon_tips then
+    return self._icon_tips_panel
+  end
+  return nil
+end
+
+function M:_get_tips_arrow(tips_trans)
+  local panel = self:_get_tips_panel(tips_trans)
+  if not panel then
+    return nil
+  end
+  local arrow = panel._trans_arrow
+  if is_null(arrow) then
+    return nil
+  end
+  return arrow
+end
+
+function M:_align_progress_tips_x(anchor_rect)
+  self:_align_tips_to_anchor(self._trans_hide_progress_tips, anchor_rect)
 end
 
 function M:close_progress_tips()
@@ -589,6 +777,7 @@ function M:close_progress_tips()
   self._progress_tips_cfg = nil
   self._progress_tips_creature_rd = nil
   self._progress_tips_tag_num_rd = nil
+  self._progress_tips_anchor = nil
   if not_null(self._trans_hide_progress_tips) then
     UIUtil.set_active(self._trans_hide_progress_tips, false)
   end
@@ -613,6 +802,7 @@ end
 function M:close_icon_tips()
   self._is_icon_tips_showing = false
   self._icon_tips_data = nil
+  self._icon_tips_anchor = nil
   if not_null(self._trans_hide_progress_icon_tips) then
     UIUtil.set_active(self._trans_hide_progress_icon_tips, false)
   end
@@ -626,7 +816,7 @@ function M:_show_icon_reward_tips(data, anchor_rect)
   end
   self._is_icon_tips_showing = true
   self._icon_tips_data = data
-  self:_align_icon_tips_x(anchor_rect)
+  self._icon_tips_anchor = anchor_rect
   local pic = self:_get_special_reward_pic_for_data(data)
   if self._creature_tag_reward_list then
     self._icon_tips_panel:refresh_creature_tag(data)
@@ -639,18 +829,14 @@ function M:_show_icon_reward_tips(data, anchor_rect)
     self._icon_tips_panel:set_special_reward_pic(pic)
   end
   UIUtil.set_active(self._trans_hide_progress_icon_tips, true)
+  self:_align_icon_tips_x(anchor_rect)
   if self.holder and self.holder.show_fullscreen_close then
     self.holder:show_fullscreen_close()
   end
 end
 
 function M:_align_icon_tips_x(anchor_rect)
-  local world_pos = anchor_rect.position
-  local tips_trans = self._trans_hide_progress_icon_tips
-  local tips_parent = tips_trans.parent
-  local local_pos = tips_parent:InverseTransformPoint(world_pos)
-  local cur = tips_trans.localPosition
-  tips_trans.localPosition = Vector3(local_pos.x, cur.y, cur.z)
+  self:_align_tips_to_anchor(self._trans_hide_progress_icon_tips, anchor_rect)
 end
 
 function M:_get_special_reward_pic_for_data(data)

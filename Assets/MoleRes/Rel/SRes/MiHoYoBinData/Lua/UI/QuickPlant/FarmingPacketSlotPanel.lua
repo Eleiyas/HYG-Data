@@ -61,12 +61,11 @@ function M:_refresh_slot_ui()
     end
   elseif quick_plant_module:is_special_slot(self._slot_data) then
     self:set_active(false)
-  elseif play_remove then
-    self:play_anim("item_remove", function()
-      self._state_group:SetState(0)
-    end)
   else
     self._state_group:SetState(0)
+    if play_remove then
+      self:play_anim("item_remove")
+    end
   end
 end
 

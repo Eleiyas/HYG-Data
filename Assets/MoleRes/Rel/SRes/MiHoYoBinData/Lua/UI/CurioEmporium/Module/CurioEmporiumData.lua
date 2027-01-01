@@ -28,22 +28,39 @@ function curio_emporium_module:try_block_recharge_with_tip(tip_text)
   return true
 end
 
-function curio_emporium_module:_get_tag_emergency_switch(tag_id)
+function curio_emporium_module:_get_tag_emergency_switches(tag_id)
   local switches = {
-    [self.entrance_tag_type.first_recharge] = EmergencySwitchType.EmergencySwitchCloseStoreFirstRecharge,
-    [self.entrance_tag_type.monthly_pass] = EmergencySwitchType.EmergencySwitchCloseStoreMonthlyPass,
-    [self.entrance_tag_type.season_bp] = EmergencySwitchType.EmergencySwitchCloseBpShop,
-    [self.entrance_tag_type.top_up_mall] = EmergencySwitchType.EmergencySwitchCloseRechargeEntry
+    [self.entrance_tag_type.first_recharge] = {
+      EmergencySwitchType.EmergencySwitchCloseStoreFirstRecharge
+    },
+    [self.entrance_tag_type.monthly_pass] = {
+      EmergencySwitchType.EmergencySwitchCloseStoreMonthlyPass
+    },
+    [self.entrance_tag_type.season_bp] = {
+      EmergencySwitchType.EmergencySwitchCloseBpShop,
+      EmergencySwitchType.EmergencySwitchCloseCurioShopBp
+    },
+    [self.entrance_tag_type.hot_sale] = {
+      EmergencySwitchType.EmergencySwitchCloseCurioShopRecommend
+    },
+    [self.entrance_tag_type.top_up_mall] = {
+      EmergencySwitchType.EmergencySwitchCloseRechargeEntry
+    }
   }
   return switches[tag_id]
 end
 
 function curio_emporium_module:is_tag_blocked_by_emergency_switch(tag_id)
-  local switch_type = self:_get_tag_emergency_switch(tag_id)
-  if not switch_type then
+  local switch_types = self:_get_tag_emergency_switches(tag_id)
+  if not switch_types then
     return false
   end
-  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(switch_type)
+  for _, switch_type in ipairs(switch_types) do
+    if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(switch_type) then
+      return true
+    end
+  end
+  return false
 end
 
 function curio_emporium_module:try_block_tag_with_tip(tag_id)
@@ -84,7 +101,7 @@ function curio_emporium_module:init_tag_cfg()
     if left_cfg.index == right_cfg.index then
       return left_cfg.tagid < right_cfg.tagid
     end
-    return left_cfg.index < right_cfg.index
+    return left_cfg.index > right_cfg.index
   end)
 end
 
@@ -128,7 +145,9 @@ function curio_emporium_module:is_tag_visible(tag_id)
     [self.entrance_tag_type.season_bp] = self._is_season_bp_tag_visible,
     [self.entrance_tag_type.hot_sale] = self._is_hot_sale_tag_visible,
     [self.entrance_tag_type.top_up_mall] = self._is_top_up_mall_tag_visible,
-    [self.entrance_tag_type.monthly_pass] = self._is_monthly_pass_tag_visible
+    [self.entrance_tag_type.monthly_pass] = self._is_monthly_pass_tag_visible,
+    [self.entrance_tag_type.gift_pack] = self._is_gift_pack_tag_visible,
+    [self.entrance_tag_type.gacha] = self._is_gacha_tag_visible
   }
   local checker = checkers[tag_id]
   if checker then
@@ -147,8 +166,45 @@ function curio_emporium_module:get_first_visible_tag_id()
   return nil
 end
 
+function curio_emporium_module:snapshot_first_recharge_tag_state()
+  self._first_recharge_gift_taken_on_enter = CsGameStoreModuleUtil.IsFirstRechargeGiftTaken
+  self:on_first_recharge_data_synced()
+end
+
+function curio_emporium_module:on_first_recharge_data_synced()
+  if not self._is_first_recharge_state_synced then
+    self._is_first_recharge_state_synced = true
+    EventCenter.Broadcast(EventID.LuaRefreshCurioEmporiumRedPoint, nil)
+  end
+end
+
+function curio_emporium_module:request_first_recharge_state_if_needed()
+  if self._is_first_recharge_state_synced or self._is_first_recharge_state_requesting then
+    return
+  end
+  if not OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateCurioShop) or self:is_store_blocked() or self:is_tag_blocked_by_emergency_switch(self.entrance_tag_type.first_recharge) then
+    return
+  end
+  self._is_first_recharge_state_requesting = true
+  local request_seq = self._first_recharge_request_seq or 0
+  CsGameStoreModuleUtil.CurioShopGetDataSimple(function(success)
+    if request_seq ~= (self._first_recharge_request_seq or 0) then
+      return
+    end
+    self._is_first_recharge_state_requesting = false
+    if success then
+      self:on_first_recharge_data_synced()
+    end
+  end)
+end
+
+function curio_emporium_module:cancel_first_recharge_state_request()
+  self._is_first_recharge_state_requesting = false
+  self._first_recharge_request_seq = (self._first_recharge_request_seq or 0) + 1
+end
+
 function curio_emporium_module:_is_first_recharge_tag_visible()
-  return true
+  return not self._first_recharge_gift_taken_on_enter
 end
 
 function curio_emporium_module:_is_season_bp_tag_visible()
@@ -167,6 +223,14 @@ function curio_emporium_module:_is_monthly_pass_tag_visible()
   return true
 end
 
+function curio_emporium_module:_is_gift_pack_tag_visible()
+  return #self:get_gift_cfg_by_type(self.entrance_tag_type.gift_pack) > 0
+end
+
+function curio_emporium_module:_is_gacha_tag_visible()
+  return true
+end
+
 function curio_emporium_module:init_top_up_cfg()
   self._curio_shop_top_up_cfgs = ExcelDataUtil.get_table(typeof(BCurioShopTopUpCfg))
 end
@@ -181,6 +245,7 @@ end
 function curio_emporium_module:init_gift_cfg()
   self._curio_shop_gift_cfgs = ExcelDataUtil.get_table(typeof(BCurioShopGiftCfg))
   self._gift_unlock_condition_set_by_type = nil
+  self._gift_activity_set_by_type = nil
   self._gift_cfg_by_type = {}
   if self._curio_shop_gift_cfgs then
     for _, cfg in pairs(self._curio_shop_gift_cfgs) do
@@ -194,6 +259,14 @@ function curio_emporium_module:init_gift_cfg()
       end
     end
   end
+  for _, cfgs in pairs(self._gift_cfg_by_type) do
+    table.sort(cfgs, function(a, b)
+      if a.index == b.index then
+        return a.id < b.id
+      end
+      return a.index > b.index
+    end)
+  end
 end
 
 function curio_emporium_module:get_all_gift_cfg()
@@ -203,34 +276,53 @@ function curio_emporium_module:get_all_gift_cfg()
   return self._curio_shop_gift_cfgs
 end
 
-function curio_emporium_module:is_gift_started(cfg)
+function curio_emporium_module:get_gift_activity_id(cfg)
   if not cfg then
-    return false
+    return 0
   end
-  local starttime = cfg.starttime
-  if not starttime or starttime == "" then
-    return true
-  end
-  local start_ts = self:parse_endtime(starttime)
-  if start_ts <= 0 then
-    return true
-  end
-  return start_ts <= TimeUtil.ServerUtcTimeSeconds
+  return cfg.activityid or 0
 end
 
-function curio_emporium_module:is_gift_ended(cfg)
+function curio_emporium_module:get_gift_end_time(cfg)
+  local activity_id = self:get_gift_activity_id(cfg)
+  if activity_id <= 0 then
+    return 0
+  end
+  local data = activity_center_module:get_activity_by_id(activity_id)
+  if data == nil then
+    return 0
+  end
+  return tonumber(data.EndTimeUtcSec) or 0
+end
+
+function curio_emporium_module:is_gift_activity_open(cfg)
   if not cfg then
     return false
   end
-  local endtime = cfg.endtime
-  if not endtime or endtime == "" then
+  local activity_id = self:get_gift_activity_id(cfg)
+  if activity_id <= 0 then
+    return true
+  end
+  local data = activity_center_module:get_activity_by_id(activity_id)
+  if data == nil then
     return false
   end
-  local end_ts = self:parse_endtime(endtime)
-  if end_ts <= 0 then
+  if data.State == activity_center_module.activity_state.None then
     return false
   end
-  return end_ts <= TimeUtil.ServerUtcTimeSeconds
+  local end_ts = tonumber(data.EndTimeUtcSec) or 0
+  if end_ts ~= 0 and end_ts <= TimeUtil.ServerUtcTimeSeconds then
+    return false
+  end
+  return true
+end
+
+function curio_emporium_module:_merge_gift_next_time_change(cfg, now, next_time)
+  local end_ts = self:get_gift_end_time(cfg)
+  if now < end_ts and (not next_time or next_time > end_ts) then
+    next_time = end_ts
+  end
+  return next_time
 end
 
 function curio_emporium_module:is_gift_unlocked(cfg)
@@ -254,11 +346,19 @@ function curio_emporium_module:get_gift_cfg_by_type(gift_type)
   end
   local result = {}
   for _, cfg in ipairs(all_cfgs) do
-    if self:is_gift_started(cfg) and not self:is_gift_ended(cfg) and self:is_gift_unlocked(cfg) then
+    if self:is_gift_activity_open(cfg) and self:is_gift_unlocked(cfg) then
       table.insert(result, cfg)
     end
   end
   return result
+end
+
+function curio_emporium_module:get_available_gift_cfg_by_id(gift_id)
+  local gift_cfg = ExcelDataUtil.get_value(typeof(BCurioShopGiftCfg), gift_id)
+  if gift_cfg and self:is_gift_activity_open(gift_cfg) and self:is_gift_unlocked(gift_cfg) then
+    return gift_cfg
+  end
+  return nil
 end
 
 function curio_emporium_module:get_next_gift_time_change(gift_type)
@@ -272,19 +372,43 @@ function curio_emporium_module:get_next_gift_time_change(gift_type)
   local now = TimeUtil.ServerUtcTimeSeconds
   local next_time
   for _, cfg in ipairs(all_cfgs) do
-    local start_time = self:parse_endtime(cfg.starttime)
-    if now < start_time and (not next_time or next_time > start_time) then
-      next_time = start_time
-    end
-    local end_time = self:parse_endtime(cfg.endtime)
-    if now < end_time and (not next_time or next_time > end_time) then
-      next_time = end_time
-    end
+    next_time = self:_merge_gift_next_time_change(cfg, now, next_time)
   end
   return next_time
 end
 
+function curio_emporium_module:_get_gift_activity_set(gift_type)
+  if self._gift_cfg_by_type == nil then
+    self:init_gift_cfg()
+  end
+  self._gift_activity_set_by_type = self._gift_activity_set_by_type or {}
+  local activity_set = self._gift_activity_set_by_type[gift_type]
+  if activity_set then
+    return activity_set
+  end
+  activity_set = {}
+  self._gift_activity_set_by_type[gift_type] = activity_set
+  local all_cfgs = self._gift_cfg_by_type[gift_type] or {}
+  for _, cfg in ipairs(all_cfgs) do
+    local activity_id = self:get_gift_activity_id(cfg)
+    if 0 < activity_id then
+      activity_set[activity_id] = true
+    end
+  end
+  return activity_set
+end
+
+function curio_emporium_module:is_gift_activity(gift_type, activity_id)
+  if not activity_id or activity_id <= 0 then
+    return false
+  end
+  return self:_get_gift_activity_set(gift_type)[activity_id] == true
+end
+
 function curio_emporium_module:_get_gift_unlock_condition_set(gift_type)
+  if self._gift_cfg_by_type == nil then
+    self:init_gift_cfg()
+  end
   self._gift_unlock_condition_set_by_type = self._gift_unlock_condition_set_by_type or {}
   local condition_set = self._gift_unlock_condition_set_by_type[gift_type]
   if condition_set then
@@ -292,9 +416,6 @@ function curio_emporium_module:_get_gift_unlock_condition_set(gift_type)
   end
   condition_set = {}
   self._gift_unlock_condition_set_by_type[gift_type] = condition_set
-  if self._gift_cfg_by_type == nil then
-    self:init_gift_cfg()
-  end
   local all_cfgs = self._gift_cfg_by_type[gift_type] or {}
   for _, cfg in ipairs(all_cfgs) do
     local condition_id = cfg.unlockopenstateconfigid or 0
@@ -327,7 +448,7 @@ function curio_emporium_module:get_gift_cfg_grouped_by_tag(gift_type)
   end
   for _, cfgs in pairs(tag_map) do
     table.sort(cfgs, function(a, b)
-      return a.index < b.index
+      return a.index > b.index
     end)
   end
   local groups = {}
@@ -426,57 +547,25 @@ end
 
 function curio_emporium_module:get_sdk_goods_limit(goods_data)
   if not goods_data then
-    return nil, nil
+    return nil
   end
   local consumable = goods_data.consumable
   if consumable and consumable.cycleCount > 0 then
-    local total = consumable.cycleCount
-    local remain = total - consumable.purchasedCount
+    local remain = consumable.cycleCount - consumable.purchasedCount
     if remain < 0 then
       remain = 0
     end
-    return remain, total
+    return remain
   end
   if goods_data.isPermanentItem then
-    return self:is_sdk_goods_sold_out(goods_data) and 0 or 1, 1
+    return self:is_sdk_goods_sold_out(goods_data) and 0 or 1
   end
-  return nil, nil
+  return nil
 end
 
 local SECONDS_PER_MINUTE = 60
 local SECONDS_PER_HOUR = 3600
 local SECONDS_PER_DAY = 86400
-local _endtime_cache = {}
-
-function curio_emporium_module:parse_endtime(str)
-  if not str or str == "" then
-    return 0
-  end
-  local cached = _endtime_cache[str]
-  if cached then
-    return cached
-  end
-  local y, m, d, h, mi, s = string.match(str, "(%d+)-(%d+)-(%d+)%s+(%d+):(%d+):(%d+)")
-  if not y then
-    _endtime_cache[str] = 0
-    return 0
-  end
-  local dt = {
-    year = tonumber(y),
-    month = tonumber(m),
-    day = tonumber(d),
-    hour = tonumber(h),
-    min = tonumber(mi),
-    sec = tonumber(s)
-  }
-  local ts_local = os.time(dt)
-  local utc_t = os.date("!*t", ts_local)
-  local ts_utc = os.time(utc_t)
-  local tz_offset = ts_local - ts_utc
-  local ts = ts_local + tz_offset
-  _endtime_cache[str] = ts
-  return ts
-end
 
 function curio_emporium_module:format_remain_time(remain_seconds)
   if remain_seconds <= 0 then
@@ -528,17 +617,22 @@ function curio_emporium_module:get_next_month_card_time_change()
   local next_time
   for _, cfg in pairs(self:get_all_gift_cfg() or {}) do
     if self:is_month_card_gift(cfg) then
-      local start_time = self:parse_endtime(cfg.starttime)
-      if now < start_time and (not next_time or next_time > start_time) then
-        next_time = start_time
-      end
-      local end_time = self:parse_endtime(cfg.endtime)
-      if now < end_time and (not next_time or next_time > end_time) then
-        next_time = end_time
-      end
+      next_time = self:_merge_gift_next_time_change(cfg, now, next_time)
     end
   end
   return next_time
+end
+
+function curio_emporium_module:is_month_card_activity(activity_id)
+  if not activity_id or activity_id <= 0 then
+    return false
+  end
+  for _, cfg in pairs(self:get_all_gift_cfg() or {}) do
+    if self:is_month_card_gift(cfg) and self:get_gift_activity_id(cfg) == activity_id then
+      return true
+    end
+  end
+  return false
 end
 
 function curio_emporium_module:is_month_card_unlock_condition(condition_id)
@@ -589,6 +683,16 @@ function curio_emporium_module:try_block_month_card_day_limit_with_tip()
   end
   UIUtil.show_tips_by_text_id(MONTH_CARD_LIMIT_TIP_TEXT_ID)
   return true
+end
+
+function curio_emporium_module:get_gift_name(gift_id, sdk_goods_data)
+  if gift_id and 0 < gift_id and item_module:get_id_cfg_by_id(gift_id) then
+    return item_module:get_item_name_by_id(gift_id) or ""
+  end
+  if sdk_goods_data and not is_null(sdk_goods_data) and sdk_goods_data.goodsName then
+    return sdk_goods_data.goodsName
+  end
+  return ""
 end
 
 function curio_emporium_module:is_gift_item(item_id)
@@ -700,6 +804,8 @@ function curio_emporium_module:get_gift_item_grouped_by_tag(gift_id)
   return groups
 end
 
+local RECEIVE_TIP_TEXT_ID = "Curio_Receive_Tip"
+
 function curio_emporium_module:show_purchase_reward(gift_id, buy_num)
   if not gift_id or gift_id <= 0 then
     return
@@ -717,25 +823,7 @@ function curio_emporium_module:show_purchase_reward(gift_id, buy_num)
   else
     reward_items[#reward_items + 1] = {id = gift_id, num = num_multiplier}
   end
-  local title = item_module:get_item_name_by_id(gift_id) or ""
-  common_ui_module:show_reward_dialog(title, nil, reward_items)
-end
-
-function curio_emporium_module:show_top_up_reward(goods_data, title)
-  if not goods_data or is_null(goods_data.virtualCurrency) then
-    return
-  end
-  local vc = goods_data.virtualCurrency
-  local total = (vc.count or 0) + (vc.countBonus or 0)
-  if total <= 0 then
-    return
-  end
-  common_ui_module:show_reward_dialog(title, nil, {
-    {
-      id = self.top_up_currency_id,
-      num = total
-    }
-  })
+  common_ui_module:show_reward_dialog(UIUtil.get_text_by_id(RECEIVE_TIP_TEXT_ID), nil, reward_items)
 end
 
 function curio_emporium_module:is_suit_auto_claim_gift(gift_id)
@@ -845,48 +933,92 @@ function curio_emporium_module:split_suit_gift_items_handle(result, items)
   return result
 end
 
-local HOT_SALE_GIFT_TYPE = 3
-
-function curio_emporium_module:is_hot_sale_unlock_condition(condition_id)
-  return self:is_gift_unlock_condition(HOT_SALE_GIFT_TYPE, condition_id)
+function curio_emporium_module:_get_red_point_gift_types()
+  if not self._red_point_gift_types then
+    self._red_point_gift_types = {
+      self.entrance_tag_type.hot_sale,
+      self.entrance_tag_type.gacha
+    }
+    self._red_point_gift_type_set = {}
+    for _, gift_type in ipairs(self._red_point_gift_types) do
+      self._red_point_gift_type_set[gift_type] = true
+    end
+  end
+  return self._red_point_gift_types
 end
 
-function curio_emporium_module:_invalidate_hot_sale_red_point_cache()
-  self._hot_sale_red_point_cache = nil
-  self._hot_sale_red_point_cache_expire_time = nil
-  if self._hot_sale_red_point_timer then
-    CsTimerManagerUtil.StopTimer(self._hot_sale_red_point_timer)
-    self._hot_sale_red_point_timer = nil
+function curio_emporium_module:_invalidate_gift_red_point_cache(gift_type)
+  if gift_type == nil then
+    for _, each_type in ipairs(self:_get_red_point_gift_types()) do
+      self:_invalidate_gift_red_point_cache(each_type)
+    end
+    return
+  end
+  if self._gift_red_point_cache then
+    self._gift_red_point_cache[gift_type] = nil
+  end
+  if self._gift_red_point_expire then
+    self._gift_red_point_expire[gift_type] = nil
+  end
+  local timer = self._gift_red_point_timer and self._gift_red_point_timer[gift_type]
+  if timer then
+    CsTimerManagerUtil.StopTimer(timer)
+    self._gift_red_point_timer[gift_type] = nil
   end
 end
 
-function curio_emporium_module:schedule_hot_sale_red_point_cache_expire(expire_time)
+function curio_emporium_module:schedule_gift_red_point_cache_expire(gift_type, expire_time)
   if not expire_time then
     return
   end
-  if self._hot_sale_red_point_timer then
-    CsTimerManagerUtil.StopTimer(self._hot_sale_red_point_timer)
-    self._hot_sale_red_point_timer = nil
+  self._gift_red_point_timer = self._gift_red_point_timer or {}
+  local timer = self._gift_red_point_timer[gift_type]
+  if timer then
+    CsTimerManagerUtil.StopTimer(timer)
+    self._gift_red_point_timer[gift_type] = nil
   end
   local delay = expire_time - TimeUtil.ServerUtcTimeSeconds
   if delay <= 0 then
     return
   end
-  self._hot_sale_red_point_timer = CsTimerManagerUtil.StartTimer(delay, function()
-    self._hot_sale_red_point_timer = nil
-    self._hot_sale_red_point_cache = nil
-    self._hot_sale_red_point_cache_expire_time = nil
+  self._gift_red_point_timer[gift_type] = CsTimerManagerUtil.StartTimer(delay, function()
+    self._gift_red_point_timer[gift_type] = nil
+    self:_invalidate_gift_red_point_cache(gift_type)
     EventCenter.Broadcast(EventID.LuaRefreshCurioEmporiumRedPoint, nil)
   end)
 end
 
-function curio_emporium_module:invalidate_hot_sale_red_point_by_unlock_condition(condition_id)
-  if not self:is_hot_sale_unlock_condition(condition_id) then
-    return false
+function curio_emporium_module:invalidate_gift_red_point_by_unlock_condition(condition_id)
+  local dirty = false
+  for _, gift_type in ipairs(self:_get_red_point_gift_types()) do
+    if self:is_gift_unlock_condition(gift_type, condition_id) then
+      self:_invalidate_gift_red_point_cache(gift_type)
+      dirty = true
+    end
   end
-  self:_invalidate_hot_sale_red_point_cache()
-  EventCenter.Broadcast(EventID.LuaRefreshCurioEmporiumRedPoint, nil)
-  return true
+  if dirty then
+    EventCenter.Broadcast(EventID.LuaRefreshCurioEmporiumRedPoint, nil)
+  end
+  return dirty
+end
+
+function curio_emporium_module:invalidate_gift_red_point_by_activity(activity_id)
+  if not activity_id or activity_id == 0 then
+    self:_invalidate_gift_red_point_cache()
+    EventCenter.Broadcast(EventID.LuaRefreshCurioEmporiumRedPoint, nil)
+    return true
+  end
+  local dirty = false
+  for _, gift_type in ipairs(self:_get_red_point_gift_types()) do
+    if self:is_gift_activity(gift_type, activity_id) then
+      self:_invalidate_gift_red_point_cache(gift_type)
+      dirty = true
+    end
+  end
+  if dirty then
+    EventCenter.Broadcast(EventID.LuaRefreshCurioEmporiumRedPoint, nil)
+  end
+  return dirty
 end
 
 function curio_emporium_module:_ensure_shown_gift_set()
@@ -922,13 +1054,13 @@ function curio_emporium_module:mark_gift_shown(gift_id)
     return
   end
   self._shown_gift_set[gift_id] = true
-  self:_invalidate_hot_sale_red_point_cache()
+  self:_invalidate_gift_red_point_cache()
   self:_save_shown_gift_set()
 end
 
 function curio_emporium_module:clear_shown_gift_set()
   self._shown_gift_set = {}
-  self:_invalidate_hot_sale_red_point_cache()
+  self:_invalidate_gift_red_point_cache()
   CsLocalSaveDataUtil.SetString(LocalSaveID.CurioShopHotSaleShownGiftIds, "")
 end
 
@@ -947,14 +1079,17 @@ function curio_emporium_module:get_gift_red_point_type(gift_id)
   return RedPointType.NewRp
 end
 
-function curio_emporium_module:get_hot_sale_panel_red_point_type()
+function curio_emporium_module:get_gift_panel_red_point_type(gift_type)
   local now = TimeUtil.ServerUtcTimeSeconds
-  if self._hot_sale_red_point_cache ~= nil then
-    local expire_time = self._hot_sale_red_point_cache_expire_time
+  self._gift_red_point_cache = self._gift_red_point_cache or {}
+  self._gift_red_point_expire = self._gift_red_point_expire or {}
+  local cached = self._gift_red_point_cache[gift_type]
+  if cached ~= nil then
+    local expire_time = self._gift_red_point_expire[gift_type]
     if not expire_time or now < expire_time then
-      return self._hot_sale_red_point_cache
+      return cached
     end
-    self:_invalidate_hot_sale_red_point_cache()
+    self:_invalidate_gift_red_point_cache(gift_type)
   end
   self:_ensure_shown_gift_set()
   local result = RedPointType.None
@@ -963,37 +1098,83 @@ function curio_emporium_module:get_hot_sale_panel_red_point_type()
     self:init_gift_cfg()
   end
   local cfg_by_type = self._gift_cfg_by_type or {}
-  local cfgs = cfg_by_type[HOT_SALE_GIFT_TYPE] or {}
+  local cfgs = cfg_by_type[gift_type] or {}
   local shown_gift_set = self._shown_gift_set or {}
+  local is_us_country = UIUtil.is_us_country()
   for _, cfg in ipairs(cfgs) do
-    if not shown_gift_set[cfg.id] and self:is_gift_unlocked(cfg) and not self:is_gift_ended(cfg) and not self:is_gift_blocked_by_tag_emergency_switch(cfg) then
-      local start_time = self:parse_endtime(cfg.starttime)
-      if start_time <= 0 or now >= start_time then
-        result = RedPointType.NewRp
-        local end_time = self:parse_endtime(cfg.endtime)
-        if now < end_time and (not next_change_time or next_change_time > end_time) then
-          next_change_time = end_time
-        end
-      elseif not next_change_time or start_time < next_change_time then
-        next_change_time = start_time
+    if not shown_gift_set[cfg.id] and self:is_gift_unlocked(cfg) and not self:is_gift_blocked_by_tag_emergency_switch(cfg) and self:is_gift_show_by_ftc(cfg, is_us_country) and self:is_gift_activity_open(cfg) then
+      result = RedPointType.NewRp
+      local end_time = self:get_gift_end_time(cfg)
+      if now < end_time and (not next_change_time or next_change_time > end_time) then
+        next_change_time = end_time
       end
     end
   end
-  self._hot_sale_red_point_cache = result
-  self._hot_sale_red_point_cache_expire_time = next_change_time
-  self:schedule_hot_sale_red_point_cache_expire(next_change_time)
+  self._gift_red_point_cache[gift_type] = result
+  self._gift_red_point_expire[gift_type] = next_change_time
+  self:schedule_gift_red_point_cache_expire(gift_type, next_change_time)
   return result
 end
 
 function curio_emporium_module:get_tag_red_point_type(tag_id)
-  if tag_id == self.entrance_tag_type.hot_sale then
-    return self:get_hot_sale_panel_red_point_type()
+  if tag_id == self.entrance_tag_type.first_recharge then
+    return self:get_first_recharge_red_point_type()
+  end
+  self:_get_red_point_gift_types()
+  if self._red_point_gift_type_set[tag_id] then
+    return self:get_gift_panel_red_point_type(tag_id)
   end
   return RedPointType.None
 end
 
+function curio_emporium_module:_pick_higher_red_point(left, right)
+  if red_point_util:get_mobile_red_point_priority(right) < red_point_util:get_mobile_red_point_priority(left) then
+    return right
+  end
+  return left
+end
+
+function curio_emporium_module:_has_gift_on_shelf(gift_type)
+  if self._gift_cfg_by_type == nil then
+    self:init_gift_cfg()
+  end
+  local cfgs = self._gift_cfg_by_type and self._gift_cfg_by_type[gift_type]
+  if not cfgs then
+    return false
+  end
+  for _, cfg in ipairs(cfgs) do
+    if self:is_gift_activity_open(cfg) and self:is_gift_unlocked(cfg) then
+      return true
+    end
+  end
+  return false
+end
+
+function curio_emporium_module:get_first_recharge_red_point_type()
+  if not self._is_first_recharge_state_synced then
+    return RedPointType.None
+  end
+  if not CsGameStoreModuleUtil.CanTakeFirstRechargeGift then
+    return RedPointType.None
+  end
+  if self:is_store_blocked() or self:is_tag_blocked_by_emergency_switch(self.entrance_tag_type.first_recharge) then
+    return RedPointType.None
+  end
+  if not self:_has_gift_on_shelf(self.entrance_tag_type.first_recharge) then
+    return RedPointType.None
+  end
+  return RedPointType.GiftRP
+end
+
 function curio_emporium_module:get_curio_emporium_red_point_type()
-  return self:get_hot_sale_panel_red_point_type()
+  local result = self:get_first_recharge_red_point_type()
+  if result == RedPointType.GiftRP then
+    return result
+  end
+  for _, gift_type in ipairs(self:_get_red_point_gift_types()) do
+    result = self:_pick_higher_red_point(result, self:get_gift_panel_red_point_type(gift_type))
+  end
+  return result
 end
 
 function curio_emporium_module:open_curio_emporium_page(first_recharge_tag_id, close_callback)
@@ -1020,6 +1201,54 @@ function curio_emporium_module:open_daily_reward_dialog()
     return
   end
   UIManagerInstance:open("UI/CurioEmporium/DailyReward/PassDailyRewardDialog", {})
+end
+
+curio_emporium_module.ftc_us_tag = "us"
+curio_emporium_module.ftc_currency_type = {
+  GachaT0 = 1,
+  GachaT1 = 2,
+  Tint = 3
+}
+
+function curio_emporium_module:get_ftc_currency_desc(cfg, currency_type, is_double)
+  if not cfg then
+    return ""
+  end
+  local currency_num = ""
+  local currency_price = ""
+  local desc_text_id = ""
+  if currency_type == self.ftc_currency_type.GachaT0 then
+    currency_num = is_double and cfg.gachat0numdouble or cfg.gachat0num
+    currency_price = is_double and cfg.gachat0numdoubleprice or cfg.gachat0numprice
+    desc_text_id = "Gacha_FTC_Desc_T0coin"
+  elseif currency_type == self.ftc_currency_type.GachaT1 then
+    currency_num = is_double and cfg.gachat1numdouble or cfg.gachat1num
+    currency_price = is_double and cfg.gachat1numdoubleprice or cfg.gachat1numprice
+    desc_text_id = "Gacha_FTC_Desc_T1coin"
+  elseif currency_type == self.ftc_currency_type.Tint then
+    currency_num = is_double and cfg.tintnumdouble or cfg.tintnum
+    currency_price = is_double and cfg.tintnumdoubleprice or cfg.tintnumprice
+    desc_text_id = "Gacha_FTC_Desc_Tintcoin"
+  end
+  if desc_text_id == "" then
+    return ""
+  end
+  return UIUtil.get_text_by_id(desc_text_id, currency_num, currency_price)
+end
+
+function curio_emporium_module:get_ftc_clainall_desc(cfg)
+  if not cfg then
+    return ""
+  end
+  return UIUtil.get_text_by_id("Gacha_FTC_Desc_claimall", cfg.gachat0num, cfg.gachat0numprice, cfg.gachat1num, cfg.gachat1numprice, cfg.tintnum, cfg.tintnumprice)
+end
+
+function curio_emporium_module:is_gift_show_by_ftc(cfg, is_us_country)
+  if not cfg then
+    return true
+  end
+  local item_is_show_us = string.is_valid(cfg.ftcisshow) and cfg.ftcisshow == curio_emporium_module.ftc_us_tag
+  return not item_is_show_us or item_is_show_us and is_us_country
 end
 
 return curio_emporium_module

@@ -89,6 +89,9 @@ function blueprint_habitat_module:_first_reward_id_from_pool(pool_id)
 end
 
 function blueprint_habitat_module:claim_habitat_restore_reward(habitat_id)
+  if self:try_block_habitat_with_tip() then
+    return
+  end
   CsHabitatModuleUtil.ClaimHabitatRestoreReward(habitat_id)
 end
 
@@ -204,7 +207,14 @@ function blueprint_habitat_module:has_architect_level_reward(level)
 end
 
 function blueprint_habitat_module:claim_habitat_architect_level_reward(level, callback)
+  if self:try_block_habitat_with_tip() then
+    if callback ~= nil then
+      callback(false)
+    end
+    return false
+  end
   CsHabitatModuleUtil.ClaimHabitatArchitectLevelReward(level, callback)
+  return true
 end
 
 return blueprint_habitat_module

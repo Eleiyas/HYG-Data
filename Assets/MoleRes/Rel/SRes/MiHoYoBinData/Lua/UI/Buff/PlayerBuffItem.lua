@@ -45,19 +45,16 @@ function M:_on_btn_click_click()
   end
 end
 
-function M:refresh(buff_id, buff)
+function M:refresh(buff_id, show_player_state)
   self._duration = -1
   self._countdown = 0
   buff_id = buff_id or 0
-  local is_hide = is_null(buff) and buff_id <= 0
+  local is_hide = buff_id <= 0
   if is_hide then
     self._buff_id = 0
     self._buff_cfg = nil
     self:set_active(false)
     return
-  end
-  if not_null(buff) then
-    buff_id = buff.Id
   end
   if buff_id ~= self._buff_id then
     self._buff_id = buff_id
@@ -69,7 +66,7 @@ function M:refresh(buff_id, buff)
     return
   end
   self:set_active(true)
-  self:_refresh_server_ui(buff)
+  self:_refresh_server_ui(show_player_state == true)
 end
 
 function M:_refresh_cfg_ui()
@@ -80,13 +77,18 @@ function M:_refresh_cfg_ui()
   self._state_group_type:SetState(self._buff_cfg.IconShowType)
 end
 
-function M:_refresh_server_ui(buff)
-  local is_show = not_null(buff)
+function M:_refresh_server_ui(show_player_state)
+  if not show_player_state then
+    UIUtil.set_active(self._txt_num, false)
+    UIUtil.set_active(self._slider_countdown, false)
+    return
+  end
+  local is_show = not_null(self._buff_cfg)
   UIUtil.set_active(self._txt_num, is_show)
   if not is_show then
     return
   end
-  self._duration = buff.Duration
+  self._duration = self._buff_cfg.Duration
   UIUtil.set_active(self._slider_countdown, self._duration > 0)
   if self._duration > 0 then
     self._countdown = CsGameplayUtilitiesBuffUtil.GetPlayerBuffRemainingTime(self._buff_id)
@@ -94,9 +96,10 @@ function M:_refresh_server_ui(buff)
     self._slider_countdown.maxValue = 1
     self:_refresh_countdown_ui()
   end
-  UIUtil.set_active(self._txt_num, 1 < buff.StackCount)
-  if 1 < buff.StackCount then
-    UIUtil.set_text(self._txt_num, buff.StackCount)
+  local stack_count = CsGameplayUtilitiesBuffUtil.GetPlayerBuffStackCount(self._buff_id)
+  UIUtil.set_active(self._txt_num, 1 < stack_count)
+  if 1 < stack_count then
+    UIUtil.set_text(self._txt_num, stack_count)
   end
 end
 
@@ -112,13 +115,16 @@ function M:get_buff_id()
   return self._buff_id
 end
 
-function M:buff_add(buff_id)
-  self:refresh(buff_id, CsGameplayUtilitiesBuffUtil.GetPlayerActiveBuffById(buff_id))
+function M:buff_add(buff_id, is_first_get)
+  self:refresh(buff_id, true)
   self.trans:SetAsFirstSibling()
+  if is_first_get and not_null(self._buff_cfg) and self._buff_cfg.IconShowType ~= 0 then
+    self:play_anim("anim_playerbuffitem_in")
+  end
 end
 
 function M:buff_change(buff_id)
-  self:refresh(buff_id, CsGameplayUtilitiesBuffUtil.GetPlayerActiveBuffById(buff_id))
+  self:refresh(buff_id, true)
 end
 
 function M:buff_remove()

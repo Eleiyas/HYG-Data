@@ -2,7 +2,6 @@ player_controller_module = player_controller_module or {}
 player_controller_module.special_ui_style = {
   normal = 1,
   gelian = 2,
-  bp = 3,
   player_card = 4,
   starsea_islet_ticket = 5,
   gallery_exchange = 6,
@@ -89,11 +88,67 @@ function player_controller_module:_try_handle_special_remove_interaction(remove_
   return handler_config.should_always_stop or is_removed == true
 end
 
+function player_controller_module:_try_handle_gameplay_interact_add(add_data)
+  if not self:should_use_gameplay_interact_item(add_data.gameplayInteractCfgId) then
+    return false
+  end
+  if self:_check_interact_type(add_data.interactShowType) == false then
+    return true
+  end
+  self._gameplay_interact_data = self._gameplay_interact_data or {}
+  local add_item = self:_create_base_interaction_item(add_data)
+  self:_add_named_interaction_fields(add_item, add_data)
+  self:_add_guid_interaction_fields(add_item, add_data)
+  self:_add_pick_interaction_fields(add_item, add_data)
+  add_item.lock_pass_through = add_data.shouldLockPassthrough
+  add_item.ui_style = self:get_ui_style(add_data.interactShowType)
+  add_item.entity = GameplayUtilities_Entities.GetEntity(add_data.targetGuid)
+  add_item.sort_index = add_data.sortIndex == 0 and add_data.numArg or add_data.sortIndex
+  self:remove_same_type_interaction(add_item.numArg)
+  local candidates = self:_collect_gameplay_interact_data()
+  table.insert(candidates, add_item)
+  local overflow = self:_assign_gameplay_interact_slots(candidates)
+  for i = 1, #overflow do
+    self:_append_overflow_interaction(overflow[i])
+  end
+  if player_controller then
+    player_controller:refresh_ui()
+  end
+  lua_event_module:send_event(lua_event_module.event_type.interaction_list_refresh)
+  return true
+end
+
+function player_controller_module:_try_handle_gameplay_interact_remove(remove_data)
+  local candidates = self:_collect_gameplay_interact_data()
+  local removed = false
+  for i = #candidates, 1, -1 do
+    if candidates[i].numArg == remove_data.numArg then
+      table.remove(candidates, i)
+      removed = true
+    end
+  end
+  if not removed then
+    return false
+  end
+  local overflow = self:_assign_gameplay_interact_slots(candidates)
+  for _, data in ipairs(overflow) do
+    self:_append_overflow_interaction(data)
+  end
+  if player_controller then
+    player_controller:refresh_ui()
+  end
+  lua_event_module:send_event(lua_event_module.event_type.interaction_list_refresh)
+  return true
+end
+
 function player_controller_module:_handle_lua_add_interact_list(add_data)
   if is_null(add_data) or add_data.interactShowType == nil then
     return
   end
   if self:_try_handle_special_add_interaction(add_data) then
+    return
+  end
+  if self:_try_handle_gameplay_interact_add(add_data) then
     return
   end
   if add_data.interactShowType == InteractShowType.StallBuy then
@@ -111,12 +166,7 @@ function player_controller_module:_handle_lua_add_interact_list(add_data)
   add_item.entity = GameplayUtilities_Entities.GetEntity(add_data.targetGuid)
   add_item.sort_index = add_data.sortIndex == 0 and add_data.numArg or add_data.sortIndex
   if add_data.interactShowType == InteractShowType.GalleryItem then
-    local slot_state = CsInteractionUtil.GetSouvenirSlotStateByGuid(add_data.targetGuid)
-    local token_id = CsInteractionUtil.GetSouvenirTokenIdByGuid(add_data.targetGuid)
-    local is_locked = slot_state ~= player_controller_module.souvenir_slot_state.available
-    self:_handle_lua_add_gallery_interaction_data(is_locked and {} or {token_id})
-    add_item.gallery_token_id = token_id
-    add_item.is_gallery_souvenir_unavailable = is_locked
+    self:_apply_gallery_souvenir_state(add_item)
     lua_event_module:send_event(lua_event_module.event_type.refresh_gallery_coin_panel)
   end
   if add_data.interactShowType == InteractShowType.PlayerCard then
@@ -147,13 +197,37 @@ function player_controller_module:remove_same_type_interaction(numArg)
       table.remove(self._long_pick_data, i)
     end
   end
+  self:_remove_gameplay_interact_by_num_arg(numArg)
+end
+
+function player_controller_module:_apply_gallery_souvenir_state(add_item)
+  local slot_state = CsInteractionUtil.GetSouvenirSlotStateByGuid(add_item.guid)
+  local token_id = CsInteractionUtil.GetSouvenirTokenIdByGuid(add_item.guid)
+  local is_locked = slot_state ~= player_controller_module.souvenir_slot_state.available
+  self:_handle_lua_add_gallery_interaction_data(is_locked and {} or {token_id})
+  add_item.gallery_token_id = token_id
+  add_item.is_gallery_souvenir_unavailable = is_locked
+end
+
+function player_controller_module:_on_souvenir_slot_refreshed()
+  local gallery_item
+  for _, data in ipairs(self._interact_data) do
+    if data.action_type == InteractShowType.GalleryItem then
+      gallery_item = data
+      break
+    end
+  end
+  if gallery_item == nil then
+    return
+  end
+  self:_apply_gallery_souvenir_state(gallery_item)
+  lua_event_module:send_event(lua_event_module.event_type.refresh_gallery_coin_panel)
+  lua_event_module:send_event(lua_event_module.event_type.interaction_list_refresh)
 end
 
 function player_controller_module:get_ui_style(interact_show_type)
   if interact_show_type == InteractShowType.GeLianShopBuy then
     return self.special_ui_style.gelian
-  elseif interact_show_type == InteractShowType.BPBuy then
-    return self.special_ui_style.bp
   elseif interact_show_type == InteractShowType.PlayerCard then
     return self.special_ui_style.player_card
   elseif interact_show_type == InteractShowType.StarseaIsletTicket then
@@ -174,6 +248,9 @@ function player_controller_module:_handle_lua_remove_interact_list(remove_data)
     return
   end
   if self:_try_handle_special_remove_interaction(remove_data) then
+    return
+  end
+  if self:_try_handle_gameplay_interact_remove(remove_data) then
     return
   end
   if remove_data.interactShowType == InteractShowType.StallBuy then
@@ -208,7 +285,7 @@ function player_controller_module:_handle_lua_add_primary_key_option(add_data)
   self:_add_pick_interaction_fields(add_item, add_data)
   self:_replace_interaction_list_item(self._primary_key_data, add_item)
   table.sort(self._primary_key_data, function(a, b)
-    return a.sort_index < b.sort_index
+    return a.sort_index > b.sort_index
   end)
   player_controller:refresh_ui()
 end

@@ -59,6 +59,19 @@ function M:on_create()
   self:_create_coin_panel()
 end
 
+function M:bind_input_action()
+  base.bind_input_action(self)
+  self:bind_input_and_fun(ActionType.Act.Back, pack(self, M._on_back_action))
+end
+
+function M:_on_back_action()
+  if self._is_preview_mode == true then
+    self:_on_preset_back_click()
+  else
+    self:_on_close_click()
+  end
+end
+
 function M:on_enable()
   base.on_enable(self)
   self:_refresh_coin_panel()
@@ -193,12 +206,27 @@ function M:_refresh_coin_panel()
     return
   end
   self._coin_panel:set_coin_data({
-    coin_types = {
-      back_bag_module.coin_type.npc_cloth_ticket
+    coin_items = {
+      {
+        coin_id = back_bag_module.coin_type.npc_cloth_ticket,
+        show_add = true
+      }
     },
     is_auto_update = true,
-    coin_anim_time = 0.5
+    coin_anim_time = 0.5,
+    on_add_click = pack(self, M._on_coin_add_click)
   })
+end
+
+function M:_on_coin_add_click(coin_id, num)
+  if coin_id <= 0 then
+    return
+  end
+  local const_coin_id = back_bag_module.coin_type.gold
+  if not common_ui_module:get_coin_exchange_cfg(coin_id, const_coin_id) then
+    return
+  end
+  common_ui_module:show_coin_exchange_dialog(coin_id, const_coin_id, "NpcCloth_CoinExchange_Content", "NpcCloth_ExchangeCoin_NotEnough")
 end
 
 function M:_refresh_panels(data)
@@ -422,12 +450,15 @@ function M:_refresh_preset_panel()
     npc_id = npc_id,
     shape = self._view_context.mannequin_shape,
     preset_map = npc_cloth_module.get_preset_by_npc(npc_id),
-    resident_npc_id_set = self:_build_settled_npc_id_set()
+    resident_npc_id_set = self:_build_settled_npc_id_set(),
+    worn_items = self:_collect_npc_worn_items(npc_id)
   }, {
     on_preset_changed = pack(self, M._on_preset_changed)
   })
   local valid_preset_map = self._preset_panel:get_preset_map()
   npc_cloth_module.set_preset_by_npc(npc_id, valid_preset_map)
+  self._preset_entry_snapshot = self:_copy_preset_map(valid_preset_map)
+  self._is_preset_dirty = false
   if self._mannequin_panel then
     self._mannequin_panel:apply_preset_preview(valid_preset_map)
   end
@@ -438,6 +469,45 @@ function M:_on_preset_changed(preset_map)
   if self._mannequin_panel then
     self._mannequin_panel:apply_preset_preview(preset_map)
   end
+end
+
+function M:_copy_preset_map(source)
+  local result = {}
+  for slot_key, item_data in pairs(source or {}) do
+    local copy = {}
+    if item_data ~= nil then
+      for key, value in pairs(item_data) do
+        copy[key] = value
+      end
+    end
+    result[slot_key] = copy
+  end
+  return result
+end
+
+function M:_collect_npc_worn_items(npc_id)
+  local result = {}
+  if (npc_id or 0) <= 0 then
+    return result
+  end
+  if CsNPCDressUpModuleUtil.IsNull and CsNPCDressUpModuleUtil.IsNull() then
+    return result
+  end
+  local ok, raw_slot_list = CsNPCDressUpModuleUtil.TryGetNpcDressUpData(npc_id)
+  local slot_list = list_to_table(ok and raw_slot_list or nil) or {}
+  for _, slot_data in ipairs(slot_list) do
+    local item_id = slot_data and tonumber(slot_data.ItemCfgId) or 0
+    if 0 < item_id and npc_cloth_module.is_npc_cloth_item(item_id) then
+      result[#result + 1] = {
+        item_id = item_id,
+        guid = tonumber(slot_data.ItemGuid) or 0,
+        source_type = npc_cloth_module.get_npc_warehouse_source_type(),
+        source_npc_id = npc_id,
+        slot_key = npc_cloth_module.get_outfit_slot_key(item_id)
+      }
+    end
+  end
+  return result
 end
 
 function M:_on_preset_back_click()
@@ -451,17 +521,17 @@ end
 function M:_open_preset_dirty_confirm()
   local popup = UIUtil.get_confirm_popup()
   popup:set_texts(UIUtil.get_text_by_id("NpcCloth_Machine_Preset_Back_Unsaved_Tips"), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), UIUtil.get_text_by_id("NpcCloth_Machine_Preset_Back_Unsaved_Title"))
-  popup:set_callbacks(pack(self, M._save_preset_and_return_shop), pack(self, M._clear_preset_and_return_shop), function()
+  popup:set_callbacks(pack(self, M._save_preset_and_return_shop), pack(self, M._restore_preset_entry_and_return_shop), function()
   end)
   popup:set_style(ConfirmPopupStyle.NormalWithClose)
   popup:show()
 end
 
-function M:_clear_preset_and_return_shop()
+function M:_restore_preset_entry_and_return_shop()
   if self._is_preview_mode ~= true then
     return
   end
-  local preset_map = {}
+  local preset_map = self._preset_entry_snapshot or {}
   npc_cloth_module.set_preset_by_npc(self._view_context.mannequin_npc_id or 0, preset_map)
   self:_return_shop_with_preset(preset_map)
 end
@@ -586,12 +656,8 @@ function M:_open_single_buy_dialog(goods)
     is_npc_cloth = true,
     cfg_id = goods.ItemID,
     coin_id = back_bag_module.coin_type.npc_cloth_ticket,
-    hide_coin_item = true,
     unit_price = goods.Price,
     max_num = self:_get_max_buy_num(goods),
-    available_balance_func = function()
-      return npc_cloth_module.get_available_buy_balance()
-    end,
     title_text = UIUtil.get_text_by_id("NpcCloth_txt_Popup_BuyCloth_Title"),
     coin_not_enough_text = npc_cloth_module.get_coin_not_enough_text(true),
     buy_callback = function(num, total_price)
@@ -620,9 +686,6 @@ function M:_open_multi_buy_dialog(goods_list)
   local dialog_guid
   dialog_guid = shop_module:open_npc_cloth_confirm_detail_dialog({
     coin_id = back_bag_module.coin_type.npc_cloth_ticket,
-    available_balance_func = function()
-      return npc_cloth_module.get_available_buy_balance()
-    end,
     items = items,
     confirm_callback = function(items, deleted_items)
       return self:_buy_goods_list(items, deleted_items, dialog_guid)
@@ -686,19 +749,6 @@ function M:_buy_goods_list(items, deleted_items, dialog_guid, is_single)
     UIUtil.show_tips_by_text_id(not_enough_key)
     return false
   end
-  local fragment_cost = npc_cloth_module.get_fragment_deduct_cost(buy_data.total_price)
-  if 0 < fragment_cost then
-    local pending_data = {
-      items = self:_build_scalar_buy_items(buy_data),
-      deleted_goods_guid_list = self:_collect_deleted_goods_guid_list(deleted_items),
-      fragment_cost = fragment_cost,
-      is_single = is_single
-    }
-    npc_cloth_module.show_coin_deduct_confirm(fragment_cost, function()
-      self:_confirm_coin_deduct_buy(pending_data, dialog_guid)
-    end)
-    return false
-  end
   self:_send_buy_request(buy_data)
   self:_take_off_deleted_goods(deleted_items)
   return true
@@ -724,31 +774,6 @@ function M:_collect_deleted_goods_guid_list(deleted_items)
     end
   end
   return goods_guid_list
-end
-
-function M:_confirm_coin_deduct_buy(pending_data, dialog_guid)
-  local buy_data = self:_build_buy_data(pending_data.items)
-  local balance = npc_cloth_module.get_available_buy_balance()
-  if buy_data == nil or balance < buy_data.total_price then
-    if buy_data and balance < buy_data.total_price then
-      local not_enough_key = pending_data.is_single and "NpcCloth_BuyGood_NotEnough" or "NpcCloth_BuyGoods_NotEnough"
-      UIUtil.show_tips_by_text_id(not_enough_key)
-    end
-    return
-  end
-  local fragment_cost = npc_cloth_module.get_fragment_deduct_cost(buy_data.total_price)
-  if 0 < fragment_cost and fragment_cost ~= pending_data.fragment_cost then
-    pending_data.fragment_cost = fragment_cost
-    npc_cloth_module.show_coin_deduct_confirm(fragment_cost, function()
-      self:_confirm_coin_deduct_buy(pending_data, dialog_guid)
-    end)
-    return
-  end
-  self:_send_buy_request(buy_data)
-  self:_take_off_deleted_goods_by_guid_list(pending_data.deleted_goods_guid_list)
-  if dialog_guid then
-    UIManagerInstance:close(dialog_guid)
-  end
 end
 
 function M:_send_buy_request(buy_data)

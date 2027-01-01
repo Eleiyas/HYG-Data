@@ -136,19 +136,19 @@ function M:on_galaxy_click(cfg)
 end
 
 function M:_set_layer_info(cfg)
-  UIUtil.set_text(self._txt_layer_num, "<color=#FAD661><size=40>" .. cfg.FarthestLayer .. "</size></color>" .. "/" .. 2)
+  UIUtil.set_text(self._txt_layer_num, "<color=#FAD661><size=40>" .. TextMapFormatUtil.FormatInteger(cfg.FarthestLayer) .. "</size></color>" .. "/" .. TextMapFormatUtil.FormatInteger(2))
   self._slider_layer_progress.value = 0
   self._layer_progress_state:SetState(2)
 end
 
 function M:_set_island_info(cfg)
-  UIUtil.set_text(self._txt_island_num, "<color=#FAD661><size=40>" .. cfg.GateProgress.Current .. "</size></color>" .. "/" .. cfg.GateProgress.Goal)
+  UIUtil.set_text(self._txt_island_num, "<color=#FAD661><size=40>" .. TextMapFormatUtil.FormatInteger(cfg.GateProgress.Current) .. "</size></color>" .. "/" .. TextMapFormatUtil.FormatInteger(cfg.GateProgress.Goal))
   self._slider_island_progress.value = 0
   self._island_progress_state:SetState(2)
 end
 
 function M:_set_coin_info(cfg)
-  UIUtil.set_text(self._txt_coin_num, "<color=#FAD661><size=40>" .. cfg.TokenProgress.Current .. "</size></color>" .. "/" .. cfg.TokenProgress.Goal)
+  UIUtil.set_text(self._txt_coin_num, "<color=#FAD661><size=40>" .. TextMapFormatUtil.FormatInteger(cfg.TokenProgress.Current) .. "</size></color>" .. "/" .. TextMapFormatUtil.FormatInteger(cfg.TokenProgress.Goal))
   self._slider_coin_progress.value = 0
   self._coin_progress_state:SetState(2)
   UIUtil.set_image(self._img_coin, ExcelDataUtil.get_value(typeof(BItemCfg), back_bag_module.coin_type.star_sea_coin).icon, self:get_load_proxy())

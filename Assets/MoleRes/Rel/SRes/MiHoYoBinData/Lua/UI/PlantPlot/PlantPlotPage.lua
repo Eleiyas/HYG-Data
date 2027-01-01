@@ -62,8 +62,7 @@ function M:_on_btn_return_click()
 end
 
 function M:_on_btn_show_dialog()
-  self:hide_or_show_plant_plot_page(false)
-  UIManagerInstance:open("UI/PlantPlot/PlantPlotDialog")
+  UIManagerInstance:open("UI/CommonUI/IntroductionDialog", 1)
 end
 
 function M:_on_btn_guide()
@@ -133,6 +132,11 @@ function M:_refresh_view()
 end
 
 function M:_refresh_crop_growth()
+  if not player_module:is_local_player_scene_owner() then
+    UIUtil.set_active(self._btn_growth, false)
+    return
+  end
+  UIUtil.set_active(self._btn_growth, true)
   UIUtil.set_text(self._txt_growth_lv, tostring(crop_growth_module:get_display_level()))
   if crop_growth_module:is_can_upgrade() then
     self._red_growth:ShowRedPoint(RedPointType.GiftRP)

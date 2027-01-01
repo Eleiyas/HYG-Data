@@ -127,9 +127,9 @@ function M:show_pic_detail(moment_data)
   local text = CsSocialModuleUtil.FormatDesc(title_desc, moment_data.LogData)
   if state then
     self._bestie_pic:refresh_view(moment_data)
-    UIUtil.set_text(self._txt_tag, text)
+    CsSocialModuleUtil.SetTextWithEmoji(self._txt_tag, text)
   else
-    UIUtil.set_text(self._txt_details, text)
+    CsSocialModuleUtil.SetTextWithEmoji(self._txt_details, text)
   end
 end
 

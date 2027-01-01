@@ -106,7 +106,11 @@ function M:refresh_view()
     coin_view:refresh()
   end
   if self._cur_level == planet_tree_module:get_max_level() then
+    UIUtil.set_active(self._obj_coin_item, false)
     UIUtil.set_text_by_id(self._txt_level_tip, "PlanetTree_TIPS")
+  else
+    UIUtil.set_active(self._obj_coin_item, true)
+    UIUtil.set_text_by_id(self._txt_level_tip, "PlanetTreeActivity_Label")
   end
   self:_scroll_to_lvup_node(self._cur_level)
 end
@@ -144,26 +148,8 @@ function M:_refresh_node_panel()
 end
 
 function M:_refresh_luca_reddot()
-  local unlock_luca_slot_num = CsPlanetTreeUtil.GetCurLucaSlotNum()
-  for slot_id = 1, unlock_luca_slot_num do
-    local is_slot_record = red_point_module:is_recorded_with_id(red_point_module.red_point_type.luca_slot, slot_id)
-    if not is_slot_record then
-      self._luca_reddot:ShowRedPoint(RedPointType.StrongRP)
-      return
-    end
-  end
-  local cs_luca_data = CsLucaHeartModuleUtil.LucaHeartData
-  local luca_data = list_to_table(cs_luca_data:GetAllLucaData())
-  for _, data in pairs(luca_data) do
-    if data.bUnlock then
-      local is_luca_record = red_point_module:is_recorded_with_id(red_point_module.red_point_type.bag_new_tag, data.cfg.lucaid)
-      if not is_luca_record then
-        self._luca_reddot:ShowRedPoint(RedPointType.StrongRP)
-        return
-      end
-    end
-  end
-  self._luca_reddot:ShowRedPoint(RedPointType.None)
+  local show = luca_edit_module:has_new_luca()
+  self._luca_reddot:ShowRedPoint(show and RedPointType.StrongRP or RedPointType.None)
 end
 
 function M:_init_view()
@@ -252,7 +238,7 @@ function M:_on_btn_show_luca_edit()
   if task_module:task_is_finish(CampsiteTaskId) then
     self:_show_or_hide_house(true)
   end
-  UIManagerInstance:open("UI/PlanetTree/PlanetTreeLucaEditPage")
+  luca_edit_module:open_edit_page()
 end
 
 function M:_on_btn_back_now()
@@ -292,6 +278,11 @@ function M:_add_ui_listener()
   self:bind_callback(self._btn_back_now_down, pack(self, M._on_btn_back_now))
   self:bind_callback(self._scroll_rect_node, pack(self, M._on_scroll_view_value_change))
   self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
+end
+
+function M:close_self()
+  self:stop_playing_anim(true)
+  base.close_self(self)
 end
 
 function M:_on_btn_close()

@@ -16,6 +16,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_ui_listener()
   self._order_items = {}
   self._complete_order_items = {}

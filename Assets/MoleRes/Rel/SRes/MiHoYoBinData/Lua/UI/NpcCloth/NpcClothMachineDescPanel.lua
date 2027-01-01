@@ -28,6 +28,7 @@ function M:refresh(goods)
     return
   end
   if self._display_item_id == item_id then
+    self:_refresh_own_num()
     return
   end
   UIUtil.set_active(self.trans, true)
@@ -42,16 +43,20 @@ function M:refresh(goods)
   end
   local rank = item_cfg and item_cfg.rank or 0
   UIUtil.set_image_color(self._img_quality, QUALITY_COLOR_KEY_BY_RANK[rank] or QUALITY_COLOR_KEY_BY_RANK[0])
-  if self._txt_own then
-    if 0 < item_id then
-      UIUtil.set_text_by_id(self._txt_own, "TVShopping_Item_Own", back_bag_module:get_item_num(item_id))
-    else
-      UIUtil.set_text(self._txt_own, "")
-    end
-  end
+  self:_refresh_own_num()
   self:refresh_left_time(goods)
   if self._size_item then
     self._size_item:refresh_by_item_id(item_id, item_cfg)
+  end
+end
+
+function M:_refresh_own_num()
+  if self._txt_own then
+    if self._display_item_id > 0 then
+      UIUtil.set_text_by_id(self._txt_own, "TVShopping_Item_Own", back_bag_module:get_item_num(self._display_item_id))
+    else
+      UIUtil.set_text(self._txt_own, "")
+    end
   end
 end
 

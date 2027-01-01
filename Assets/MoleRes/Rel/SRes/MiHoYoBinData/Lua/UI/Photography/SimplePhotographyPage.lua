@@ -33,6 +33,26 @@ function M:init()
   self._camera_focus_moved = false
   self._last_saved_photo_id = 0
   self._photo_captured = false
+  self._pending_preview_result = nil
+  self._is_preview_completion_pending = false
+end
+
+function M:on_open()
+  base.on_open(self)
+  self._preview_session_id = (self._preview_session_id or 0) + 1
+  self._pending_preview_result = nil
+  self._is_preview_completion_pending = false
+end
+
+function M:on_close()
+  local pending_result = self._pending_preview_result
+  if pending_result and pending_result.session_id == self._preview_session_id and (pending_result.photo_id or 0) ~= 0 then
+    self._last_saved_photo_id = pending_result.photo_id
+  end
+  self._pending_preview_result = nil
+  self._is_preview_completion_pending = false
+  base.on_close(self)
+  EventCenter.Broadcast(EventID.Performance.LuaCameraClose, self._last_saved_photo_id or 0)
 end
 
 function M:on_create()
@@ -71,6 +91,9 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  if self._preview_panel then
+    self._preview_panel:reset_after_parent_disable()
+  end
   bubble_tip_data:set_limit(self, 2)
   self._ui_state_group_hide:SetState(1)
   UniversalRenderPipeline.EnableExcludeInCameraCapture()
@@ -84,6 +107,7 @@ function M:on_enable()
     local extra_data = self:get_extra_data() or {}
     self._task_id = extra_data.task_id
     self._task_photo_index = extra_data.task_photo_index
+    self._can_retake = extra_data.can_retake
     UIUtil.set_active(self._shutter_eff, false)
     EventCenter.Broadcast(EventID.LuaSetOverheadHintShowState, false)
     local params = {}
@@ -107,6 +131,22 @@ function M:on_enable()
     UIUtil.set_active(self._obj_camera_npc_interact_panel, false)
   end
   CsPhotographyManagerUtil.MouseForceShow = true
+  local pending_result = self._pending_preview_result
+  if pending_result and pending_result.session_id == self._preview_session_id then
+    self._photo_captured = true
+    self._is_preview_completion_pending = true
+    CsCoroutineManagerUtil.InvokeNextFrame(function()
+      if self._preview_session_id ~= pending_result.session_id then
+        return
+      end
+      self._is_preview_completion_pending = false
+      if self._pending_preview_result ~= pending_result then
+        return
+      end
+      self._pending_preview_result = nil
+      self:_handle_preview_saved(pending_result.photo_id, pending_result.session_id)
+    end)
+  end
   self._stay_same = false
 end
 
@@ -117,7 +157,6 @@ function M:on_disable()
   self._bg_alpha.alpha = 0
   self._content_alpha.alpha = 0
   CsPhotographyManagerUtil.MouseForceShow = false
-  EventCenter.Broadcast(EventID.Performance.LuaCameraClose, self._last_saved_photo_id or 0)
   self._task_id = nil
   self._task_photo_index = nil
 end
@@ -140,7 +179,7 @@ function M:_on_press_close(force)
   if self._taking_photo then
     return
   end
-  if not force and self._photo_captured then
+  if not force and (self._photo_captured or self._is_preview_completion_pending) then
     return
   end
   if not force and self:_check_performance_camera() then
@@ -155,10 +194,14 @@ function M:on_destroy()
 end
 
 function M:_take_capture(action)
-  if self._taking_photo then
+  if self._taking_photo or self._is_preview_completion_pending then
     return
   end
-  if not self._task_id and CsAlbumManagerUtil.localPhotoCount >= CsAlbumManagerUtil.MaxPhotoCount then
+  local capture_session_id = self._preview_session_id
+  local task_id = self._task_id
+  local task_photo_index = self._task_photo_index
+  local can_retake = self._can_retake
+  if not task_id and CsAlbumManagerUtil.localPhotoCount >= CsAlbumManagerUtil.MaxPhotoCount then
     UIUtil.show_tips_by_text_id("UI_Camera_Photo_Count_Limit_Tip")
     return
   end
@@ -167,21 +210,44 @@ function M:_take_capture(action)
   UIUtil.set_active(self._shutter_eff, false)
   UIUtil.set_active(self._shutter_eff, true)
   CsCoroutineManagerUtil.Invoke(0.2833333, function()
+    if not self.is_active or self._preview_session_id ~= capture_session_id then
+      if self._preview_session_id == capture_session_id then
+        UIUtil.set_active(self._shutter_eff, false)
+        self._taking_photo = false
+      end
+      return
+    end
     UIUtil.set_active(self._shutter_eff, false)
     local x_offset = (1 - self._trans_inner.rect.width / UIManagerInstance.canvas_rect.rect.width) / 2
     local y_offset = (1 - self._trans_inner.rect.height / UIManagerInstance.canvas_rect.rect.height) / 2
     CsCameraManagerUtil.CreatePictureCenter(x_offset, y_offset, function(guid)
+      if not self.is_active or self._preview_session_id ~= capture_session_id then
+        if guid then
+          CsCameraManagerUtil.DiscardPhotoTexture(guid)
+        end
+        if self._preview_session_id == capture_session_id then
+          self._taking_photo = false
+        end
+        return
+      end
       local sprite = CsCameraManagerUtil.GetPhoto(guid)
       if is_null(sprite) == false then
+        local preview_session_id = capture_session_id
         local data = {
           mode = photo_module.PreviewMode.MainlineCameraPhoto,
           sprite = sprite,
           guid = guid,
-          task_id = self._task_id,
-          task_photo_index = self._task_photo_index,
+          task_id = task_id,
+          task_photo_index = task_photo_index,
+          can_retake = can_retake ~= nil and can_retake ~= 0,
+          is_session_valid = function()
+            return self.is_active and self._preview_session_id == preview_session_id
+          end,
           action = function(photo_id)
-            self._last_saved_photo_id = photo_id or 0
-            self:_on_press_close(true)
+            if self._preview_session_id ~= preview_session_id then
+              return
+            end
+            self:_handle_preview_saved(photo_id, preview_session_id)
           end
         }
         self._photo_captured = true
@@ -192,6 +258,18 @@ function M:_take_capture(action)
       self._taking_photo = false
     end)
   end)
+end
+
+function M:_handle_preview_saved(photo_id, preview_session_id)
+  if self._preview_session_id ~= preview_session_id then
+    return
+  end
+  if not self.is_active then
+    self._pending_preview_result = {photo_id = photo_id, session_id = preview_session_id}
+    return
+  end
+  self._last_saved_photo_id = photo_id or 0
+  self:_on_press_close(true)
 end
 
 function M:_bind_callback()

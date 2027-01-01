@@ -149,22 +149,22 @@ function M:group_all_data()
   local all_log_data = CsCompanionStarModuleUtil.GetNpcActionRecordsByNpcId(self.npc_id)
   local all_log_list = list_to_table(all_log_data)
   local all_logs_tab = {}
-  local today_str = os.date("%Y/%m/%d")
-  all_logs_tab[today_str] = {
+  local today_key = os.date("%Y%m%d")
+  all_logs_tab[today_key] = {
     date_str = "",
     action_time = math.maxinteger,
     logs = {}
   }
   for _, log_server_data in ipairs(all_log_list) do
-    local date_str = os.date("%Y/%m/%d", log_server_data.ActionTime)
-    if all_logs_tab[date_str] == nil then
-      all_logs_tab[date_str] = {
-        date_str = date_str,
+    local day_key = os.date("%Y%m%d", log_server_data.ActionTime)
+    if all_logs_tab[day_key] == nil then
+      all_logs_tab[day_key] = {
+        date_str = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(log_server_data.ActionTime):ToLocalTime()),
         action_time = log_server_data.ActionTime,
         logs = {}
       }
     end
-    table.insert(all_logs_tab[date_str].logs, log_server_data)
+    table.insert(all_logs_tab[day_key].logs, log_server_data)
   end
   local all_logs = {}
   for _, val in pairs(all_logs_tab) do

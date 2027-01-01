@@ -18,6 +18,7 @@ local room_reference_size = 10
 local room_reference_item_width = 750
 local summary_scroll_left = 570
 local suggestion_scroll_left = 870
+local room_list_blocker_spacing = 20
 
 function M:init()
   base.init(self)
@@ -34,10 +35,12 @@ function M:init()
   self._room_list_target_pos = nil
   self._room_item_widths = {}
   self._room_item_center_xs = {}
+  self._summary_room_list_left = nil
 end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_build_room_items()
 end
 
@@ -115,6 +118,7 @@ end
 function M:_init_flow_data(extra_data)
   self._room_list = extra_data.room_list or {}
   self._selected_room_index = 1
+  self._summary_room_list_left = nil
   self:_reset_room_list_position()
   self._summary_data = {
     room_list = self._room_list,
@@ -218,9 +222,16 @@ function M:_goto_stage(stage, extra_data)
   if not is_null(self._ui_state_group_bg) then
     self._ui_state_group_bg:SetState(stage == Stage.SUGGESTION and 1 or 2)
   end
-  self:_set_room_list_visible(stage ~= Stage.SETTLEMENT_PROCESS)
-  if stage ~= Stage.SETTLEMENT_PROCESS then
+  if stage == Stage.SETTLEMENT_PROCESS then
+    self:_set_room_list_visible(false)
+  elseif stage == Stage.SUMMARY and self._summary_room_list_left == nil then
+    self:_set_room_list_visible(false)
+  else
+    self:_set_room_list_visible(true)
     self:_apply_room_list_stage_layout(stage)
+    if stage == Stage.SUMMARY then
+      self:_restore_summary_room_list_position()
+    end
   end
   self:_refresh_room_selection()
   local target_panel = self._stage_panels[stage]
@@ -337,6 +348,40 @@ function M:_set_room_list_visible(visible)
   self._scroll_room.gameObject:SetActive(visible)
 end
 
+function M:_get_room_list_scroll_left(stage)
+  if stage == Stage.SUGGESTION then
+    return suggestion_scroll_left
+  end
+  return self._summary_room_list_left
+end
+
+function M:_calculate_summary_room_list_left(panel)
+  local scroll_left = #self._room_list <= 1 and suggestion_scroll_left or summary_scroll_left
+  local blocker = panel._trans_room_list_blocker
+  if is_null(blocker) or not blocker.gameObject.activeInHierarchy then
+    return scroll_left
+  end
+  local scroll_parent = self._trans_room_scroll.parent
+  local corners = CsUIUtil.GetWorldCorners(blocker)
+  local anchor_left = scroll_parent.rect.xMin + scroll_parent.rect.width * self._trans_room_scroll.anchorMin.x
+  for index = 0, 3 do
+    local corner_x = scroll_parent:InverseTransformPoint(corners[index]).x
+    scroll_left = math.max(scroll_left, corner_x - anchor_left + room_list_blocker_spacing)
+  end
+  return scroll_left
+end
+
+function M:on_summary_layout_ready(panel)
+  if self._current_stage ~= Stage.SUMMARY or panel ~= self._current_panel or self._summary_room_list_left ~= nil then
+    return
+  end
+  self:_set_room_list_visible(true)
+  Canvas.ForceUpdateCanvases()
+  self._summary_room_list_left = self:_calculate_summary_room_list_left(panel)
+  self:_apply_room_list_stage_layout(Stage.SUMMARY)
+  self:_reset_room_list_position()
+end
+
 function M:_apply_room_list_stage_layout(stage)
   if is_null(self._scroll_room) or is_null(self._trans_room_scroll) or is_null(self._layout_room_content) or is_null(self._trans_room_content) then
     return
@@ -351,8 +396,7 @@ function M:_apply_room_list_stage_layout(stage)
   self._scroll_room:StopMovement()
   self._scroll_room.enabled = false
   local offset_min = self._trans_room_scroll.offsetMin
-  local is_single_room = #self._room_list <= 1
-  offset_min.x = (is_single_room or stage == Stage.SUGGESTION) and suggestion_scroll_left or summary_scroll_left
+  offset_min.x = self:_get_room_list_scroll_left(stage)
   self._trans_room_scroll.offsetMin = offset_min
   Canvas.ForceUpdateCanvases()
   self:_rebuild_room_list_content_layout()
@@ -369,6 +413,19 @@ function M:_apply_room_list_stage_layout(stage)
     end
   end
   self._scroll_room.enabled = true
+end
+
+function M:_restore_summary_room_list_position()
+  local position = self._trans_room_content.anchoredPosition
+  local min_x = math.min(self._scroll_room.viewport.rect.width - self._trans_room_content.rect.width, 0)
+  local target_x = math.max(min_x, math.min(position.x, 0))
+  if math.abs(target_x - position.x) < 0.5 then
+    position.x = target_x
+    self._trans_room_content.anchoredPosition = position
+    return
+  end
+  self._scroll_room.enabled = false
+  self._room_list_target_pos = Vector2(target_x, position.y)
 end
 
 function M:_hide_other_stage_panels(target_panel)
@@ -447,6 +504,20 @@ function M:_rebuild_room_list_content_layout()
   if self._current_stage == Stage.SUGGESTION then
     padding_left = math.max(focus_x - first_width * 0.5, 0)
     padding_right = math.max(viewport_width - focus_x - last_width * 0.5, 0)
+  else
+    local item_content_width = 0
+    local spacing = self._layout_room_content.spacing
+    for index, item_width in ipairs(self._room_item_widths) do
+      if 1 < index then
+        item_content_width = item_content_width + spacing
+      end
+      item_content_width = item_content_width + item_width
+    end
+    if viewport_width > item_content_width then
+      local empty_width = viewport_width - item_content_width
+      padding_left = math.floor(empty_width * 0.5 + 0.5)
+      padding_right = empty_width - padding_left
+    end
   end
   local padding = self._layout_room_content.padding
   padding.left = math.floor(padding_left + 0.5)
@@ -467,7 +538,8 @@ end
 function M:_get_room_focus_viewport_x(viewport_width)
   local focus_x = viewport_width * 0.5
   if self._current_stage == Stage.SUGGESTION then
-    focus_x = focus_x - (suggestion_scroll_left - summary_scroll_left) * 0.5
+    local summary_left = self._summary_room_list_left or summary_scroll_left
+    focus_x = focus_x - (self._trans_room_scroll.offsetMin.x - summary_left) * 0.5
   end
   return focus_x
 end

@@ -7,6 +7,9 @@ end
 
 function M:on_create()
   base.on_create(self)
+  if not is_null(self._btn_help_dark) then
+    self:bind_callback(self._btn_help_dark, pack(self, M._on_btn_help_dark_click))
+  end
 end
 
 function M:on_enable()
@@ -15,6 +18,27 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+end
+
+function M:_on_btn_help_dark_click()
+  local node = not is_null(self.condition_info) and self.condition_info.node or nil
+  if is_null(node) or not node:HasTutorialHandbook() then
+    return
+  end
+  tutorial_module:open_tutorial_handbook_page_with_tutorial_id(node.tutorialModuleId, node.tutorialGroupId, node.tutorialId)
+end
+
+function M:refresh_cfg_ui(node)
+  base.refresh_cfg_ui(self, node)
+  self:_refresh_help_btn(node)
+end
+
+function M:_refresh_help_btn(node)
+  if is_null(self._btn_help_dark) then
+    return
+  end
+  local is_show = not is_null(node) and node:HasTutorialHandbook()
+  UIUtil.set_active(self._btn_help_dark, is_show)
 end
 
 function M:play_finish_anim()

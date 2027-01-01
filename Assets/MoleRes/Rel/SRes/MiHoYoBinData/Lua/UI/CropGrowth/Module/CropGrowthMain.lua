@@ -35,6 +35,7 @@ end
 function crop_growth_module:mark_red_point_dirty()
   red_point_util:mark_mobile_red_point_state_dirty("crop_growth")
   EventCenter.Broadcast(EventID.RefreshPhoneRed, nil)
+  lua_event_module:send_event(lua_event_module.event_type.refresh_crop_growth_red_point)
 end
 
 function crop_growth_module:remove_event()

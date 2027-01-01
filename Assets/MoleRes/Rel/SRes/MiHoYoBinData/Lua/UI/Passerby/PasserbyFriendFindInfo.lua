@@ -49,6 +49,9 @@ function M:_on_btn_add_as_friend_click()
 end
 
 function M:_on_btn_add_as_passerby_friend_click()
+  if social_module:try_block_friend_request_with_tip() then
+    return
+  end
   if CsSocialModuleUtil.GetAllPasserbyFriendCount() >= social_module.passerby_friend_num_upper_limmt then
     UIUtil.show_tips_by_text_id("SOCIAL_PASSER_BY_MAX")
     return

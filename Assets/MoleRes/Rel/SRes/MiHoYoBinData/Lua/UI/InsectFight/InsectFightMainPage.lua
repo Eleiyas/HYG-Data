@@ -27,8 +27,8 @@ function M:check_3c_validate()
   if not extra_data then
     Logger.LogError("背包数据不能为nil")
   end
-  if not extra_data.interactionID then
-    Logger.LogError("背包interactionID不能为nil")
+  if not extra_data.interaction_id then
+    Logger.LogError("背包interaction_id不能为nil")
   end
   return GameplayUtilities_Avatar.UIDefaultValidatePlayerStates()
 end
@@ -40,12 +40,12 @@ function M:on_enable()
   self._select_insect_data = nil
   self._select_insect_cfg = nil
   local extra_data = self:get_extra_data()
-  local data = CsNPCPersonaGameModuleUtil.GetInsectFightData(extra_data.interactionID)
+  local data = CsNPCPersonaGameModuleUtil.GetInsectFightData(extra_data.interaction_id)
   if data then
     local cfg = item_module:get_cfg_by_id(data.InsectId)
     if cfg then
       self._oppo_insect_data = {
-        interaction_id = extra_data.interactionID,
+        interaction_id = extra_data.interaction_id,
         server_data = data,
         cfg = cfg
       }
@@ -88,9 +88,9 @@ function M:_on_btn_close_click()
   self._is_close = true
   self:close_self()
   local extra_data = self:get_extra_data()
-  if extra_data and extra_data.onLeaveInsectFight then
-    extra_data.onLeaveInsectFight()
-    extra_data.onLeaveInsectFight = nil
+  if extra_data and extra_data.on_leave_insect_fight then
+    extra_data.on_leave_insect_fight()
+    extra_data.on_leave_insect_fight = nil
   end
 end
 
@@ -110,9 +110,9 @@ function M:_on_btn_fight_click()
       self._is_close = true
       self:close_self()
       local extra_data = self:get_extra_data()
-      if extra_data and extra_data.onInsectFightBegin then
-        extra_data.onInsectFightBegin()
-        extra_data.onInsectFightBegin = nil
+      if extra_data and extra_data.on_insect_fight_begin then
+        extra_data.on_insect_fight_begin()
+        extra_data.on_insect_fight_begin = nil
       end
     end
   end)
@@ -133,9 +133,9 @@ function M:_on_btn_select_click()
     self.common_bag_panel:set_item_select_state(0)
   end
   local extra_data = self:get_extra_data()
-  if extra_data and extra_data.onPlayerSelectedInsect then
+  if extra_data and extra_data.on_player_selected_insect then
     local guid = self._select_insect_data and self._select_insect_data.GUID or 0
-    extra_data.onPlayerSelectedInsect(guid)
+    extra_data.on_player_selected_insect(guid)
   end
   self._my_insect:set_data(self._select_insect_cfg, self._select_insect_data)
   if self._select_insect_data then
@@ -216,8 +216,8 @@ end
 function M:_update_select_insect_by_guid(guid)
   self:_update_selected(guid)
   local extra_data = self:get_extra_data()
-  if extra_data and extra_data.onPlayerSelectedInsect then
-    extra_data.onPlayerSelectedInsect(guid)
+  if extra_data and extra_data.on_player_selected_insect then
+    extra_data.on_player_selected_insect(guid)
   end
 end
 

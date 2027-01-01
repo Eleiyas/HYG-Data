@@ -1,12 +1,37 @@
 star_express_module = star_express_module or {}
 local pending_track_valid_seconds = 120
 
+function star_express_module:is_star_express_blocked()
+  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseStarExpress)
+end
+
+function star_express_module:try_block_star_express_action_with_tip()
+  if not self:is_star_express_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
+function star_express_module:try_block_star_express_entrance_with_tip()
+  if not self:is_star_express_blocked() then
+    return false
+  end
+  if self:has_ongoing_order() then
+    return false
+  end
+  if not self._has_player_data then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
 function star_express_module:add_event()
   star_express_module:remove_event()
   self._events = {}
   self._events[EventID.onLoadingUIFinish] = pack(self, star_express_module._on_loading_ui_finish)
   self._events[EventID.WorldEdit.Common.OnExitRuntimeEditModeSuccess] = pack(self, star_express_module._on_loading_ui_finish)
-  self._events[EventID.RefreshBpUI] = pack(self, star_express_module._refresh_bp_ui)
   self._events[EventID.LuaShowStarExpressMainTip] = pack(self, star_express_module._on_order_finished)
   self._events[EventID.OnStarExpressRiderLevelUp] = pack(self, star_express_module._on_rider_level_up)
   self._events[EventID.OnStarExpressPlayerDataUpdate] = pack(self, star_express_module._on_player_data_update)
@@ -155,14 +180,13 @@ function star_express_module:remove_event()
 end
 
 function star_express_module:open_main_page()
-  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseStarExpress) then
-    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
-    return false
-  end
   if not self._has_player_data then
     self._pending_open_order_page = true
     CsStarExpressModuleUtil.RefreshPlayerExpressData()
     return true
+  end
+  if self:try_block_star_express_entrance_with_tip() then
+    return false
   end
   star_express_module:_open_order_page()
   return true
@@ -210,6 +234,9 @@ function star_express_module:_on_player_data_update(is_resume)
     return
   end
   self._pending_open_order_page = nil
+  if self:try_block_star_express_entrance_with_tip() then
+    return
+  end
   star_express_module:_open_order_page()
 end
 
@@ -218,8 +245,7 @@ function star_express_module:open_award_page()
 end
 
 function star_express_module:open_manager_page(also_open_main_page)
-  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseStarExpress) then
-    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  if self:try_block_star_express_action_with_tip() then
     return false
   end
   if also_open_main_page then
@@ -233,7 +259,7 @@ function star_express_module:_on_order_finished()
   local has_ongoing_order = star_express_module:has_ongoing_order()
   local all_finished = not has_ongoing_order and star_express_module:get_cur_can_accept_order_num() <= 0
   local finish_tips_state = all_finished and star_express_module.tips_dialog_state.all_delivered or star_express_module.tips_dialog_state.delivered
-  if star_express_module:is_main_page_showing() or self._defer_finish_tips then
+  if star_express_module:_should_defer_tips() then
     self._pending_finish_tips_state = finish_tips_state
   else
     star_express_module:open_tips_dialog(finish_tips_state)
@@ -265,7 +291,7 @@ function star_express_module:on_order_cancelled(cancelled_order_data)
 end
 
 function star_express_module:open_tips_dialog(state)
-  UIManagerInstance:open("UI/StarExpress/StarExpressTipsDialog", {state = state})
+  hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.star_express_finish_tip, {state = state})
 end
 
 function star_express_module:_on_rider_level_up()
@@ -273,10 +299,7 @@ function star_express_module:_on_rider_level_up()
     rider_level = CsStarExpressModuleUtil.Level,
     total_order_count = CsStarExpressModuleUtil.TotalOrderCount
   }
-  if star_express_module:is_main_page_showing() or self._defer_finish_tips then
-    return
-  end
-  if UIManagerInstance:is_show("UI/StarExpress/StarExpressTipsDialog") then
+  if star_express_module:_should_defer_tips() then
     return
   end
   star_express_module:check_open_exp_up_tips_dialog()
@@ -286,15 +309,18 @@ function star_express_module:is_main_page_showing()
   return UIManagerInstance:is_show("UI/StarExpress/StarExpressMainPage") ~= nil
 end
 
+function star_express_module:_should_defer_tips()
+  return star_express_module:is_main_page_showing() or self._defer_finish_tips == true
+end
+
 function star_express_module:flush_pending_finish_tips()
   if self._defer_finish_tips then
     return
   end
   local state = self._pending_finish_tips_state
+  self._pending_finish_tips_state = nil
   if state ~= nil then
-    self._pending_finish_tips_state = nil
     star_express_module:open_tips_dialog(state)
-    return
   end
   star_express_module:check_open_exp_up_tips_dialog()
 end
@@ -309,7 +335,7 @@ function star_express_module:check_open_exp_up_tips_dialog()
     return
   end
   self._pending_rider_level_data = nil
-  UIManagerInstance:open("UI/StarExpress/StarExpressExpUpTipsDialog", data)
+  hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.star_express_exp_up_tip, data)
 end
 
 function star_express_module:is_working()
@@ -370,6 +396,10 @@ function star_express_module:check_express_clothes_on_close()
   if self._put_on_clothes then
     self._put_on_clothes = nil
     star_express_module:put_on_express_clothes(true)
+    return
+  end
+  if star_express_module:has_tracking_order() then
+    star_express_module:put_on_express_clothes(false)
   end
 end
 
@@ -382,18 +412,25 @@ function star_express_module:take_off_express_clothes()
 end
 
 function star_express_module:go_other_mainland(order_data, success_callback)
+  if self:try_block_star_express_action_with_tip() then
+    return
+  end
   if not star_express_module:is_working() then
     return
   end
   local popup = UIUtil.get_confirm_popup()
   popup:set_texts(UIUtil.get_text_by_id("StarExpress_Manage_Gocheck2", order_data.PlanetName), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), UIUtil.get_text_by_id("StarExpress_Manage_Gocheck1"))
   popup:set_callbacks(function()
+    if star_express_module:try_block_star_express_action_with_tip() then
+      return
+    end
     order_data:TrackOrder()
     social_module:request_visit_player_mainland(social_module.social_transport_entry_source.star_express, order_data.OwnerUid, function(is_success)
       if is_success then
         star_express_module:_set_pending_track_order(order_data)
         success_callback()
       else
+        star_express_module:put_on_express_clothes(false)
         star_express_module:submit_order(order_data)
       end
     end)
@@ -402,6 +439,9 @@ function star_express_module:go_other_mainland(order_data, success_callback)
 end
 
 function star_express_module:submit_order(order_data)
+  if self:try_block_star_express_action_with_tip() then
+    return
+  end
   if order_data == nil or not star_express_module:is_working() then
     return
   end
@@ -442,19 +482,8 @@ function star_express_module:show_confirm_exit_work_pop_up(yes_callback, no_call
   local popup = UIUtil.get_confirm_popup()
   popup:set_style(ConfirmPopupStyle.NormalWithoutClose)
   popup:set_texts(UIUtil.get_text_by_id("StarExpress_Manage_UnclothCheck"), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), nil)
-  popup:set_callbacks(yes_callback, no_callback)
+  popup:set_callbacks(yes_callback, no_callback, no_callback)
   popup:show()
-end
-
-function star_express_module:_refresh_bp_ui()
-  if not star_express_module:is_working() then
-    return
-  end
-  star_express_module:change_working_state(function()
-    if not star_express_module:is_working() then
-      star_express_module:take_off_express_clothes()
-    end
-  end)
 end
 
 function star_express_module:test_finish_order()

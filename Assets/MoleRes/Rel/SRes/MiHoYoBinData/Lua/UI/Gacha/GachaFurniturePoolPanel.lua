@@ -21,8 +21,8 @@ function M:_refresh_extend()
 end
 
 function M:_refresh_prices()
-  self:refresh_draw_ticket_price(GachaConst.draw_count.once, self._txt_num_once, self._img_icon_coin_once)
-  self:refresh_draw_ticket_price(GachaConst.draw_count.ten, self._txt_num_ten_disc, self._img_icon_coin_ten)
+  gacha_module:refresh_draw_ticket_price(self._activity_cfg, GachaConst.draw_count.once, self._txt_num_once, self._img_icon_coin_once, self:get_load_proxy())
+  gacha_module:refresh_draw_ticket_price(self._activity_cfg, GachaConst.draw_count.ten, self._txt_num_ten_disc, self._img_icon_coin_ten, self:get_load_proxy())
 end
 
 function M:_refresh_howtoget()
@@ -40,7 +40,7 @@ function M:_on_btn_ten_click()
 end
 
 function M:_smash(is_ten)
-  self:do_draw(is_ten)
+  gacha_module:do_draw(self._activity_cfg, is_ten)
 end
 
 return M

@@ -50,7 +50,7 @@ function M:_on_btn_item_info_click()
 end
 
 function M:_on_inputfield_click()
-  local is_blocked = CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseFriendRequest)
+  local is_blocked = social_module:is_friend_request_blocked()
   self:_refresh_inputfield_edit_state(is_blocked)
   if is_blocked then
     CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
@@ -83,17 +83,23 @@ function M:_on_btn_send_click()
     UIUtil.show_tips_by_text_id("PASSER_BY_ADD_AGAIN")
     return
   end
+  local is_sent
   if CsSocialModuleUtil.IsPasserbyFriend(self._uid) then
-    social_module:add_friend_req(self._uid, AddFriendSourceType.None, FriendAddType.PasserBySendLetter, str)
+    is_sent = social_module:add_friend_req(self._uid, AddFriendSourceType.None, FriendAddType.PasserBySendLetter, str)
   else
-    social_module:add_friend_req(self._uid, AddFriendSourceType.None, FriendAddType.DirectAdd, str)
+    is_sent = social_module:add_friend_req(self._uid, AddFriendSourceType.None, FriendAddType.DirectAdd, str)
   end
-  self:close_self()
+  if is_sent then
+    self:close_self()
+  end
 end
 
 function M:_on_btn_go_to_send_click()
   local info = CsSocialModuleUtil.GetPasserByBriefInfoByUid(self._uid)
   if is_null(info) then
+    return
+  end
+  if social_module:try_block_friend_request_with_tip() then
     return
   end
   if not CsSocialModuleUtil.PasserbySignalStrengthIsMax(self._uid) then
@@ -189,7 +195,7 @@ function M:_refresh_ui()
 end
 
 function M:_refresh_send_ui()
-  self:_refresh_inputfield_edit_state(CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseFriendRequest))
+  self:_refresh_inputfield_edit_state(social_module:is_friend_request_blocked())
   local is_online = false
   local info = CsSocialModuleUtil.GetPasserByBriefInfoByUid(self._uid)
   if not_null(info) then

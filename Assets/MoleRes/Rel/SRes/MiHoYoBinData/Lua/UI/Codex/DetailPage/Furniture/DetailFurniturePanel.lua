@@ -244,6 +244,10 @@ function M:_get_material_statics()
     [4] = {
       id = recipe_data.itemid4,
       num = recipe_data.itemnum4
+    },
+    [5] = {
+      id = recipe_data.itemid5,
+      num = recipe_data.itemnum5
     }
   }
 end

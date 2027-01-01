@@ -1,6 +1,11 @@
-local up_helper = require("UI/GeLianMarket/GeLianMarketUpHelper")
-local market_time_util = require("UI/GeLianMarket/GeLianMarketTimeUtil")
+local season_up_util = require("UI/GeLianMarket/GeLianMarketSeasonUpUtil")
+local color_util = require("UI/GeLianMarket/GeLianMarketColorUtil")
 local M = G.Class("GeLianMarketViewModel")
+M.FriendPriceState = {
+  Unknown = CsGeLianMarketModuleUtil.FriendPriceStateUnknown,
+  HasPrice = CsGeLianMarketModuleUtil.FriendPriceStateHasPrice,
+  NoPrice = CsGeLianMarketModuleUtil.FriendPriceStateNoPrice
+}
 M.PredictState = {Locked = "locked", Collecting = "collecting"}
 local _price_last = {
   [true] = {},
@@ -98,7 +103,7 @@ end
 
 function M.build_social_view_data(is_self_page, market)
   local self_market = M.build_market_view_data(CsGeLianMarketModuleUtil.GetMarketSnapshot(true))
-  local current_period_id = up_helper.get_current_period_id()
+  local current_period_id = season_up_util.get_current_period_id()
   local self_row, friend_rows = M.build_friend_price_rows(self_market)
   return {
     self_row = self_row,
@@ -109,12 +114,21 @@ function M.build_social_view_data(is_self_page, market)
   }
 end
 
+local _random_snapshots_empty_logged = false
+
 function M.build_random_player_price_view_data()
   local self_market = M.build_market_view_data(CsGeLianMarketModuleUtil.GetMarketSnapshot(true))
   local self_entries = self_market and self_market.entries or {}
   local self_row = M._build_own_friend_row(self_entries)
   local rows = {}
   local snapshots = list_to_table(CsGeLianMarketModuleUtil.GetRandomPlayerMarketSnapshots()) or {}
+  local snapshots_empty = #snapshots == 0
+  if snapshots_empty ~= _random_snapshots_empty_logged then
+    _random_snapshots_empty_logged = snapshots_empty
+    if snapshots_empty then
+      Logger.LogError(string.format("[GeLianMarket] 随机玩家菜价快照为空 next_refresh=%s version=%s", tostring(CsGeLianMarketModuleUtil.NextRefreshTime or 0), tostring(CsGeLianMarketModuleUtil.MarketDataVersion or 0)))
+    end
+  end
   for i = 1, #snapshots do
     local snapshot = snapshots[i]
     local entries = {}
@@ -142,7 +156,7 @@ end
 
 function M.build_friend_price_rows(self_market)
   local rows = {}
-  local current_period_id = up_helper.get_current_period_id()
+  local current_period_id = season_up_util.get_current_period_id()
   if current_period_id <= 0 then
     return nil, rows
   end
@@ -156,12 +170,46 @@ function M.build_friend_price_rows(self_market)
   end
   table.sort(friend_uids)
   for _, uid in ipairs(friend_uids) do
-    local row = M._build_friend_price_row(uid, friend_dict[uid], current_period_id, config_by_tag)
+    local row = M._build_friend_price_row(uid, friend_dict[uid], config_by_tag)
     if row ~= nil then
       rows[#rows + 1] = row
     end
   end
   return own_row, rows
+end
+
+function M.collect_friend_price_request_uids(friend_rows)
+  local sorted = {}
+  for i = 1, #(friend_rows or {}) do
+    sorted[i] = friend_rows[i]
+  end
+  table.sort(sorted, M._compare_friend_price_request)
+  local uids = {}
+  for i = 1, #sorted do
+    uids[i] = sorted[i].uid
+  end
+  return uids
+end
+
+function M._compare_friend_price_request(a, b)
+  if a.is_online ~= b.is_online then
+    return a.is_online
+  end
+  if a.intimacy ~= b.intimacy then
+    return a.intimacy > b.intimacy
+  end
+  return a.uid < b.uid
+end
+
+function M.collect_unknown_friend_uids(friend_rows)
+  local uids = {}
+  for i = 1, #(friend_rows or {}) do
+    local row = friend_rows[i]
+    if row.price_state == M.FriendPriceState.Unknown then
+      uids[#uids + 1] = row.uid
+    end
+  end
+  return uids
 end
 
 function M._build_display_config_by_tag()
@@ -175,9 +223,16 @@ function M._build_display_config_by_tag()
   return config_by_tag
 end
 
+local _own_row_empty_logged = false
+
 function M._build_own_friend_row(self_entries)
-  if self_entries == nil or #self_entries == 0 then
-    return nil
+  local entries = self_entries or {}
+  local is_empty = #entries == 0
+  if is_empty ~= _own_row_empty_logged then
+    _own_row_empty_logged = is_empty
+    if is_empty then
+      Logger.LogError(string.format("[GeLianMarket] 自己行菜价数据为空 uid=%s period=%s version=%s self_unlock=%s", tostring(player_module:get_player_uid()), tostring(CsGeLianMarketModuleUtil.CurrentPeriodId or 0), tostring(CsGeLianMarketModuleUtil.MarketDataVersion or 0), tostring(CsGeLianMarketModuleUtil.IsSelfUnlock == true)))
+    end
   end
   local player_data = player_module.get_player_data and player_module:get_player_data() or nil
   local server_data = player_data and player_data.playerServerData or nil
@@ -188,37 +243,34 @@ function M._build_own_friend_row(self_entries)
     title = social_module:get_self_display_title(),
     avatar_id = server_data and server_data.AvatarID or 1,
     is_online = true,
-    has_price = 0 < #self_entries,
+    has_price = 0 < #entries,
     intimacy = 0,
-    entries = self_entries
+    entries = entries
   }
 end
 
-function M._build_friend_price_row(uid, friend_info, current_period_id, config_by_tag)
+function M._build_friend_price_row(uid, friend_info, config_by_tag)
   if is_null(friend_info) then
     return nil
   end
-  local market_info = friend_info.CropMarketInfo
   local player_info = friend_info.PlayerInfo
-  if not is_null(player_info) and not is_null(player_info.CropMarketInfo) then
-    market_info = player_info.CropMarketInfo
-  end
-  local has_current_market = not is_null(market_info) and (market_info.PeriodId or 0) == current_period_id
   local has_player = not is_null(player_info)
   local friend_data = social_module and social_module.get_friend_info_by_uid and social_module:get_friend_info_by_uid(uid) or nil
   local entries = {}
-  local is_stale_sync = has_current_market and (market_info.SyncTime or 0) < market_time_util.get_last_price_refresh_time()
-  local shelf_list = not (not has_current_market or is_stale_sync) and list_to_table(market_info.CropOnShelfList) or {}
+  local price_state = CsGeLianMarketModuleUtil.GetFriendPriceState(uid)
+  local shelf_list = list_to_table(CsGeLianMarketModuleUtil.GetFriendShelf(uid)) or {}
   for i = 1, #shelf_list do
     local shelf = shelf_list[i]
     local config_id = config_by_tag[shelf.CropTag]
     if config_id ~= nil then
       local multiplier = shelf.PriceMultiplier or 100
+      local display_multiplier = M._calc_display_multiplier(config_id, multiplier)
       entries[#entries + 1] = {
         tag = shelf.CropTag,
         display_config_id = config_id,
         multiplier = multiplier,
-        trend_state = M._calc_trend_state(multiplier),
+        display_multiplier = display_multiplier,
+        trend_state = color_util.calc_trend_state(display_multiplier),
         final_price = CsGeLianMarketModuleUtil.CalculatePriceByMultiplier(config_id, multiplier)
       }
     end
@@ -236,13 +288,14 @@ function M._build_friend_price_row(uid, friend_info, current_period_id, config_b
     avatar_id = avatar_id,
     is_online = is_online,
     has_price = 0 < #entries,
+    price_state = price_state,
     intimacy = intimacy,
     entries = entries
   }
 end
 
 function M.build_return_rank_view_data(friend_rows)
-  local current_period_id = up_helper.get_current_period_id()
+  local current_period_id = season_up_util.get_current_period_id()
   local rows = {}
   local self_row = M._build_own_return_rank_row(current_period_id)
   if self_row ~= nil then
@@ -503,26 +556,18 @@ function M._copy_entry(cs_entry)
     server_multiplier = cs_entry.ServerMultiplier or 100,
     final_price = cs_entry.FinalPrice or 0,
     progress_count = cs_entry.ProgressCount or 0,
-    trend_state = cs_entry.TrendState or 2
+    trend_state = cs_entry.TrendState or 2,
+    display_trend_percent = cs_entry.DisplayTrendPercent or 0
   }
 end
 
-M.TrendState = {
-  Up = 0,
-  Down = 1,
-  Flat = 2,
-  UpAlt = 3,
-  DownAlt = 4
-}
-
-function M._calc_trend_state(multiplier)
-  local trend_style = CsGeLianMarketModuleUtil.GetTrendStyle() or 0
-  if 100 < multiplier then
-    return trend_style == 0 and M.TrendState.Up or M.TrendState.UpAlt
-  elseif multiplier < 100 then
-    return trend_style == 0 and M.TrendState.Down or M.TrendState.DownAlt
+function M._calc_display_multiplier(config_id, raw_multiplier)
+  local item_cfg = ExcelDataUtil.get_value(typeof(BItemCfg), config_id)
+  local range_cfg = ExcelDataUtil.get_value(typeof(BCropPriceRangeCfg), config_id)
+  if is_null(item_cfg) or is_null(range_cfg) then
+    return raw_multiplier or 100
   end
-  return M.TrendState.Flat
+  return CsGeLianMarketModuleUtil.CalcDisplayMultiplier(item_cfg.price or 0, raw_multiplier or 100, range_cfg.pricemin or 0, range_cfg.pricemax or 0, CsGeLianMarketModuleUtil.GetTrendStyle())
 end
 
 return M

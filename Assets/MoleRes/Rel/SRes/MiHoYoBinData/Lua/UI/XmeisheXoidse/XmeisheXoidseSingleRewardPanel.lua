@@ -41,7 +41,9 @@ function M:refresh_view(reward)
   local item_id = reward_item.ItemConfigId
   self._cur_item_id = item_id
   if self:_can_show_model(item_id) then
-    ModelPreviewManagerIns:show_item_by_id(self._trans_drag_area, item_id, pack(self, M._on_model_load))
+    ModelPreviewManagerIns:show_item_by_id(self._trans_drag_area, item_id, nil, {
+      view_name = self.__cname
+    })
   else
   end
   UIUtil.set_text(self._txt_name, item_module:get_item_name_by_id(item_id))

@@ -52,7 +52,14 @@ function M:_on_btn_close_click()
     return
   end
   self._is_close = true
-  UIManagerInstance:close(self.guid)
+  self:close_self()
+end
+
+function M:on_close()
+  if self.common_bag_panel then
+    self.common_bag_panel:close_self()
+  end
+  base.on_close(self)
 end
 
 function M:refresh_ui()

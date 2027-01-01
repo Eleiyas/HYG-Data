@@ -121,6 +121,10 @@ function M:_on_btn_close_click()
 end
 
 function M:refresh(data)
+  if is_null(data) then
+    self._cur_data = nil
+    return
+  end
   self._cur_data = data
   if not self._weak_graphic_panel then
     self._canvas_group.alpha = 1
@@ -133,6 +137,7 @@ function M:refresh(data)
   else
     self._count_down = data.completeCountdown
   end
+  self._btn_confirm.interactable = 0 >= (self._count_down or 0)
   self._is_close = false
   self._cur_index = 1
   self._all_graphical_data = list_to_table(data.steps)
@@ -182,7 +187,13 @@ function M:_hide_btn()
 end
 
 function M:_refresh_view()
+  if not self._all_graphical_data then
+    return
+  end
   local data = self._all_graphical_data[self._cur_index]
+  if is_null(data) then
+    return
+  end
   local desc = data.content and data.content:ToStringExplicit() or nil
   if desc then
     desc = string.gsub(desc, "#be6106", "#ff9630")
@@ -275,7 +286,7 @@ end
 
 function M:_on_pre_btn()
   self._cur_index = self._cur_index - 1
-  self._cur_index = math.max(0, self._cur_index)
+  self._cur_index = math.max(1, self._cur_index)
   self:_refresh_view()
 end
 

@@ -36,7 +36,7 @@ function M:_refresh_icon(item_id, load_proxy)
   if is_null(self._img_icon) then
     return
   end
-  item_module:set_item_icon(self._img_icon, item_id, nil, nil, load_proxy)
+  item_module:set_item_big_icon_or_icon(self._img_icon, item_id, load_proxy)
 end
 
 function M:_refresh_label(item_id)

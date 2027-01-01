@@ -20,6 +20,10 @@ function M:on_enable()
   UIUtil.set_active(self._obj_new_tool, false)
   self._obj_red_dot.transform:SetLocalScale(1, 1, 1)
   self.tick_timer = 0
+  if not is_null(self.game_obj) then
+    self._show_tool_bar_btn = self:_can_show_tool_bar_btn()
+    UIUtil.set_active(self.game_obj, self._show_tool_bar_btn)
+  end
 end
 
 function M:on_disable()
@@ -52,7 +56,7 @@ function M:update(deltaTime)
     self.tick_timer = self.tick_timer + deltaTime
     if self.tick_timer > tick_time then
       self.tick_timer = 0
-      self._show_tool_bar_btn = self._is_tool_wheel_open and CsInteractionUtil.CanLocalPlayerShowButton()
+      self._show_tool_bar_btn = self:_can_show_tool_bar_btn()
       UIUtil.set_active(self.game_obj, self._show_tool_bar_btn)
     end
   end
@@ -77,25 +81,41 @@ function M:_on_tool_btn_click()
   end
 end
 
+function M:_can_show_tool_bar_btn()
+  if not self._is_tool_wheel_open then
+    return false
+  end
+  local ui_cfg = player_controller.ui_config
+  if ui_cfg ~= nil and ui_cfg.tool_wheel == false then
+    return false
+  end
+  return CsInteractionUtil.CanLocalPlayerShowButton()
+end
+
 function M:inner_refresh()
   if is_null(self.game_obj) or is_null(self._icon) then
     return
   end
   self:show()
-  self._show_tool_bar_btn = self._is_tool_wheel_open and CsInteractionUtil.CanLocalPlayerShowButton()
+  self._show_tool_bar_btn = self:_can_show_tool_bar_btn()
   UIUtil.set_active(self.game_obj, self._show_tool_bar_btn)
   local equip_tool = player_module:get_cur_equip_item()
-  local equip_is_null = is_null(equip_tool)
   local color_a = 1
-  local is_empty_handed = true
+  local hand_config_id = 0
   local player_guid = EntityUtil.get_player_entity_guid()
   if EntityUtil.is_valid(player_guid) then
-    is_empty_handed = EntityUtil.get_avatar_hand_tool_id(player_guid) == 0
+    hand_config_id = EntityUtil.get_avatar_hand_tool_id(player_guid)
   end
-  if equip_is_null or is_empty_handed then
+  if hand_config_id == 0 then
     UIUtil.set_image(self._icon, "UISprite/Load/Common/system_10", self:get_load_proxy())
-  elseif item_module:is_tool(equip_tool.ConFigID) then
-    item_module:set_item_icon(self._icon, nil, equip_tool.cfg, nil, self:get_load_proxy())
+  elseif not is_null(equip_tool) then
+    if item_module:is_tool(equip_tool.ConFigID) then
+      item_module:set_item_icon(self._icon, nil, equip_tool.cfg, nil, self:get_load_proxy())
+    else
+      UIUtil.set_image(self._icon, "UISprite/Load/Common/Icon_ToolWheel_Tab_Icon", self:get_load_proxy())
+    end
+  elseif item_module:is_tool(hand_config_id) then
+    item_module:set_item_icon(self._icon, hand_config_id, nil, nil, self:get_load_proxy())
   else
     UIUtil.set_image(self._icon, "UISprite/Load/Common/Icon_ToolWheel_Tab_Icon", self:get_load_proxy())
   end

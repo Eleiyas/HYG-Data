@@ -9,6 +9,7 @@ end
 
 local get_item_panel_cls = "UI/TVShopping/TVShoppingGetItemPanel"
 local bg_color_tween_time = 0.5
+local bg_stamp_fade_time = bg_color_tween_time * 0.5
 local backdrop_color_props = {
   {key = "top", name = "_TopColor"},
   {
@@ -20,6 +21,8 @@ local backdrop_color_props = {
     name = "_BottomColor"
   }
 }
+local backdrop_stamp_tex_prop = "_AddTexture"
+local backdrop_stamp_color_prop = "_AddColor"
 
 local function tabs_signature(tabs)
   local parts = {}
@@ -49,19 +52,19 @@ local unavailable_ret_codes = {
   [RetCode.RetTvShopReqFixedGoodsMismatch] = true
 }
 
-local function lerp_color(from, to, t)
-  return Color(from.r + (to.r - from.r) * t, from.g + (to.g - from.g) * t, from.b + (to.b - from.b) * t, from.a + (to.a - from.a) * t)
+local function lerp_vector(from, to, t)
+  return Vector4(from.r + (to.r - from.r) * t, from.g + (to.g - from.g) * t, from.b + (to.b - from.b) * t, from.a + (to.a - from.a) * t)
 end
 
 local function read_backdrop_colors(mat)
   local colors = {}
   for _, prop in ipairs(backdrop_color_props) do
-    local c = mat:GetColor(prop.name)
+    local v = mat:GetVector(prop.name)
     colors[prop.key] = {
-      r = c.r,
-      g = c.g,
-      b = c.b,
-      a = c.a
+      r = v.x,
+      g = v.y,
+      b = v.z,
+      a = v.w
     }
   end
   return colors
@@ -69,14 +72,23 @@ end
 
 local function write_backdrop_colors(mat, colors)
   for _, prop in ipairs(backdrop_color_props) do
-    local c = colors[prop.key]
-    mat:SetColor(prop.name, Color(c.r, c.g, c.b, c.a))
+    local v = colors[prop.key]
+    mat:SetVector(prop.name, Vector4(v.r, v.g, v.b, v.a))
   end
+end
+
+local function read_backdrop_stamp_alpha(mat)
+  return mat:GetVector(backdrop_stamp_color_prop).w
+end
+
+local function write_backdrop_stamp_alpha(mat, alpha)
+  local c = mat:GetVector(backdrop_stamp_color_prop)
+  mat:SetVector(backdrop_stamp_color_prop, Vector4(c.x, c.y, c.z, alpha))
 end
 
 local item_type_state = {
   Normal = 0,
-  Recipe = 1,
+  Recipe = 4,
   Cookbook = 2,
   AppearanceCard = 3
 }
@@ -125,14 +137,25 @@ function M:init()
   self._custom_scene_path = nil
   self._scene_load_pending = false
   self._scene_switch_token = 0
+  self._bg_release_settle_token = nil
+  self._model_refresh_deferred = false
   self._in_ui_scene = false
   self._cur_bg_style = BgStyle.Light
   self._cur_shop_type = ShopType.Normal
   self._bg_color_tween = nil
+  self._bg_stamp_tween = nil
   self._pending_bg_color_tab_id = nil
+  self._pending_scene_switch_tab_id = nil
   self._bg_color_from = nil
+  self._bg_stamp_from = nil
   self._pending_level1_refresh = false
   self._pending_goods_followup = false
+  self._pending_open_request = false
+  self._pending_locate_page_id = nil
+  self._pending_locate_goods_id = nil
+  self._locate_item_id = nil
+  self._locate_main_tab_id = nil
+  self._locate_await_authoritative = false
 end
 
 function M:on_create()
@@ -174,7 +197,7 @@ function M:on_enable()
   end
   EventCenter.Broadcast(EventID.LuaSetOverheadHintShowState, false)
   self._should_refresh_avatar = true
-  self._pending_main_tab_id = self:get_extra_data().main_tab_id
+  self:_resolve_open_request()
   self._pending_level1_refresh = false
   self._pending_goods_followup = false
   if self._scene_mode == SceneMode.Custom and is_null(self._custom_scene_obj) and not self._scene_load_pending then
@@ -191,9 +214,16 @@ end
 
 function M:update(deltaTime)
   base.update(self, deltaTime)
-  if self._pending_open_seconds and self._pending_open_seconds > 0 then
+  if self._show_stock_refresh_countdown and self.select_raw_data ~= nil then
+    self._stock_countdown_update_elapsed = (self._stock_countdown_update_elapsed or 0) + deltaTime
+    if self._stock_countdown_update_elapsed >= 1 then
+      self._stock_countdown_update_elapsed = 0
+      self:_refresh_stock_refresh_countdown()
+    end
+  end
+  if self._pending_open_seconds and 0 < self._pending_open_seconds then
     self._pending_open_seconds = self._pending_open_seconds - deltaTime
-    if self._pending_open_seconds <= 0 then
+    if 0 >= self._pending_open_seconds then
       self._pending_open_seconds = nil
       EventCenter.Broadcast(EventID.UpdateTVShopping, "TVShopEventStateChanged")
     end
@@ -218,6 +248,12 @@ function M:on_disable()
   self:_cleanup_scene()
   self._pending_level1_refresh = false
   self._pending_goods_followup = false
+  self._pending_open_request = false
+  self._pending_locate_page_id = nil
+  self._pending_locate_goods_id = nil
+  self._locate_item_id = nil
+  self._locate_main_tab_id = nil
+  self._locate_await_authoritative = false
   self._cur_level1_id = nil
   self._level1_tabs_signature = nil
   self._activity_time_signature = nil
@@ -286,6 +322,7 @@ function M:_on_update_tvshopping_newpage(evt_str)
     self:_request_level1_refresh()
   elseif evt_str == "TVShopGoodsNotify" then
     tvshop_module:invalidate_page_cache()
+    self:_retry_locate_target()
     self:_request_level1_refresh(true)
   elseif evt_str == "TVShopFavoriteNotify" or evt_str == "TVShopGoodsDelta_FavoriteChange" or evt_str == "TVShopFavoriteGoodsRsp" then
     self:_refresh_like_state()
@@ -360,14 +397,19 @@ function M:_on_click_btn_buy()
     local buy_main_tab_id = main_tab_id
     UIManagerInstance:open("UI/ConfirmView/CommonConfirmBuyItemDialog", {
       cfg_id = item_id,
+      have_num = tvshop_module:get_owned_count(item_id),
       unit_price = raw_data.Price,
       max_num = max_num,
       remain_count = remain_count,
+      limit_tip = tvshop_module:get_stock_limit_text(raw_data),
       coin_id = token_id,
       total_price_func = function(count)
         return tvshop_module:calc_total_buy_price(raw_data, count)
       end,
       buy_callback = function(count)
+        if tvshop_module:try_block_tv_shop_with_tip() then
+          return false
+        end
         if buy_main_tab_id and tvshop_module:is_purchase_blocked_by_time_main(buy_main_tab_id) then
           UIUtil.show_tips_by_text_id("TVShopping_ExpireTip")
           EventCenter.Broadcast(EventID.UpdateTVShopping, "TVShopEventStateChanged")
@@ -377,7 +419,7 @@ function M:_on_click_btn_buy()
         CsShopModuleUtil.TVShopBuyReq(raw_data.GoodsId, count, function(rsp)
           InputManagerIns:unlock_input(input_lock_from.Common)
           if rsp and rsp.Retcode == 0 then
-            self:_on_buy_end(true, item_id)
+            self:_on_buy_end(true, item_id, count)
           end
         end)
       end
@@ -386,6 +428,9 @@ function M:_on_click_btn_buy()
 end
 
 function M:_check_purchase_blocked()
+  if tvshop_module:try_block_tv_shop_with_tip() then
+    return true
+  end
   local main_tab_id = self._cur_main_tab_id
   if main_tab_id and tvshop_module:is_purchase_blocked_by_time_main(main_tab_id) then
     UIUtil.show_tips_by_text_id("TVShopping_ExpireTip")
@@ -399,7 +444,7 @@ function M:_on_event_expired()
   EventCenter.Broadcast(EventID.UpdateTVShopping, "TVShopEventStateChanged")
 end
 
-function M:_on_buy_end(succeed, item_id)
+function M:_on_buy_end(succeed, item_id, count)
   if succeed then
     if self.select_page_id == 1 then
       self:clear_page_last_selected(1)
@@ -413,7 +458,9 @@ function M:_on_buy_end(succeed, item_id)
       self.get_item_panel:refresh(item_id)
       self.showing_get_item_panel = true
     else
-      UIManagerInstance:open("UI/TVShopping/TVshoppingGetItemDialog", {item_id = item_id})
+      common_ui_module:show_reward_dialog(nil, nil, {
+        {id = item_id, num = count}
+      })
     end
   end
 end
@@ -447,11 +494,13 @@ function M:_on_tog_like_changed(is_on)
   if self.select_raw_data == nil then
     return
   end
+  if tvshop_module:try_block_tv_shop_with_tip() then
+    self._tog_like:SetIsOnWithoutNotify(not is_on)
+    return
+  end
   local add = is_on
   if add and tvshop_module:is_favorite_full() then
-    local count = tvshop_module:get_favorite_count()
-    local limit = tvshop_module:get_favorite_limit()
-    UIUtil.show_tips_by_text_id("TVShopping_FavorLimit", count, limit)
+    UIUtil.show_tips_by_text_id("TVShopping_tips_error_9708")
     self._tog_like:SetIsOnWithoutNotify(false)
     return
   end
@@ -461,7 +510,9 @@ function M:_on_tog_like_changed(is_on)
   CsShopModuleUtil.shopData:MarkTVShopGoodsFavoriteLocal(self.select_raw_data.GoodsId, add)
   CsShopModuleUtil.TVShopFavoriteOperateReq(self.select_raw_data.GoodsId, add)
   if add then
-    UIUtil.show_tips_by_text_id("TVShopping_FavorSuccess")
+    EventCenter.Broadcast(EventID.UpdateTVShopping, "TVShopFavoriteAddLocal")
+  else
+    UIUtil.show_tips_by_text_id("TVShopping_FavorRemoveTip")
   end
 end
 
@@ -532,9 +583,61 @@ function M:_on_click_cart(is_on)
   self._cart_list_panel:set_active(is_on)
 end
 
+function M:_get_regular_main_tab_id()
+  for _, tab_data in ipairs(tvshop_module:get_level1_tabs()) do
+    if not tab_data.is_event then
+      return tab_data.id
+    end
+  end
+  return nil
+end
+
+function M:_resolve_open_request()
+  local extra_data = self:get_extra_data() or {}
+  local activity_id = extra_data.activity_id
+  local main_tab_id = extra_data.main_tab_id or tvshop_module:get_main_tab_id_by_activity_id(activity_id)
+  self._pending_main_tab_id = main_tab_id
+  self._pending_open_request = extra_data.main_tab_id ~= nil or activity_id ~= nil and activity_id ~= 0
+  self._pending_locate_page_id = nil
+  self._pending_locate_goods_id = nil
+  self._locate_item_id = extra_data.item_id ~= 0 and extra_data.item_id or nil
+  self._locate_main_tab_id = main_tab_id or self:_get_regular_main_tab_id()
+  self._locate_await_authoritative = self._locate_item_id ~= nil
+  self:_try_resolve_locate_target()
+end
+
+function M:_try_resolve_locate_target()
+  if self._locate_item_id == nil then
+    return
+  end
+  local page_id, goods_id = tvshop_module:find_goods_location(self:get_extra_data().tab_type, self._locate_main_tab_id, self._locate_item_id)
+  if goods_id == nil then
+    return
+  end
+  self._pending_locate_page_id = page_id
+  self._pending_locate_goods_id = goods_id
+  if self._pending_main_tab_id == nil then
+    self._pending_main_tab_id = self._locate_main_tab_id
+    self._pending_open_request = true
+  end
+end
+
+function M:_retry_locate_target()
+  if not self._locate_await_authoritative then
+    return
+  end
+  self._locate_await_authoritative = false
+  self._pending_locate_page_id = nil
+  self._pending_locate_goods_id = nil
+  self:_try_resolve_locate_target()
+  self._locate_item_id = nil
+end
+
 function M:_refresh_level1_tabs()
   local requested_main_tab_id = self._pending_main_tab_id
+  local had_open_request = self._pending_open_request
   self._pending_main_tab_id = nil
+  self._pending_open_request = false
   local current_main_tab_id = self._cur_level1_id
   local has_events = tvshop_module:has_active_events()
   local level1_tabs = tvshop_module:get_level1_tabs()
@@ -564,7 +667,7 @@ function M:_refresh_level1_tabs()
     return
   end
   if self._main_panel then
-    self._main_panel:show_top_tabs(level1_tabs, pack(self, M._on_level1_tab_click))
+    self._main_panel:show_top_tabs(level1_tabs, pack(self, M._on_level1_tab_toggle))
     local first_event_idx, first_regular_idx, requested_idx, current_idx
     for i, t in ipairs(level1_tabs) do
       if first_event_idx == nil and t.is_event then
@@ -581,13 +684,16 @@ function M:_refresh_level1_tabs()
       end
     end
     local select_idx = requested_idx
+    if select_idx == nil and had_open_request then
+      select_idx = first_regular_idx
+    end
     if select_idx == nil and current_main_tab_id ~= nil then
       select_idx = current_idx or first_regular_idx
     end
     select_idx = select_idx or first_event_idx or first_regular_idx or 1
     self._main_panel:select_top_tab(select_idx)
     local target = level1_tabs[select_idx]
-    if target and self._cur_level1_id ~= target.id then
+    if target and (self._cur_level1_id ~= target.id or self._pending_locate_goods_id ~= nil) then
       self:_on_level1_tab_click(target)
     elseif target then
       if target.is_event then
@@ -635,6 +741,10 @@ function M:_find_level1_event_page(main_tab_id)
   local first_sub = sub_tabs[1]
   local tab_type = self:get_extra_data().tab_type
   local server_page_id = tvshop_module:find_page_id_by_type(tab_type, first_sub.page_type, first_sub.page_ids)
+  if server_page_id == nil then
+    local _, cfg_page_id = tvshop_module:get_event_page_store_group(main_tab_id)
+    server_page_id = cfg_page_id
+  end
   return server_page_id, sub_tabs
 end
 
@@ -649,6 +759,16 @@ function M:_schedule_pending_open()
     end
   end
   self._pending_open_seconds = min_seconds
+end
+
+function M:_on_level1_tab_toggle(tab_data)
+  if tab_data == nil then
+    return
+  end
+  if self._cur_level1_id == tab_data.id then
+    return
+  end
+  self:_on_level1_tab_click(tab_data)
 end
 
 function M:_on_level1_tab_click(tab_data)
@@ -688,6 +808,7 @@ function M:_on_level1_event_selected(tab_data)
   end
   self:_apply_bg_style_from_config(main_tab_id)
   self:_apply_shop_type(ShopType.Advanced)
+  self:_flush_deferred_model_refresh()
 end
 
 function M:_on_level1_regular_selected(tab_data)
@@ -696,12 +817,13 @@ function M:_on_level1_regular_selected(tab_data)
   self:_switch_scene_and_bg_color(main_tab_id)
   if self._main_panel then
     self._main_panel:set_active(true)
-    self._main_panel:show_level2_tabs(main_tab_id)
+    self._main_panel:show_level2_tabs(main_tab_id, self._pending_locate_page_id)
     self._main_panel:update_coin_by_main_tab(main_tab_id)
   end
   self:_apply_bg_style_from_config(main_tab_id)
   local shop_type = tvshop_module:has_active_events() and ShopType.NormalWithEvent or ShopType.Normal
   self:_apply_shop_type(shop_type)
+  self:_flush_deferred_model_refresh()
 end
 
 function M:_apply_bg_style(bg_style)
@@ -762,16 +884,187 @@ function M:_set_backdrop_color(main_tab_id, duration, from_colors)
       return
     end
     for _, prop in ipairs(backdrop_color_props) do
-      mat:SetColor(prop.name, lerp_color(start_colors[prop.key], target_colors[prop.key], t))
+      mat:SetVector(prop.name, lerp_vector(start_colors[prop.key], target_colors[prop.key], t))
     end
   end, function()
     self._bg_color_tween = nil
   end)
 end
 
+function M:_get_backdrop_stamp_material()
+  local mat = self:_get_backdrop_material()
+  if mat == nil or not mat:HasProperty(backdrop_stamp_color_prop) then
+    return nil
+  end
+  return mat
+end
+
+function M:_capture_backdrop_stamp()
+  local mat = self:_get_backdrop_stamp_material()
+  if mat == nil then
+    return nil
+  end
+  return {
+    texture = mat:GetTexture(backdrop_stamp_tex_prop),
+    alpha = read_backdrop_stamp_alpha(mat)
+  }
+end
+
+function M:_get_stamp_texture(main_tab_id)
+  local stamp_path = tvshop_module:get_main_tab_stamp_path(main_tab_id)
+  if stamp_path == nil then
+    return nil
+  end
+  local sprite = UIUtil.get_sprite(stamp_path, self:get_load_proxy())
+  if is_null(sprite) then
+    return nil
+  end
+  return sprite.texture
+end
+
+function M:_set_backdrop_stamp(main_tab_id, duration, from_stamp)
+  self:_kill_bg_stamp_tween()
+  local mat = self:_get_backdrop_stamp_material()
+  if mat == nil then
+    return
+  end
+  local target_texture = self:_get_stamp_texture(main_tab_id)
+  local target_alpha = is_null(target_texture) and 0 or 1
+  if duration <= 0 then
+    mat:SetTexture(backdrop_stamp_tex_prop, target_texture)
+    write_backdrop_stamp_alpha(mat, target_alpha)
+    return
+  end
+  local start_texture, start_alpha
+  if from_stamp ~= nil then
+    start_texture = from_stamp.texture
+    start_alpha = from_stamp.alpha
+  else
+    start_texture = mat:GetTexture(backdrop_stamp_tex_prop)
+    start_alpha = read_backdrop_stamp_alpha(mat)
+  end
+  mat:SetTexture(backdrop_stamp_tex_prop, start_texture)
+  write_backdrop_stamp_alpha(mat, start_alpha)
+  
+  local function tween_alpha(from_alpha, to_alpha, dur, on_done)
+    self._bg_stamp_tween = UIUtil.dt_to_anim(from_alpha, to_alpha, dur, function(a)
+      if is_null(mat) then
+        return
+      end
+      write_backdrop_stamp_alpha(mat, a)
+    end, function()
+      self._bg_stamp_tween = nil
+      if on_done ~= nil then
+        on_done()
+      end
+    end)
+  end
+  
+  local half = duration * 0.5
+  if is_null(start_texture) or start_alpha <= 0 then
+    mat:SetTexture(backdrop_stamp_tex_prop, target_texture)
+    write_backdrop_stamp_alpha(mat, 0)
+    if 0 < target_alpha then
+      tween_alpha(0, target_alpha, half)
+    end
+    return
+  end
+  if start_texture == target_texture then
+    tween_alpha(start_alpha, target_alpha, duration)
+    return
+  end
+  tween_alpha(start_alpha, 0, half, function()
+    if is_null(mat) then
+      return
+    end
+    mat:SetTexture(backdrop_stamp_tex_prop, target_texture)
+    if target_alpha <= 0 then
+      return
+    end
+    tween_alpha(0, target_alpha, half)
+  end)
+end
+
+function M:_fade_out_backdrop_stamp(duration, on_done)
+  self:_kill_bg_stamp_tween()
+  local mat = self:_get_backdrop_stamp_material()
+  if mat == nil then
+    if on_done ~= nil then
+      on_done()
+    end
+    return
+  end
+  self._bg_stamp_tween = UIUtil.dt_to_anim(read_backdrop_stamp_alpha(mat), 0, duration, function(a)
+    if is_null(mat) then
+      return
+    end
+    write_backdrop_stamp_alpha(mat, a)
+  end, function()
+    self._bg_stamp_tween = nil
+    if on_done ~= nil then
+      on_done()
+    end
+  end)
+end
+
+function M:_need_stamp_fade_out_before_switch(main_tab_id)
+  if self._scene_mode ~= SceneMode.Custom or is_null(self._custom_scene_obj) then
+    return false
+  end
+  if tvshop_module:get_main_tab_scene_path(main_tab_id) == self._custom_scene_path then
+    return false
+  end
+  local stamp = self:_capture_backdrop_stamp()
+  if stamp == nil or is_null(stamp.texture) or stamp.alpha <= 0 then
+    return false
+  end
+  return stamp.texture ~= self:_get_stamp_texture(main_tab_id)
+end
+
+function M:_kill_bg_stamp_tween()
+  if self._bg_stamp_tween ~= nil then
+    self._bg_stamp_tween:Kill()
+    self._bg_stamp_tween = nil
+  end
+end
+
 function M:_switch_scene_and_bg_color(main_tab_id)
+  if self:_need_stamp_fade_out_before_switch(main_tab_id) then
+    self._pending_scene_switch_tab_id = main_tab_id
+    self:_fade_out_backdrop_stamp(bg_stamp_fade_time, function()
+      if self._pending_scene_switch_tab_id ~= main_tab_id then
+        return
+      end
+      self._pending_scene_switch_tab_id = nil
+      self:_do_switch_scene_and_bg_color(main_tab_id)
+      self:_flush_deferred_model_refresh()
+    end)
+    return
+  end
+  self._pending_scene_switch_tab_id = nil
+  self:_do_switch_scene_and_bg_color(main_tab_id)
+end
+
+function M:_is_model_display_blocked()
+  return self._scene_load_pending or self._pending_scene_switch_tab_id ~= nil or self._bg_release_settle_token ~= nil
+end
+
+function M:_flush_deferred_model_refresh()
+  if not self._model_refresh_deferred or self:_is_model_display_blocked() then
+    return
+  end
+  self._model_refresh_deferred = false
+  if self.select_raw_data == nil then
+    return
+  end
+  self:refresh_select(self.select_raw_data, self.select_tab_type, self.select_page_id)
+end
+
+function M:_do_switch_scene_and_bg_color(main_tab_id)
   self:_kill_bg_color_tween()
+  self:_kill_bg_stamp_tween()
   self._bg_color_from = self:_capture_backdrop_color()
+  self._bg_stamp_from = self:_capture_backdrop_stamp()
   self._pending_bg_color_tab_id = main_tab_id
   local scene_reloading = self:_try_switch_scene(main_tab_id)
   if scene_reloading or self._pending_bg_color_tab_id == nil then
@@ -779,18 +1072,23 @@ function M:_switch_scene_and_bg_color(main_tab_id)
   end
   self._pending_bg_color_tab_id = nil
   self._bg_color_from = nil
+  self._bg_stamp_from = nil
   self:_set_backdrop_color(main_tab_id, bg_color_tween_time)
+  self:_set_backdrop_stamp(main_tab_id, bg_color_tween_time)
 end
 
 function M:_consume_pending_bg_color()
   local main_tab_id = self._pending_bg_color_tab_id
   local from_colors = self._bg_color_from
+  local from_stamp = self._bg_stamp_from
   self._pending_bg_color_tab_id = nil
   self._bg_color_from = nil
+  self._bg_stamp_from = nil
   if main_tab_id == nil then
     return
   end
   self:_set_backdrop_color(main_tab_id, from_colors and bg_color_tween_time or 0, from_colors)
+  self:_set_backdrop_stamp(main_tab_id, from_stamp and bg_color_tween_time or 0, from_stamp)
 end
 
 function M:_kill_bg_color_tween()
@@ -847,11 +1145,13 @@ function M:_release_screen()
   local had_custom_scene = not is_null(self._custom_scene_obj)
   self:_unload_custom_scene()
   if had_custom_scene then
-    return
+    return false
   end
   if BGSceneManagerIns:is_shown() then
     BGSceneManagerIns:hide()
+    return true
   end
+  return false
 end
 
 function M:_try_switch_scene(main_tab_id)
@@ -866,6 +1166,10 @@ function M:_try_switch_scene(main_tab_id)
     if target_mode ~= SceneMode.Custom or not is_null(self._custom_scene_obj) then
       return false
     end
+  end
+  local selected_item_id = self.select_raw_data ~= nil and self.select_raw_data.ItemConfigId or nil
+  if selected_item_id ~= nil and (self:_can_show_model(selected_item_id) or item_module:is_reaction_card(selected_item_id)) then
+    self._model_refresh_deferred = true
   end
   ModelPreviewManagerIns:hide()
   local previous_scene_mode = self._scene_mode
@@ -894,6 +1198,8 @@ function M:_load_custom_scene(scene_path, token, previous_scene_mode, previous_s
         self._custom_scene_path = previous_scene_path
         self._pending_bg_color_tab_id = nil
         self._bg_color_from = nil
+        self._bg_stamp_from = nil
+        self:_flush_deferred_model_refresh()
       end
       return
     end
@@ -914,14 +1220,28 @@ function M:_load_custom_scene(scene_path, token, previous_scene_mode, previous_s
         self._custom_scene_path = nil
         self._pending_bg_color_tab_id = nil
         self._bg_color_from = nil
+        self._bg_stamp_from = nil
+        self:_flush_deferred_model_refresh()
         return
       end
-      self:_release_screen()
+      local bg_released = self:_release_screen()
       self._scene_load_pending = false
       local trans = go.transform
       trans:SetLocalPosition(0, 0, 0)
       self:_enter_custom_ui_scene(go)
       self:_consume_pending_bg_color()
+      if bg_released then
+        self._bg_release_settle_token = token
+        CsCoroutineManagerUtil.InvokeAfterFrames(2, function()
+          if self._bg_release_settle_token ~= token then
+            return
+          end
+          self._bg_release_settle_token = nil
+          self:_flush_deferred_model_refresh()
+        end)
+      else
+        self:_flush_deferred_model_refresh()
+      end
     end)
   end, self.ui_scene_root, false)
 end
@@ -940,10 +1260,15 @@ end
 function M:_cleanup_scene()
   ModelPreviewManagerIns:hide()
   self:_kill_bg_color_tween()
+  self:_kill_bg_stamp_tween()
   self._pending_bg_color_tab_id = nil
+  self._pending_scene_switch_tab_id = nil
   self._bg_color_from = nil
+  self._bg_stamp_from = nil
   self._scene_switch_token = self._scene_switch_token + 1
   self._scene_load_pending = false
+  self._bg_release_settle_token = nil
+  self._model_refresh_deferred = false
   self:_release_screen()
   self._scene_mode = SceneMode.None
   self._custom_scene_path = nil
@@ -971,6 +1296,11 @@ function M:_show_panel(panel_type, sub_extra_data, record_last_panel)
   sub_extra_data.load_proxy = self:get_load_proxy()
   sub_extra_data.show_panel = pack(self, self._show_panel)
   sub_extra_data.back_last_panel = pack(self, self._back_last_panel)
+  if self._pending_locate_goods_id ~= nil and panel_type == TVShoppingSubPanelType.ListPanel and sub_extra_data.page_id == self._pending_locate_page_id then
+    sub_extra_data.locate_goods_id = self._pending_locate_goods_id
+    self._pending_locate_page_id = nil
+    self._pending_locate_goods_id = nil
+  end
   local sub_panel = self._sub_panels[panel_type]
   if sub_panel == nil then
     sub_panel = self:_init_sub_panel(panel_type, sub_extra_data)
@@ -984,11 +1314,21 @@ function M:_show_panel(panel_type, sub_extra_data, record_last_panel)
     end
     table.insert(self._last_sub_panel, {panel_type = panel_type, sub_extra_data = sub_extra_data})
   end
-  if self._cur_sub_panel ~= nil then
+  local already_showing = self._cur_sub_panel == sub_panel and sub_panel.is_active
+  if self._cur_sub_panel ~= nil and not already_showing then
     self._cur_sub_panel:set_active(false)
   end
   self._cur_sub_panel = sub_panel
-  self._cur_sub_panel:set_active(true)
+  if already_showing then
+    if sub_panel.apply_page_data then
+      sub_panel:apply_page_data()
+    else
+      sub_panel:set_active(false, true)
+      sub_panel:set_active(true, true)
+    end
+  else
+    self._cur_sub_panel:set_active(true)
+  end
   local page_id = sub_extra_data and sub_extra_data.page_id or 0
   self:_show_info(panel_type, page_id)
   UIUtil.set_active(self._btn_close, panel_type == TVShoppingSubPanelType.ListPanel or panel_type == TVShoppingSubPanelType.CardListPanel)
@@ -1029,6 +1369,7 @@ end
 
 function M:refresh_select(raw_data, tab_type, page_id, position)
   UIUtil.set_active(self._obj_right, true)
+  self:_set_favor_empty_state(false)
   self.select_raw_data = raw_data
   self.select_tab_type = tab_type
   self.select_page_id = page_id
@@ -1049,11 +1390,21 @@ function M:refresh_select(raw_data, tab_type, page_id, position)
     UIUtil.set_active(self._3d_model_root, true)
     local item_id = raw_data.ItemConfigId
     local item_cfg = item_module:get_cfg_by_id(item_id)
-    if self:_can_show_model(item_id) then
+    self._model_refresh_deferred = false
+    if self:_is_model_display_blocked() and (self:_can_show_model(item_id) or item_module:is_reaction_card(item_id)) then
+      self._model_refresh_deferred = true
+      ModelPreviewManagerIns:hide()
+      UIUtil.set_active(self._3d_model_image, false)
+      UIUtil.set_active(self._obj_ui_change_group_icon, false)
+    elseif self:_can_show_model(item_id) then
       if item_module:is_clothing(item_id) then
-        ModelPreviewManagerIns:show_item_by_id(self._3d_cloth_model_preview, item_id)
+        ModelPreviewManagerIns:show_item_by_id(self._3d_cloth_model_preview, item_id, nil, {
+          view_name = self.__cname
+        })
       else
-        ModelPreviewManagerIns:show_item_by_id(self._3d_model_preview, item_id)
+        ModelPreviewManagerIns:show_item_by_id(self._3d_model_preview, item_id, nil, {
+          view_name = self.__cname
+        })
       end
       UIUtil.set_active(self._3d_model_image, false)
       UIUtil.set_active(self._obj_ui_change_group_icon, false)
@@ -1090,7 +1441,10 @@ function M:refresh_select(raw_data, tab_type, page_id, position)
       UIUtil.set_active(self._text_item_name, false)
     end
     UIUtil.set_active(self._btn_gacha_detail, false)
-    local has_num = back_bag_module:get_item_num(item_id)
+    local has_num = tvshop_module:get_owned_count(item_id)
+    if not_null(self._node_owned) then
+      UIUtil.set_active(self._node_owned, true)
+    end
     UIUtil.set_active(self._text_own, true)
     UIUtil.set_text(self._text_own, has_num)
     self:_refresh_size_txt(raw_data)
@@ -1111,7 +1465,12 @@ function M:set_item_icon(item_id)
   local icon_style = item_type_state.Normal
   if item_module:item_is_recipe(item_id) then
     icon_style = item_type_state.Recipe
-    item_module:set_recipe_card(self._img_item_bg, item_id, self:get_load_proxy())
+    if is_null(self._state_group_quality) and not_null(self._obj_ui_change_group_icon) then
+      self._state_group_quality = UIUtil.find_ui_state_group(self._obj_ui_change_group_icon.transform, "img_recipe_bg/state_group_quality")
+    end
+    if not_null(self._state_group_quality) then
+      self._state_group_quality:SetState(cfg.rank or 0)
+    end
   elseif item_module:item_is_cooking_recipe(item_id) then
     icon_style = item_type_state.Cookbook
     item_module:set_cooking_recipe_card(self._img_item_bg, item_id, self:get_load_proxy())
@@ -1128,9 +1487,9 @@ function M:set_item_icon(item_id)
 end
 
 function M:_can_show_model(item_id)
-  local model_path = BEntityCfg.GetDisplayAssetPath(item_id)
+  local model_path = EntityUtil.get_display_preview_asset_path(item_id)
   if string.is_valid(model_path) then
-    if item_module:is_eyes(item_id) or item_module:is_hair(item_id) or item_module:item_is_recipe(item_id) then
+    if item_module:item_is_recipe(item_id) then
       return false
     end
     return true
@@ -1138,13 +1497,29 @@ function M:_can_show_model(item_id)
   return false
 end
 
-function M:clear_select()
+function M:clear_select(show_favor_empty)
   self.select_raw_data = nil
+  self._model_refresh_deferred = false
   ModelPreviewManagerIns:hide()
   self:_set_buy_btn_state(false, nil)
-  UIUtil.set_active(self._obj_right, false)
+  show_favor_empty = show_favor_empty == true
+  UIUtil.set_active(self._obj_right, show_favor_empty)
+  self:_set_favor_empty_state(show_favor_empty)
   UIUtil.set_active(self._tog_like, false)
   UIUtil.set_active(self._txt_remain_cout, false)
+  self:_reset_stock_refresh_countdown()
+end
+
+function M:_set_favor_empty_state(is_empty)
+  if self._trans_right_detail == nil and not_null(self._obj_right) then
+    self._trans_right_detail = UIUtil.find_trans(self._obj_right, "ani_right")
+  end
+  if not_null(self._trans_right_detail) then
+    UIUtil.set_active(self._trans_right_detail, not is_empty)
+  end
+  if self._main_panel then
+    self._main_panel:set_favor_empty_visible(is_empty)
+  end
 end
 
 function M:get_page_last_selected(page_id)
@@ -1170,7 +1545,11 @@ end
 function M:_refresh_size_txt(raw_data)
   local item_cfg = item_module:get_cfg_by_id(raw_data.ItemConfigId)
   local entity_cfg = item_cfg and item_cfg.idCfg and item_cfg.idCfg.entityCfg
-  if item_cfg and item_cfg.bagtype == 2 and entity_cfg then
+  local show_size = item_cfg ~= nil and item_cfg.bagtype == 2 and entity_cfg ~= nil
+  if not_null(self._node_info_size) then
+    UIUtil.set_active(self._node_info_size, show_size)
+  end
+  if show_size then
     local size_x = entity_cfg.sizex / 2
     local size_z = entity_cfg.sizez / 2
     UIUtil.set_active(self._obj_info_size, true)
@@ -1191,14 +1570,51 @@ function M:_refresh_remain_count(raw_data)
   if is_null(self._txt_remain_cout) then
     return
   end
+  self:_reset_stock_refresh_countdown()
   local show_limit = tvshop_module:should_show_limit_count(raw_data.GoodsId)
   if show_limit then
     local remain = tvshop_module:get_remaining_purchase_count(raw_data)
+    if tvshop_module:is_item_permanently_sold_out(raw_data) then
+      UIUtil.set_active(self._txt_remain_cout, false)
+      return
+    end
     UIUtil.set_active(self._txt_remain_cout, true)
-    UIUtil.set_text_by_id(self._txt_remain_cout, "TVShopping_DailyLimit", remain)
+    if remain <= 0 and tvshop_module:is_daily_refresh_goods(raw_data.GoodsId) then
+      self._show_stock_refresh_countdown = true
+      self._stock_countdown_update_elapsed = 0
+      local now = CsServerTimeModuleUtil.ServerUtcNowTimeStamp()
+      self._stock_refresh_deadline = now + tvshop_module:get_daily_stock_refresh_seconds()
+      self:_refresh_stock_refresh_countdown()
+    else
+      UIUtil.set_text(self._txt_remain_cout, tvshop_module:get_stock_limit_text(raw_data) or "")
+    end
   else
     UIUtil.set_active(self._txt_remain_cout, false)
   end
+end
+
+function M:_refresh_stock_refresh_countdown()
+  if is_null(self._txt_remain_cout) or self._stock_refresh_deadline == nil then
+    return
+  end
+  local now = CsServerTimeModuleUtil.ServerUtcNowTimeStamp()
+  local secs = math.max(self._stock_refresh_deadline - now, 0)
+  local time_text = UIUtil.format_left_time(secs)
+  if self._last_stock_refresh_text ~= time_text then
+    self._last_stock_refresh_text = time_text
+    UIUtil.set_text_by_id(self._txt_remain_cout, "TVShopping_RefreshCountdown", time_text)
+  end
+  if secs <= 0 then
+    self:_reset_stock_refresh_countdown()
+    CsShopModuleUtil.TVShopQuerySelfReq()
+  end
+end
+
+function M:_reset_stock_refresh_countdown()
+  self._show_stock_refresh_countdown = false
+  self._last_stock_refresh_text = nil
+  self._stock_countdown_update_elapsed = nil
+  self._stock_refresh_deadline = nil
 end
 
 function M:_on_pointer_down(evt)

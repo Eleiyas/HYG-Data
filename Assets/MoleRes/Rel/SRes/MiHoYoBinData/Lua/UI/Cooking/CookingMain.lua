@@ -105,6 +105,7 @@ function cooking_module:get_one_ingredient_type_info(info, preferred_cfg_ids)
   local item_ids = cooking_module:get_item_ids_by_ingredient_info(info)
   local rank_cache = {}
   local num_cache = {}
+  local donated_cache = {}
   
   local function get_rank(id)
     local rank = rank_cache[id]
@@ -114,6 +115,16 @@ function cooking_module:get_one_ingredient_type_info(info, preferred_cfg_ids)
       rank_cache[id] = rank
     end
     return rank
+  end
+  
+  local function is_donated(id)
+    local donated = donated_cache[id]
+    if donated == nil then
+      local cfg = item_module:get_cfg_by_id(id)
+      donated = not cfg or not item_module:is_animal(id, cfg) or CsGalleryModuleUtil.HasDonated(id)
+      donated_cache[id] = donated
+    end
+    return donated
   end
   
   local function get_num(id)
@@ -145,6 +156,11 @@ function cooking_module:get_one_ingredient_type_info(info, preferred_cfg_ids)
     if prefer1 ~= prefer2 then
       return prefer1
     end
+    local donated1 = is_donated(id1)
+    local donated2 = is_donated(id2)
+    if donated1 ~= donated2 then
+      return donated1
+    end
     local rank1 = get_rank(id1)
     local rank2 = get_rank(id2)
     if rank1 ~= rank2 then
@@ -161,10 +177,16 @@ function cooking_module:get_one_ingredient_type_info(info, preferred_cfg_ids)
     items = {},
     need_volume = info.minSize
   }
+  local lustrous_groups = {}
   for _, item_id in ipairs(item_ids) do
     local stacks = list_to_table(CsPacketModuleUtil.GetStacksByCfgId(item_id))
     if 0 < #stacks then
       table.sort(stacks, function(s1, s2)
+        local lustrous1 = cooking_module:is_stack_lustrous(s1)
+        local lustrous2 = cooking_module:is_stack_lustrous(s2)
+        if lustrous1 ~= lustrous2 then
+          return lustrous2
+        end
         local star1 = s1.firstItem and s1.firstItem.StarLevel or 0
         local star2 = s2.firstItem and s2.firstItem.StarLevel or 0
         if star1 ~= star2 then
@@ -177,13 +199,31 @@ function cooking_module:get_one_ingredient_type_info(info, preferred_cfg_ids)
         end
         return (s1.StackGuid or 0) < (s2.StackGuid or 0)
       end)
-      local food_size = 1
-      if 0 < food_size then
+      local split = #stacks
+      while 0 < split and cooking_module:is_stack_lustrous(stacks[split]) do
+        split = split - 1
+      end
+      if split < #stacks then
+        local lustrous_stacks = {}
+        for i = split + 1, #stacks do
+          table.insert(lustrous_stacks, stacks[i])
+          stacks[i] = nil
+        end
+        table.insert(lustrous_groups, lustrous_stacks)
+      end
+      if 0 < #stacks then
         table.insert(add_info.items, stacks)
       end
     end
   end
+  for _, stacks in ipairs(lustrous_groups) do
+    table.insert(add_info.items, stacks)
+  end
   return add_info
+end
+
+function cooking_module:is_stack_lustrous(stack)
+  return not_null(stack) and item_module:is_lustrous(stack.firstItem)
 end
 
 function cooking_module:bag_has_recipe_ingredients(recipe_id)

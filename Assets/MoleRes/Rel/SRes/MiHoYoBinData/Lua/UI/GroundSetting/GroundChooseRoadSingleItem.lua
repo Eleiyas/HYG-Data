@@ -32,7 +32,6 @@ function M:refresh(index, cfg)
     self._cfg_id = cfg.id
     UIUtil.set_image(self._img_icon, cfg.icon, self:get_load_proxy())
   end
-  self._tog_click:SetIsOnWithoutNotify(self._cfg_id == self.holder.select_cfg_id)
 end
 
 return M

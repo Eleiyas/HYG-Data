@@ -2,12 +2,11 @@ local M = G.Class("CookRecipeItemInfoDialog", "UI/Item/ItemInfoDialog")
 local base = G.ItemInfoDialog
 
 function M:_refresh_data()
-  base._refresh_data(self)
-  local extra_data = self:get_extra_data()
-  if is_null(extra_data) then
-    return
+  if not base._refresh_data(self) then
+    return false
   end
-  self._is_learned = extra_data.is_learned
+  self._is_learned = self:get_extra_data().is_learned
+  return true
 end
 
 function M:_refresh_tag_style_ui()

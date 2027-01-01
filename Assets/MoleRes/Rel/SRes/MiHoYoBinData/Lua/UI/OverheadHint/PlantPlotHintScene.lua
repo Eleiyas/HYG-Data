@@ -97,10 +97,11 @@ function M:update_plant_hint(guid)
       if info.need_fertilize then
         events[bubble_event_id.need_fertilizer] = {}
       end
-      if info.need_deinsect then
-        events[bubble_event_id.need_deinsect] = {}
-      end
     end
+  end
+  local pest_guids = CsFarmingUtil.GetPestGuidsByPanelGuid(guid)
+  if pest_guids.Count > 0 then
+    events[bubble_event_id.need_deinsect] = {}
   end
   local best_event_id
   local best_weight = -1

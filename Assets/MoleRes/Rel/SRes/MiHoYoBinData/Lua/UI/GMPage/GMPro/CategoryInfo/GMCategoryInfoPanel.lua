@@ -49,6 +49,12 @@ function M:refresh_category_info(keyword, restore_command_key)
       end
     end
     
+    local function move_to_front_ordered(list, names)
+      for i = #names, 1, -1 do
+        move_to_first(list, names[i])
+      end
+    end
+    
     if data then
       if keyword == "音效" then
         move_to_first(data, "AudioNetDiskHowTo")
@@ -56,6 +62,12 @@ function M:refresh_category_info(keyword, restore_command_key)
         move_to_first(data, "AddBagItem")
       elseif keyword == "Llmai" then
         move_to_first(data, "LlmNpcStatus")
+      elseif keyword == "ToggleDebug" then
+        move_to_front_ordered(data, {
+          "ToggleDebugPanel",
+          "ToggleDebugAllOff",
+          "ToggleDebugStatus"
+        })
       end
     end
     if data and 0 < #data then

@@ -10,6 +10,7 @@ local star_state = {
   full = 1,
   none = 2
 }
+local icon_type = {normal = 0, face_style = 1}
 
 function M:init()
   self._group_index = 0
@@ -48,6 +49,13 @@ function M:on_disable()
   base.on_disable(self)
 end
 
+function M:on_destroy()
+  if self.holder and self.holder.clear_item_icon then
+    self.holder:clear_item_icon(self._img_icon_dynamic)
+  end
+  base.on_destroy(self)
+end
+
 function M:_add_ui_listener()
   if not_null(self._btn_content) then
     self:bind_callback(self._btn_content, pack(self, M._on_btn_content))
@@ -77,8 +85,13 @@ function M:refresh(item_data)
   end
   self:set_active(true)
   if not_null(self._img_icon_dynamic) then
-    item_module:set_item_big_icon_with_prismatic(self._img_icon_dynamic, 0, item_module:get_cfg_by_id(self._data.IdCfg.id), self:get_load_proxy(), self._img_icon_dynamic_prismatic)
+    if self.holder and self.holder.set_item_icon then
+      self.holder:set_item_icon(self._img_icon_dynamic, self._data.IdCfg.id)
+    else
+      item_module:set_item_big_icon(self._img_icon_dynamic, 0, item_module:get_cfg_by_id(self._data.IdCfg.id), self:get_load_proxy())
+    end
   end
+  self:_refresh_icon_type()
   if not_null(self._txt_num) then
     local show_num = self._data.Type ~= CodexDataType.Cloth
     UIUtil.set_active(self._txt_num, show_num)
@@ -96,6 +109,15 @@ function M:refresh(item_data)
   self:_refresh_food_tag()
   self:_refresh_npc_secret_icon()
   self:_refresh_red_point()
+end
+
+function M:_refresh_icon_type()
+  if is_null(self._ui_state_group_type) then
+    return
+  end
+  local id = self._data.IdCfg.id
+  local face_style = item_module:is_hair(id) or item_module:is_eyebrow(id) or item_module:is_eyes(id)
+  self._ui_state_group_type:SetState(face_style and icon_type.face_style or icon_type.normal)
 end
 
 function M:_refresh_data(item_data)

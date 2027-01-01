@@ -14,6 +14,14 @@ function M:init()
   self._unloaded_claimable_sequence = nil
   self._pending_gift_jump_sequence = nil
   self._last_red_dot_time = 0
+  self._lifecycle_token = {is_destroyed = false}
+  
+  function self._on_translation_done(unit)
+    if self._lifecycle_token.is_destroyed then
+      return
+    end
+    self:_on_translation_updated(unit)
+  end
 end
 
 function M:on_create()
@@ -27,10 +35,14 @@ function M:on_create()
   if not_null(self._btn_scroller_red_dot_down) then
     self:bind_callback(self._btn_scroller_red_dot_down, pack(self, M._on_scroller_red_dot_down_click))
   end
+  if not_null(self._tog_translate) then
+    self:bind_callback(self._tog_translate, pack(self, M._on_translate_toggle_changed))
+  end
 end
 
 function M:on_enable()
   base.on_enable(self)
+  self:_refresh_translate_toggle()
   self:rebuild_from_cache()
   self:_refresh_scroller_red_dot(true)
 end
@@ -40,6 +52,9 @@ function M:on_disable()
 end
 
 function M:on_destroy()
+  if self._lifecycle_token ~= nil then
+    self._lifecycle_token.is_destroyed = true
+  end
   base.on_destroy(self)
   self._scroll:UnregisterValueChangeAction()
 end
@@ -80,12 +95,8 @@ function M:calc_height_infos()
   table.clear(self._height_infos)
   table.clear(self._prefix_heights)
   local accum = -self._scroll._spacing.y
-  for index, chat_data in ipairs(chat_list) do
-    self._cache_chat_item:set_extra_data({
-      chat_unit = chat_data,
-      pre_chat_unit = 1 < index and chat_list[index - 1] or nil
-    })
-    local height_vector = self._cache_chat_item:calc_height_info()
+  for index = 1, #chat_list do
+    local height_vector = self:_measure_item(index)
     table.insert(self._height_infos, height_vector)
     accum = accum + self._scroll._spacing.y + height_vector.y
     table.insert(self._prefix_heights, accum)
@@ -94,9 +105,19 @@ function M:calc_height_infos()
   UIUtil.set_active(self._obj_hide_parent, false)
 end
 
+function M:_measure_item(index)
+  local chat_list = self._extra_data.chat_list
+  self._cache_chat_item:set_extra_data({
+    chat_unit = chat_list[index],
+    pre_chat_unit = 1 < index and chat_list[index - 1] or nil
+  })
+  return self._cache_chat_item:calc_height_info()
+end
+
 function M:refresh_view(keep_position)
   local count = #self._height_infos
   self._is_refreshing = true
+  self:_refresh_translate_toggle()
   local cur_uid = self.holder and self.holder:get_cur_uid() or nil
   local reason = cur_uid and chat_module:consume_last_update_reason(cur_uid) or nil
   if reason == "gift_record_update" and 0 < count and count == (self._last_item_count or 0) and self._prefix_heights[count] == self._last_total_height then
@@ -149,7 +170,77 @@ function M:_refresh_chat_item(trans, index)
   local read_sequence = chat_module:get_read_sequence(cur_uid)
   local cur_sequence = self._extra_data.chat_list[index].sequence
   local is_read = read_sequence >= cur_sequence
+  local was_refreshing = self._is_refreshing
+  self._is_refreshing = true
+  self:_request_translation(self._extra_data.chat_list[index])
+  self._is_refreshing = was_refreshing
   item:refresh_view(not is_read)
+end
+
+function M:_refresh_translate_toggle()
+  if is_null(self._tog_translate) then
+    return
+  end
+  UIUtil.set_active(self._tog_translate, chat_module:is_translation_available())
+  local cur_uid = self.holder and self.holder:get_cur_uid() or nil
+  self._tog_translate:SetIsOnWithoutNotify(chat_module:is_friend_chat_translate_on(cur_uid or 0))
+end
+
+function M:_on_translate_toggle_changed(is_on)
+  local cur_uid = self.holder and self.holder:get_cur_uid() or nil
+  if cur_uid == nil or cur_uid <= 0 then
+    return
+  end
+  chat_module:set_friend_chat_translate(cur_uid, is_on)
+  self:rebuild_from_cache()
+end
+
+function M:_request_translation(chat_unit)
+  if chat_unit == nil then
+    return
+  end
+  chat_module:request_chat_unit_translation(chat_unit, self._on_translation_done)
+end
+
+function M:_on_translation_updated(chat_unit)
+  if self._is_refreshing then
+    return
+  end
+  local chat_list = self._extra_data and self._extra_data.chat_list or nil
+  if chat_list == nil or #self._height_infos ~= #chat_list or #self._height_infos ~= (self._last_item_count or 0) then
+    return
+  end
+  local index
+  for i = 1, #chat_list do
+    if chat_list[i] == chat_unit then
+      index = i
+      break
+    end
+  end
+  if index == nil then
+    return
+  end
+  UIUtil.set_active(self._obj_hide_parent, true)
+  local new_size = self:_measure_item(index)
+  self._cache_chat_item:clear()
+  UIUtil.set_active(self._obj_hide_parent, false)
+  local delta = new_size.y - self._height_infos[index].y
+  self._height_infos[index] = new_size
+  for i = index, #self._prefix_heights do
+    self._prefix_heights[i] = self._prefix_heights[i] + delta
+  end
+  local item_index = index - 1
+  local anchor_index = self._scroll:GetCurrentStartIndex()
+  local use_center_anchor = false
+  if item_index >= anchor_index and item_index <= self._scroll:GetCurrentEndIndex() then
+    anchor_index = item_index
+    use_center_anchor = true
+  end
+  self._is_refreshing = true
+  self._scroll:ReloadCellSizesPreserveView(self._height_infos, anchor_index, use_center_anchor)
+  self._scroll:RefreshItem(item_index)
+  self._is_refreshing = false
+  self:_refresh_scroller_red_dot(true)
 end
 
 function M:_on_scroll_value_change(move_dis)

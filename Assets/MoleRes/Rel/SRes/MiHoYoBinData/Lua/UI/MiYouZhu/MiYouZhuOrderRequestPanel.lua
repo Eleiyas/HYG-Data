@@ -97,6 +97,7 @@ function M:refresh(order_data, optional, reset_scroll)
   elseif self._is_optional ~= nil then
     self._scroll_rect.verticalNormalizedPosition = optional and self._scroll_option_pos or self._scroll_pos
   end
+  self._scroll_rect:BuildNaviListDeferred()
 end
 
 function M:save_scroll_pos(optional)

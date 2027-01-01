@@ -50,7 +50,7 @@ local function open_ui_by_name(target)
     return
   end
   recipe_module:set_is_tool_table_state(true)
-  UIManagerInstance:open("UI/Recipe/DIYHandbookPage")
+  recipe_module:open_diy_handbook_new_page()
 end
 
 local function open_text_inspection_report(context)
@@ -234,7 +234,18 @@ local function open_or_hide_empty_page(active)
   if active then
     UIManagerInstance:open("UI/MainPage/EmptyPage")
   else
-    local page = UIManagerInstance:is_show("UI/MainPage/EmptyPage")
+    local page = UIManagerInstance:is_in_stack("UI/MainPage/EmptyPage")
+    if page ~= nil then
+      UIManagerInstance:close(page.guid)
+    end
+  end
+end
+
+local function open_or_hide_free_look_empty_page(active)
+  if active then
+    UIManagerInstance:open("UI/MainPage/EmptyPage", {allow_free_look = true})
+  else
+    local page = UIManagerInstance:is_in_stack("UI/MainPage/EmptyPage")
     if page ~= nil then
       UIManagerInstance:close(page.guid)
     end
@@ -260,10 +271,6 @@ local function open_coffee_rp_page(payload)
   })
 end
 
-local function open_function_ecology_donation_page(args)
-  UIManagerInstance:open("UI/EcologyDonation/EcologyDonationPage", args)
-end
-
 local function open_photo_show_page(args)
   CsCameraManagerUtil.CreatePicture(false, function(guid)
     local sprite = CsCameraManagerUtil.GetPhoto(guid)
@@ -281,10 +288,6 @@ end
 
 local function open_gallery_board_page(tank_id)
   UIManagerInstance:open("UI/Museum/MuseumLivingthingShowPage", tank_id)
-end
-
-local function open_gallery_achievement_panel_ui(args)
-  UIManagerInstance:open("UI/Gallery/GalleryAchievementPanel", args)
 end
 
 local function open_function_building_hud_page(args)
@@ -404,7 +407,7 @@ local function open_passport_page(args)
 end
 
 local function open_main_star_name_page(args)
-  UIManagerInstance:open("UI/MainStarName/MainStarNamePage")
+  star_friend_social_module:open_main_star_name_page()
 end
 
 local function open_photography_page(args)
@@ -412,7 +415,11 @@ local function open_photography_page(args)
 end
 
 local function open_cutscene_page(args)
-  UIManagerInstance:open("UI/CutscenePage")
+  local _, page = UIManagerInstance:open("UI/CutscenePage", args)
+  if page ~= nil and page.is_active and args ~= nil then
+    page:set_extra_data(nil)
+    args()
+  end
 end
 
 local function open_planet_memoirs_page(args)
@@ -543,14 +550,6 @@ local function open_gallery_edit_page(args)
   UIManagerInstance:open("UI/Gallery/GalleryEditPage")
 end
 
-local function open_wanxiang_handbook_page(args)
-  UIManagerInstance:open("UI/Gallery/GalleryHandbookPanel")
-end
-
-local function open_identify_page(args)
-  UIManagerInstance:open("UI/Donate/DonateResultPage", args)
-end
-
 local function open_tv_shopping_page(tag)
   local extra_data = {}
   if tag == "luomi_ad" then
@@ -569,7 +568,7 @@ local function open_tv_shopping_page(tag)
   if tag == "4s" or tag == "4s_ad" then
     UIManagerInstance:open("UI/TVShopping/CarModifyNewPage")
   else
-    UIManagerInstance:open("UI/TVShopping/TVShoppingNewPage", extra_data)
+    tvshop_module:open_main_page(extra_data)
   end
 end
 
@@ -577,9 +576,7 @@ local function open_tv_shopping_new_page()
   local extra_data = {}
   extra_data.tab_type = tvshop_module.TabsType.TvShopTabsLuomi
   extra_data.enter_by_ad = false
-  BGSceneManagerIns:show(function()
-    UIManagerInstance:open("UI/TVShopping/TVShoppingNewPage", extra_data)
-  end)
+  tvshop_module:open_main_page(extra_data, true)
 end
 
 local function open_4s_page()
@@ -599,6 +596,10 @@ local function open_star_explore_prepare_page(args)
       UIManagerInstance:open("UI/StarExplore/StarExplorePage", {selected_layer_id = selected_layer_id})
     end)
   end)
+end
+
+local function open_star_explore_teleportation_page_on_map_unlock()
+  UIManagerInstance:open("UI/StarExplore/StarExploreTeleportationPage", {is_layer_map_unlock = true})
 end
 
 local function open_broadcast(args)
@@ -717,7 +718,11 @@ local function open_planet_tree_page(args)
   local is_record_level_up = red_point_module:is_recorded_with_id(red_point_module.red_point_type.planet_tree_level_up, cur_level)
   if cur_level ~= 1 and not is_record_level_up then
     red_point_module:record_with_id(red_point_module.red_point_type.planet_tree_level_up, cur_level)
-    UIManagerInstance:open("UI/PlanetTree/PlanetTreeLevelUpDialog")
+    UIManagerInstance:open("UI/PlanetTree/PlanetTreeLevelUpDialog", {
+      complete_level = cur_level,
+      return_to_page = true,
+      play_complete_animation = false
+    })
   else
     UIManagerInstance:open("UI/PlanetTree/PlanetTreePage", args)
   end
@@ -727,6 +732,7 @@ local function open_world_editor_page(args)
   if new_blueprint_module ~= nil and new_blueprint_module:is_in_blueprint_place_mode() then
     UIManagerInstance:open("UI/BlueprintHabitat/BlueprintPlacePage")
     lua_event_module:send_event(lua_event_module.event_type.set_click_scene_active, false)
+    new_blueprint_module:on_world_editor_entered_for_place()
     return
   end
   UIManagerInstance:open("UI/WorldEditor/WorldEditorPage")
@@ -759,6 +765,14 @@ end
 
 local function close_player_intimacy_star_select_dialog(args)
   friend_level_module:close_player_intimacy_star_select_dialog()
+end
+
+local function open_best_friend_boating_entrance_page(args)
+  friend_level_module:open_best_friend_boating_entrance_page()
+end
+
+local function close_best_friend_boating_entrance_page(args)
+  friend_level_module:close_best_friend_boating_entrance_page()
 end
 
 local function open_blueprint_area_select_page(args)
@@ -843,10 +857,6 @@ local function open_talking_board_page(args)
   UIManagerInstance:open("UI/StarMarket/TalkingBoardPage", nill)
 end
 
-local function open_ai_assistant_page(args)
-  UIManagerInstance:open("UI/AIAssistant/AIAssistantPage", args)
-end
-
 local function open_plant_plot_page(args)
   local function is_npc_special(guid)
     local entity_cfg_id = EntityUtil.get_cfg_id_by_guid(guid)
@@ -871,6 +881,10 @@ local function open_galactic_bazaar_dancing_page(args)
   galactic_bazaar_module:open_dancing_panel(args)
 end
 
+local function ensure_galactic_bazaar_dancing_page(args)
+  galactic_bazaar_module:ensure_dancing_panel(args)
+end
+
 local function open_galactic_bazaar_dance_finished_page(args)
   galactic_bazaar_module:open_dance_finished_panel(args)
 end
@@ -878,7 +892,11 @@ end
 local function close_galactic_bazaar_dancing_page(args)
   local page = UIManagerInstance:is_show("UI/GalacticBazaar/GalacticBazaarDancingPage")
   if page ~= nil then
-    UIManagerInstance:close(page.guid)
+    if not page.is_active then
+      page:close_when_ready()
+    else
+      UIManagerInstance:close(page.guid)
+    end
   end
 end
 
@@ -1015,6 +1033,8 @@ local function on_world_temp_close(args)
         data.text = "Visit_BlueprintClosed_HostTips1"
       elseif args.Reason == player_visit_module.world_temp_close_visit_reason.npc_affair then
         data.text = "Feast_TempClose_HostTips"
+      elseif args.Reason == player_visit_module.world_temp_close_visit_reason.npc_visit then
+        data.text = "Feast_TempClose_HostTips"
       end
       hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.kick_out_tip, data)
     else
@@ -1038,16 +1058,23 @@ local function on_world_temp_close(args)
         data.text = "Station_Close_Tips2"
       elseif args.Reason == player_visit_module.world_temp_close_visit_reason.npc_affair then
         data.text = "Feast_TempClose_GuestTips"
+      elseif args.Reason == player_visit_module.world_temp_close_visit_reason.npc_visit then
+        data.text = "Feast_RefuseEnter_GuestTips"
       end
       hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.kick_out_tip, data)
     end
   elseif player_module:is_local_player_scene_owner() then
     lua_event_module:send_event(lua_event_module.event_type.on_world_temp_close_count_down)
   end
-end
-
-local function on_archpor_drop_group_change(group_id)
-  local extra_data = {group_id = group_id}
+  if (player_module:is_local_player_scene_owner() or level_module:is_cur_public_scene()) and args.Reason == player_visit_module.world_temp_close_visit_reason.close_visit_permission then
+    CsCoroutineManagerUtil.Invoke(args.KickoutCountdown + 2, function()
+      local current_reason = CsPlayerVisitModuleUtil.GetWorldTempCloseVisitReason()
+      if current_reason ~= player_visit_module.world_temp_close_visit_reason.close_visit_permission then
+        return
+      end
+      CsPlayerVisitModuleUtil.WorldTempCloseVisitReq(player_visit_module.world_temp_close_visit_reason.close_visit_permission, true)
+    end)
+  end
 end
 
 local function on_lua_show_get_luka_cs(reward_cfg)
@@ -1061,7 +1088,14 @@ local function on_lua_open_insect_fight_page(insect_content)
     local entity = EntityUtil.get_entity(insect_content.guid)
     CsGameplayUtilitiesCameraUtil.PushStateAndSetTargetByEntity("NpcInsectFightBag", entity, entity)
   end
-  UIManagerInstance:open("UI/InsectFight/InsectFightMainPage", insect_content)
+  back_bag_module:open_packet_page({
+    back_bag_module.bag_show_type.insect_fight,
+    nil,
+    insect_content.interactionID,
+    insect_content.onPlayerSelectedInsect,
+    insect_content.onInsectFightBegin,
+    insect_content.onLeaveInsectFight
+  })
 end
 
 local function on_lua_open_insect_fight_win_tips(args)
@@ -1129,13 +1163,15 @@ local function open_blueprint_upgrade_page(args)
 end
 
 local function show_share_photo_preview(args)
-  if args and args.Count and args.Count > 0 then
-    for i = 0, args.Count - 1 do
-      local photo = args[i]
-      CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.receive_photo, "receive_photo", {
-        file_key = photo.tempCloudFileKey or ""
-      })
-    end
+  if args == nil or args.Count == nil or args.Count <= 0 then
+    UIUtil.show_tips_by_text_id("Photo_Share_Receive_Empty_Tips")
+    return
+  end
+  for i = 0, args.Count - 1 do
+    local photo = args[i]
+    CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.receive_photo, "receive_photo", {
+      file_key = photo.tempCloudFileKey or ""
+    })
   end
   photo_module:open_photo_share_dialog(args)
 end
@@ -1211,6 +1247,11 @@ local function close_dialogue_filter_gemstone_special()
 end
 
 local function show_common_transition_in(args)
+  local page = UIManagerInstance:is_show("UI/VX/CommonTransitionPage_1")
+  if page ~= nil then
+    page:play_in_anim()
+    return
+  end
   UIManagerInstance:open("UI/VX/CommonTransitionPage_1", "in")
 end
 
@@ -1308,25 +1349,6 @@ end
 
 local function on_pre_load_ui(args)
   UIManagerInstance:pre_open(args)
-end
-
-local function show_jelly_collision_limit_confirm_popup(callback)
-  local popup = UIUtil.get_confirm_popup()
-  popup:set_texts(UIUtil.get_text_by_id("MagicDrink_Jelly_Confirm"), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), nil)
-  popup:set_callbacks(function()
-    if callback ~= nil then
-      callback(true)
-    end
-  end, function()
-    if callback ~= nil then
-      callback(false)
-    end
-  end, function()
-    if callback ~= nil then
-      callback(false)
-    end
-  end)
-  popup:show()
 end
 
 local function open_npc_breathing_care_page(context)
@@ -1435,8 +1457,6 @@ local function bridge_open_event()
   register_event(EventID.OnControllerChange, on_controller_change)
   register_event(EventID.luaShowMallDialog, open_mall_dialog_page)
   register_event(EventID.LuaOpenGalleryEditPage, open_gallery_edit_page)
-  register_event(EventID.LuaOpenWanXiangHandbookPage, open_wanxiang_handbook_page)
-  register_event(EventID.LuaOpenIdentifyPage, open_identify_page)
   register_event(EventID.ShowTVShopping, open_tv_shopping_page)
   register_event(EventID.ShowNewTVShopping, open_tv_shopping_new_page)
   register_event(EventID.ShowCarModifyNewPage, open_4s_page)
@@ -1458,7 +1478,6 @@ local function bridge_open_event()
   register_event(EventID.LuaOpenNpcInviteSuccessTipsPage, open_npc_invite_success_tips_page)
   register_event(EventID.LuaOpenSelectInvitationReasonPage, open_select_invitation_reason_page)
   register_event(EventID.LuaOpenNpcSettleSelectPage, open_npc_settle_select_page)
-  register_event(EventID.LuaOpenGalleryAchievementPanel, open_gallery_achievement_panel_ui)
   register_event(EventID.LuaOpenFunctionBuildingHUDPage, open_function_building_hud_page)
   register_event(EventID.LuaOpenFunctionBuildingFreeEditPage, open_function_building_free_edit_page)
   register_event(EventID.LuaOpenFunctionBuildingCustomerPage, open_function_building_customer_page)
@@ -1472,11 +1491,12 @@ local function bridge_open_event()
   register_event(EventID.LuaOpenMiTaiAppPage, open_mitai_app_page)
   register_event(EventID.LuaOpenPlanetTreeLevelUpPopDialog, open_planet_tree_level_up_dialog)
   register_event(EventID.LuaOpenStarExploreParePage, open_star_explore_prepare_page)
+  register_event(EventID.OnStarLayerMapUnlock, open_star_explore_teleportation_page_on_map_unlock)
   register_event(EventID.LuaOpenOrHideEmptyMainPage, open_or_hide_empty_main_page)
   register_event(EventID.LuaOpenOrHideEmptyPage, open_or_hide_empty_page)
+  register_event(EventID.LuaOpenOrHideFreeLookEmptyPage, open_or_hide_free_look_empty_page)
   register_event(EventID.GalleryTankIDToOpenBoard, open_gallery_board_page)
   register_event(EventID.LuaOpenCoffeeRpPage, open_coffee_rp_page)
-  register_event(EventID.LuaOpenEcologyDonation, open_function_ecology_donation_page)
   register_event(EventID.LuaOpenPhotoShowPage, open_photo_show_page)
   register_event(EventID.LuaOpenGMBarGraphPage, show_gm_bar_graph_page)
   register_event(EventID.LuaOpenSocialConfirmDialog, show_social_confirm_dialog)
@@ -1492,6 +1512,8 @@ local function bridge_open_event()
   register_event(EventID.LuaClosePlayerIntimacyLoadingPage, close_player_intimacy_loading_page)
   register_event(EventID.LuaOpenPlayerIntimacyStarSelectDialog, open_player_intimacy_star_select_dialog)
   register_event(EventID.LuaClosePlayerIntimacyStarSelectDialog, close_player_intimacy_star_select_dialog)
+  register_event(EventID.LuaOpenBestFriendBoatingEntrancePage, open_best_friend_boating_entrance_page)
+  register_event(EventID.LuaCloseBestFriendBoatingEntrancePage, close_best_friend_boating_entrance_page)
   register_event(EventID.LuaOpenStarFriendPage, open_star_friend_Page)
   register_event(EventID.LuaOpenBlueprintAreaSelectPage, open_blueprint_area_select_page)
   register_event(EventID.LuaOpenBlueprintAreaChangePage, open_blueprint_area_change_page)
@@ -1503,9 +1525,9 @@ local function bridge_open_event()
   register_event(EventID.LuaOpenInstrumentPlayPage, open_instrument_play_page)
   register_event(EventID.LuaCloseInstrumentPlayPage, close_instrument_play_page)
   register_event(EventID.Performance.LuaTalkingBoardPageOpen, open_talking_board_page)
-  register_event(EventID.LuaOpenAIAssistantPage, open_ai_assistant_page)
   register_event(EventID.LuaOpenPlantPlotPage, open_plant_plot_page)
   register_event(EventID.SceneActivity.LuaOpenGalacticBazaarDancingPage, open_galactic_bazaar_dancing_page)
+  register_event(EventID.SceneActivity.LuaEnsureGalacticBazaarDancingPage, ensure_galactic_bazaar_dancing_page)
   register_event(EventID.SceneActivity.LuaCloseGalacticBazaarDancingPage, close_galactic_bazaar_dancing_page)
   register_event(EventID.SceneActivity.LuaOpenGalacticBazaarDanceFinishedPage, open_galactic_bazaar_dance_finished_page)
   register_event(EventID.SceneActivity.LuaOpenGalacticBazaarDanceSettlementPage, open_galactic_bazaar_dance_settlement_page)
@@ -1530,7 +1552,6 @@ local function bridge_open_event()
   register_event(EventID.LuaCloseNpcTransactionPage, on_close_npc_transaction_page)
   register_event(EventID.LuaOpenNpcMiniGameMainPage, on_open_npc_minigame_main_page)
   register_event(EventID.LuaCloseNpcMiniGameMainPage, on_close_npc_minigame_main_page)
-  register_event(EventID.OnArchporDropGroupChanged, on_archpor_drop_group_change)
   register_event(EventID.LuaShowGetLukaCs, on_lua_show_get_luka_cs)
   register_event(EventID.LuaOpenInsectFightPage, on_lua_open_insect_fight_page)
   register_event(EventID.LuaOpenInsectFightWinHint, on_lua_open_insect_fight_win_tips)
@@ -1561,13 +1582,12 @@ local function bridge_open_event()
   register_event(EventID.LuaOpenRewardDialog, on_open_reward_dialog)
   register_event(EventID.NpcFeastEventDone, on_dine_together_done)
   register_event(EventID.LuaPreloadUI, on_pre_load_ui)
-  register_event(EventID.LuaShowJellyCollisionLimitConfirmPopup, show_jelly_collision_limit_confirm_popup)
   register_event(EventID.LuaOpenNpcBreathingCarePage, open_npc_breathing_care_page)
   register_event(EventID.SellSignBoardBanned, on_sell_sign_board_banned)
   register_event(EventID.LuaCloseSpringFestivalBarteringDialog, close_spring_festival_bartering_dialog)
   register_event(EventID.LuaPlayerIntimacyEndCutScene, open_bestie_connected_dialog)
-  register_event(EventID.LuaShowPage, open_page)
   if ApplicationUtil.IsEnableGM() then
+    register_event(EventID.LuaShowPage, open_page)
     InputManagerIns:add_global_action(ActionType.Act.OpenGM, open_GM_page)
   end
 end
@@ -1576,12 +1596,21 @@ local function bridge_close_event()
   for k, v in pairs(events) do
     unregister_event(k, v)
   end
+  CS.miHoYo.HYG.UI.InputFieldEx.OnOverLimit = nil
+end
+
+local function on_input_over_limit(text_id)
+  UIUtil.show_tips_by_text_id(text_id)
 end
 
 function main()
+  CsLogUtil.enableLogInfo = false
+  CsLogUtil.enableLogWarning = false
+  CsLogUtil.enableLogError = false
   math.randomseed(DateTime.Now.Ticks)
   require("LuaModule/LuaModuleMgr")
   bridge_open_event()
+  CS.miHoYo.HYG.UI.InputFieldEx.OnOverLimit = on_input_over_limit
   require("Common/EditorHotReloadEnhance").try_auto_enable()
 end
 
@@ -1622,21 +1651,69 @@ function init_gm()
   end
 end
 
+local profile_update = ApplicationUtil.IsEnableGM()
+if profile_update then
+  lua_update_samplers = {}
+  
+  function lua_begin_sample(name)
+    local sampler = lua_update_samplers[name]
+    if sampler == nil then
+      sampler = CS.UnityEngine.Profiling.CustomSampler.Create(name)
+      lua_update_samplers[name] = sampler
+    end
+    sampler:Begin()
+  end
+  
+  function lua_end_sample(name)
+    lua_update_samplers[name]:End()
+  end
+end
+
 function update(deltaTime)
   if UIManagerInstance then
+    if profile_update then
+      lua_begin_sample("Lua.Update.UIManager")
+    end
     UIManagerInstance:update(deltaTime)
+    if profile_update then
+      lua_end_sample("Lua.Update.UIManager")
+    end
   end
   if InputManagerIns then
+    if profile_update then
+      lua_begin_sample("Lua.Update.InputManager")
+    end
     InputManagerIns:update(deltaTime)
+    if profile_update then
+      lua_end_sample("Lua.Update.InputManager")
+    end
   end
   if UIIdleDetectManagerIns then
+    if profile_update then
+      lua_begin_sample("Lua.Update.UIIdleDetect")
+    end
     UIIdleDetectManagerIns:update(deltaTime)
+    if profile_update then
+      lua_end_sample("Lua.Update.UIIdleDetect")
+    end
   end
   if CoolDownManagerIns then
+    if profile_update then
+      lua_begin_sample("Lua.Update.CoolDown")
+    end
     CoolDownManagerIns:update(deltaTime)
+    if profile_update then
+      lua_end_sample("Lua.Update.CoolDown")
+    end
   end
   if ModelPreviewManagerIns then
+    if profile_update then
+      lua_begin_sample("Lua.Update.ModelPreview")
+    end
     ModelPreviewManagerIns:update(deltaTime)
+    if profile_update then
+      lua_end_sample("Lua.Update.ModelPreview")
+    end
   end
 end
 
@@ -1704,7 +1781,6 @@ end
 function clear_on_back_home(callback)
   Logger.Log("lua clear on back home")
   UIManagerInstance:clear_on_back_home(function()
-    GMPro = nil
     InputManagerIns:clear()
     UIIdleDetectManagerIns:clear_on_back_home()
     LocalDataUtil.init()
@@ -1747,6 +1823,10 @@ end
 
 function clear_on_relogin(callback)
   clear_preview_scene_on_relogin()
+  local loading_page = UIManagerInstance:is_show("UI/Loading/LoadingPage")
+  if loading_page ~= nil then
+    loading_page:on_clear_ui_on_relogin()
+  end
   UIManagerInstance:clear_on_relogin(function()
     init_gm()
     if callback then
@@ -1763,6 +1843,17 @@ function input_dispatch(snapshot)
   if InputManagerIns then
     InputManagerIns:dispatch_input_event(snapshot)
   end
+end
+
+function is_main_page_ready()
+  if UIManagerInstance == nil then
+    return true
+  end
+  local main_page = UIManagerInstance:is_show("UI/MainPage/MainPage")
+  if main_page == nil then
+    return true
+  end
+  return main_page:is_all_panels_ready()
 end
 
 function is_page_showing(page_path, panel_path, check_animation)

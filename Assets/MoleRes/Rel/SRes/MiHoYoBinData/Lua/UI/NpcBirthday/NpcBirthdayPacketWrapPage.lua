@@ -14,6 +14,7 @@ function M:init()
   self.config.type = EUIType.Page
   self.bag_show_type = back_bag_module.bag_show_type.gift
   self._paper_guid = 0
+  self._paper_cfg_id = WRAP_PAPER_ITEM_ID
   self._paper_last_count = 1
   self._is_in_req = false
   self._is_close = false
@@ -36,8 +37,11 @@ function M:on_open()
   base.on_open(self)
   local extra_data = self:get_extra_data()
   self._paper_guid = extra_data and extra_data.paper_guid or 0
+  local paper_item = self._paper_guid ~= 0 and CsPacketModuleUtil.GetItemByGUIDForLua(self._paper_guid) or nil
+  self._paper_cfg_id = not is_null(paper_item) and paper_item.ConFigID or WRAP_PAPER_ITEM_ID
   UIUtil.set_text(self._txt_pack_num, WRAP_PAPER_COST)
-  item_module:set_item_icon(self._img_pack_icon, WRAP_PAPER_ITEM_ID, nil, nil, self:get_load_proxy())
+  item_module:set_item_icon(self._img_pack_icon, self._paper_cfg_id or WRAP_PAPER_ITEM_ID, nil, nil, self:get_load_proxy())
+  self:_refresh_wrap_paper_num()
 end
 
 function M:check_3c_validate()
@@ -136,6 +140,7 @@ function M:_on_pack_gift_box_rsp(retcode, result_item_guid)
   if retcode ~= 0 then
     self._paper_guid = 0
     UIUtil.show_tips_by_text_id("NpcBirthday_WrapPage_WrapFail")
+    self:_refresh_wrap_paper_num()
     return
   end
   self:_show_get_gift_box_dialog(result_item_guid)
@@ -145,10 +150,11 @@ function M:_on_pack_gift_box_rsp(retcode, result_item_guid)
   if (self._paper_last_count or 1) <= 1 then
     self:_try_acquire_next_paper()
   end
+  self:_refresh_wrap_paper_num()
 end
 
 function M:_try_acquire_next_paper()
-  local papers = list_to_table(CsPacketModuleUtil.GetItemsByCfgIdForLua(WRAP_PAPER_ITEM_ID))
+  local papers = list_to_table(CsPacketModuleUtil.GetItemsByCfgIdForLua(self._paper_cfg_id or WRAP_PAPER_ITEM_ID))
   for _, paper in ipairs(papers) do
     if paper.GUID ~= self._paper_guid then
       self._paper_guid = paper.GUID
@@ -157,6 +163,18 @@ function M:_try_acquire_next_paper()
   end
   self._paper_guid = 0
   return false
+end
+
+function M:_refresh_wrap_paper_num()
+  if is_null(self._txt_wrap_paper_num) then
+    return
+  end
+  local papers = list_to_table(CsPacketModuleUtil.GetItemsByCfgIdForLua(self._paper_cfg_id or WRAP_PAPER_ITEM_ID))
+  local total_num = 0
+  for _, paper in ipairs(papers) do
+    total_num = total_num + (paper.Count or 0)
+  end
+  UIUtil.set_text_by_id(self._txt_wrap_paper_num, "NpcBirthday_WrapPage_PaperNumber", total_num)
 end
 
 function M:_show_get_gift_box_dialog(result_item_guid)

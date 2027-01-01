@@ -6,6 +6,7 @@ function M:init()
   base.init(self)
   self.config.prefab_path = page_path
   self.config.type = EUIType.Info
+  self._is_playing_out = false
 end
 
 function M:on_create()
@@ -14,6 +15,14 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self:play_in_anim()
+end
+
+function M:play_in_anim()
+  if is_null(self._anim_helper) then
+    return
+  end
+  self._is_playing_out = false
   self._anim_helper:SetTriggerWithCallback("in", nil, false)
   EventCenter.Broadcast(EventID.LuaSetTransitionLoadingState, true)
 end
@@ -34,6 +43,10 @@ function M:register_events()
 end
 
 function M:_play_out_anim()
+  if self._is_playing_out then
+    return
+  end
+  self._is_playing_out = true
   self._anim_helper:SetAnimatorSpeed(1)
   self._anim_helper:SetTriggerWithCallback("out", function()
     EventCenter.Broadcast(EventID.LuaSetTransitionLoadingState, false)

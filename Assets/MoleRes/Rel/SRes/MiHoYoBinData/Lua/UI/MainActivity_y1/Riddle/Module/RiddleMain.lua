@@ -6,6 +6,8 @@ function riddle_module:add_event()
   self._events = {}
   self._events[EventID.LuaRiddleAnswerBubbleUpdate] = pack(self, riddle_module._on_answer_bubble_update)
   self._events[EventID.LuaRiddleCheckDailyRefreshAbort] = pack(self, riddle_module._on_check_daily_refresh_abort)
+  self._events[EventID.RemoteSaveDataAllUpdate] = pack(self, riddle_module.sync_lantern_save)
+  self._events[EventID.OnRiddleActivityInfoChange] = pack(self, riddle_module.sync_lantern_save)
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
   end
@@ -49,6 +51,31 @@ function riddle_module:_on_check_daily_refresh_abort()
     return
   end
   EventCenter.Broadcast(EventID.LuaRiddleConfirmAnswerSessionAbort)
+end
+
+function riddle_module:sync_lantern_save()
+  if not RemoteSaveUtil.is_ready() then
+    return
+  end
+  local remain = self:get_server_remain_lantern_count()
+  if remain == nil then
+    if self:is_lantern_save_today() or not self:is_activity_running() then
+      return
+    end
+    remain = self:get_max_daily_lantern_count()
+  end
+  self:_write_lantern_save(remain)
+end
+
+function riddle_module:_write_lantern_save(remain)
+  remain = math.max(0, math.min(math.floor(remain), 254))
+  RemoteSaveUtil.set(RemoteSaveID.riddle_lantern_day, self:get_lantern_save_day_code())
+  RemoteSaveUtil.set(RemoteSaveID.riddle_lantern_remain, remain + 1)
+end
+
+function riddle_module:sync_and_get_remain_lantern_count()
+  self:sync_lantern_save()
+  return self:get_remain_lantern_count()
 end
 
 function riddle_module:request_activity_info_if_needed(event_id)

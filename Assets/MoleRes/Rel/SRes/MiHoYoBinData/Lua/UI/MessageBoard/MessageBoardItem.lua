@@ -49,7 +49,8 @@ function M:set_data(index, msg_data, on_click)
   self._index = index
   self:_set_red_point()
   UIUtil.set_text(self._txt_name, self._data.PlayerNickname)
-  UIUtil.set_text(self._txt_time, os.date("%Y/%m/%d", self._data.Timestamp))
+  local date_time = TimeUtil.ChangeServerUtcTimeToServerLocalTime(self._data.Timestamp)
+  UIUtil.set_text(self._txt_time, TextMapFormatUtil.FormatDateYMD(date_time))
   UIUtil.set_text(self._txt_msg, self._data.Content)
   local head_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), self._data.AvatarId)
   if head_cfg then

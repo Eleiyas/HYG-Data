@@ -48,18 +48,15 @@ function M:_refresh_graphics_config_entry(setting_entry)
   end
   local show_name = setting_entry.descTextMapContent
   local go_name = show_name
-  local has_value, cur_value = CsSettingManagerUtil.GetEntryData(setting_entry.entryType)
-  if not has_value then
-    local defaultVal = setting_entry.displayData.defaultValue
-    if defaultVal then
-      cur_value = defaultVal.value
-    end
-  end
   local display_type = setting_entry.displayData:GetDisplayType()
   if EEntryDisplay.Slider == display_type then
+    local cur_value = self._graphics_setting_data:GetEffectiveDisplayValue(setting_entry.entryType)
     local slider_go = self:_refresh_slider_item(self._content_trans, go_name, show_name, cur_value, setting_entry.displayData.min.value, setting_entry.displayData.max.value, setting_entry.displayData.interval.value, function(in_value)
-      self:_apply_setting_entry(setting_entry, in_value)
-    end)
+      self:_on_graphics_slider_changed(in_value, setting_entry)
+    end, setting_entry.displayData.showFormat.value, setting_entry:CanEnable())
+    if not is_null(slider_go) then
+      self._setting_entry_items[setting_entry.entryType] = slider_go
+    end
     self:_bind_setting_detail_button(slider_go, setting_entry)
   elseif EEntryDisplay.DropDown == display_type then
     self:_refresh_drop_down_entry(self._content_trans, go_name, show_name, setting_entry)
@@ -75,7 +72,7 @@ function M:_refresh_drop_down_entry(parent_trans, go_name, show_name, entry_data
   local availableOptions = entry_data.displayData.availableOptions
   local available_options_length = availableOptions.Count
   local cur_index = 0
-  local curGrade = self._graphics_setting_data:GetEntryGrade(entry_data.entryType)
+  local curGrade = self._graphics_setting_data:GetEffectiveDisplayValueInt(entry_data.entryType)
   if available_options_length < curGrade + 1 then
     cur_index = available_options_length - 1
   else
@@ -92,7 +89,10 @@ function M:_refresh_drop_down_entry(parent_trans, go_name, show_name, entry_data
   end
   
   local item_type = self.e_item_type.drop_down
-  local drop_down_go = self:_refresh_drop_down_item(parent_trans, item_type, go_name, show_name, drop_down_options, cur_index, call_back_pack)
+  local drop_down_go = self:_refresh_drop_down_item(parent_trans, item_type, go_name, show_name, drop_down_options, cur_index, call_back_pack, nil, entry_data:CanEnable())
+  if not is_null(drop_down_go) then
+    self._setting_entry_items[entry_data.entryType] = drop_down_go
+  end
   self:_bind_setting_detail_button(drop_down_go, entry_data)
 end
 
@@ -108,19 +108,43 @@ function M:_refresh_switch_entry(parent_trans, go_name, show_name, entry_data)
     end
   end
   
-  local is_on = self._graphics_setting_data:GetEntryGrade(entry_data.entryType) > 0
-  local switch_go = self:_refresh_switch_item(parent_trans, go_name, show_name, is_on, call_back_pack)
+  local is_on = self._graphics_setting_data:GetEffectiveDisplayValueInt(entry_data.entryType) > 0
+  local switch_go = self:_refresh_switch_item(parent_trans, go_name, show_name, is_on, call_back_pack, nil, entry_data:CanEnable())
+  if not is_null(switch_go) then
+    self._setting_entry_items[entry_data.entryType] = switch_go
+  end
   self:_bind_setting_detail_button(switch_go, entry_data)
 end
 
 function M:_on_graphics_entry_changed(index, entry_data)
+  if is_null(entry_data) or not entry_data:CanEnable() then
+    return
+  end
   local graphics_module = CsSettingManagerUtil.graphics
   if is_null(graphics_module) then
     return
   end
   graphics_module:ChangeEntryGrade(entry_data.entryType, index)
-  graphics_module:ApplySettings()
+  if entry_data.entryType == ESettingEntryType.RenderResolution or entry_data.entryType == ESettingEntryType.FullScreen then
+    entry_data:Apply(index)
+  else
+    graphics_module:ApplySettings()
+  end
+  self:_mark_quality_setting_dirty(entry_data.entryType)
   self:_refresh_graphics_settings()
+end
+
+function M:_on_graphics_slider_changed(value, entry_data)
+  if is_null(entry_data) or not entry_data:CanEnable() then
+    return
+  end
+  local graphics_module = CsSettingManagerUtil.graphics
+  if is_null(graphics_module) then
+    return
+  end
+  graphics_module:ChangeEntryGrade(entry_data.entryType, value)
+  entry_data:Apply(value)
+  self:_mark_quality_setting_dirty(entry_data.entryType)
 end
 
 return M

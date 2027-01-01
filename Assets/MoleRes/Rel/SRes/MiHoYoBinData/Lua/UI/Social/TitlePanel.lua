@@ -7,6 +7,19 @@ local title_display_order = {
   after = 1,
   independent = 2
 }
+local UNEQUIP_TITLE_ID = 0
+local UNEQUIP_TEXT_ID = "PLAYER_TITLE_CANCLE"
+
+local function make_unequip_title_cfg(display_order)
+  return {
+    titleid = UNEQUIP_TITLE_ID,
+    displayorder = display_order,
+    displaygroup = 0,
+    playertitlename = UIUtil.get_text_by_id(UNEQUIP_TEXT_ID) or "",
+    playertitledes = "",
+    is_unequip = true
+  }
+end
 
 local function to_title_id(id)
   return tonumber(id) or 0
@@ -127,6 +140,7 @@ end
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.onGenderPreferenceChange, pack(self, M._on_gender_preference_changed))
+  self:add_evt_listener(EventID.LuaOnPlayerTitleChange, pack(self, M._sync_equipped_visuals))
 end
 
 function M:bind_input_action()
@@ -183,7 +197,7 @@ function M:bind_input_action()
         self:_commit_independent_visual_selection()
       end
       local use_independent_title = self._is_independent_tab and self._independent_title_id > 0
-      if self._is_independent_tab and not use_independent_title then
+      if use_independent_title and social_module.unlock_title_ids and not social_module.unlock_title_ids[self._independent_title_id] then
         return
       end
       local has_pre_title = 0 < self._pre_title_id
@@ -193,36 +207,17 @@ function M:bind_input_action()
         UIUtil.show_tips_by_text_id(tip_id)
         return
       end
-      local send_pre = use_independent_title and self._independent_title_id or self._pre_title_id
-      local send_after = use_independent_title and 0 or self._after_title_id
-      if send_pre <= 0 and send_after <= 0 then
-        return
-      end
+      local send_pre = self._is_independent_tab and self._independent_title_id or self._pre_title_id
+      local send_after = self._is_independent_tab and 0 or self._after_title_id
       local cur_title_id_list = list_to_table(CsSocialModuleUtil.CurTitleIdList)
       local cur_pre_title_id = tonumber(cur_title_id_list[1]) or 0
       local cur_after_title_id = tonumber(cur_title_id_list[2]) or 0
       if cur_pre_title_id == send_pre and cur_after_title_id == send_after then
+        UIUtil.show_tips_by_text_id("PLAYER_TITLE_NOT_CHANGE")
         return
       end
-      local send_group = use_independent_title and 0 or self._display_group
+      local send_group = (self._is_independent_tab or send_after <= 0) and 0 or tonumber(self._display_group) or 0
       CsSocialModuleUtil.PlayerUpdateCurrentTitleReq(send_pre, send_after, send_group)
-      if use_independent_title then
-        local independent_cfg = self:_get_title_cfg(self._independent_title_id)
-        social_module.pre_title = independent_cfg and social_module:resolve_title_text(independent_cfg.playertitlename, independent_cfg.titleid) or ""
-        social_module.after_title = ""
-        self._equipped_independent_title_id = self._independent_title_id
-        self._equipped_pre_title_id = 0
-        self._equipped_after_title_id = 0
-      else
-        social_module.pre_title = self._pre_title
-        social_module.after_title = self._after_title
-        self._equipped_independent_title_id = 0
-        self._equipped_pre_title_id = self._pre_title_id
-        self._equipped_after_title_id = self._after_title_id
-      end
-      self:_sync_equipped_visuals()
-      UIUtil.show_tips_by_text_id("PLAYER_TITLE_SUCCESS")
-      lua_event_module:send_event(lua_event_module.event_type.on_player_title_change)
       self:change_state(EUIState.Hide)
     end)
   end
@@ -325,12 +320,8 @@ function M:_refresh_tile_id()
   self._equipped_pre_title_id = self._pre_title_id
   self._equipped_after_title_id = self._after_title_id
   self:_apply_title_preview_texts()
-  if self._independent_title_id <= 0 then
-    social_module.pre_title = self._pre_title
-    social_module.after_title = self._after_title
-    if self._txt_title_info then
-      UIUtil.set_text(self._txt_title_info, "")
-    end
+  if self._independent_title_id <= 0 and self._txt_title_info then
+    UIUtil.set_text(self._txt_title_info, "")
   end
 end
 
@@ -349,6 +340,7 @@ end
 
 function M:_refresh(index)
   self:_refresh_item()
+  self:_set_item(make_unequip_title_cfg(index))
   self._cur_titles = social_module.player_titles[index] or {}
   for _, title in pairs(self._cur_titles) do
     self:_set_item(title)
@@ -356,6 +348,11 @@ function M:_refresh(index)
   self:_sync_combine_item_toggles()
   self:_sync_equipped_visuals()
   self:_apply_title_preview_texts()
+  if self._txt_title_info then
+    local title_id = index == title_display_order.pre and self._pre_title_id or self._after_title_id
+    local title = social_module.in_group_title_cfgs[title_id] or self:_get_title_cfg(title_id)
+    UIUtil.set_text(self._txt_title_info, title and title.playertitledes or "")
+  end
   CsCoroutineManagerUtil.InvokeNextFrame(function()
     if is_null(self) or is_null(self.trans) then
       return
@@ -380,7 +377,16 @@ function M:_set_item(title)
       return
     end
     if is_on then
-      if title.displaygroup > 0 then
+      if title.is_unequip then
+        self._independent_title_id = 0
+        self._pre_title_id = 0
+        self._after_title_id = 0
+        self._display_group = 0
+        self:_clear_title_preview()
+        self:_sync_combine_item_toggles()
+        return
+      end
+      if 0 < title.displaygroup then
         local group_id = to_title_id(title.displaygroup)
         local selected_title_id = self:_get_group_selected_title_id(group_id)
         local selected_title_cfg = social_module.in_group_title_cfgs[selected_title_id]
@@ -424,6 +430,7 @@ function M:_refresh_independent()
   for _, item in pairs(self._independent_item_list) do
     item:set_active(false)
   end
+  self:_set_independent_item(make_unequip_title_cfg(title_display_order.independent))
   local independent_titles = social_module.player_titles[title_display_order.independent] or {}
   for _, title in ipairs(independent_titles) do
     self:_set_independent_item(title)
@@ -459,8 +466,8 @@ function M:_sync_independent_item_toggles()
   for _, item in pairs(self._independent_item_list) do
     if not_null(item) and item.get_title_cfg then
       local title = item:get_title_cfg()
-      local title_id = title and to_title_id(title.titleid) or 0
-      local should_select = 0 < title_id and title_id == equipped_id and (social_module.unlock_title_ids[title.titleid] or social_module.unlock_title_ids[title_id])
+      local title_id = title and to_title_id(title.titleid) or -1
+      local should_select = title ~= nil and title_id == equipped_id
       item:set_selected(should_select, false)
     end
   end
@@ -471,37 +478,45 @@ end
 function M:_apply_independent_title(title)
   self._is_independent_tab = true
   self._independent_title_id = to_title_id(title.titleid)
+  if title.is_unequip then
+    self._pre_title_id = 0
+    self._after_title_id = 0
+    self._display_group = 0
+    self:_clear_title_preview()
+    return
+  end
   if self._txt_title_info then
-    UIUtil.set_text(self._txt_title_info, title.playertitledes)
+    UIUtil.set_text(self._txt_title_info, title.playertitledes or "")
   end
   self:_apply_title_preview_texts()
 end
 
-function M:_commit_independent_visual_selection()
-  if self._independent_title_id > 0 then
-    local title = self:_get_title_cfg(self._independent_title_id)
-    if title then
-      if self._txt_title_info then
-        UIUtil.set_text(self._txt_title_info, title.playertitledes)
-      end
-      self:_apply_title_preview_texts()
-    end
-    return
-  end
-  for _, item in pairs(self._independent_item_list) do
-    if not_null(item) and item.trans and item.trans.gameObject.activeSelf then
-      local tog = item._toggle
-      if tog and tog.isOn then
-        local title = item:get_title_cfg()
-        if title then
-          self:_apply_independent_title(title)
-          return
-        end
-      end
-    end
-  end
+function M:_clear_title_preview()
+  self._raw_pre_title = ""
+  self._raw_after_title = ""
+  self._pre_title = ""
+  self._after_title = ""
+  UIUtil.set_text(self._txt_pre, "")
+  UIUtil.set_text(self._txt_after, "")
   if self._txt_title_info then
     UIUtil.set_text(self._txt_title_info, "")
+  end
+end
+
+function M:_commit_independent_visual_selection()
+  if self._independent_title_id <= 0 then
+    if self._txt_title_info then
+      UIUtil.set_text(self._txt_title_info, "")
+    end
+    self:_apply_title_preview_texts()
+    return
+  end
+  local title = self:_get_title_cfg(self._independent_title_id)
+  if title then
+    if self._txt_title_info then
+      UIUtil.set_text(self._txt_title_info, title.playertitledes)
+    end
+    self:_apply_title_preview_texts()
   end
 end
 
@@ -514,13 +529,9 @@ function M:_on_independent_title_toggle(item, is_on)
     return
   end
   local title_id = to_title_id(title.titleid)
-  if social_module.unlock_title_ids and not social_module.unlock_title_ids[title_id] then
-    self:_sync_independent_item_toggles()
-    return
-  end
   if is_on then
     self:_apply_independent_title(title)
-    if red_point_module:is_recorded_with_id(red_point_module.red_point_type.player_title, title.titleid) then
+    if not title.is_unequip and red_point_module:is_recorded_with_id(red_point_module.red_point_type.player_title, title.titleid) then
       red_point_module:delete_record_with_id(red_point_module.red_point_type.player_title, title.titleid)
       item:clear_red_point()
     end
@@ -539,6 +550,9 @@ function M:_is_combine_item_selected(title)
   if self._is_independent_tab or not title then
     return false
   end
+  if title.is_unequip then
+    return self._pre_title_id <= 0 and 0 >= self._after_title_id
+  end
   if title.displayorder == 0 then
     return title.titleid == self._pre_title_id
   end
@@ -553,11 +567,14 @@ function M:_is_combine_item_selected(title)
 end
 
 function M:_is_title_equipped(title)
-  if not title then
+  if not title or title.is_unequip then
     return false
   end
   local title_id = to_title_id(title.titleid)
-  if self._equipped_independent_title_id > 0 then
+  if title_id <= 0 then
+    return false
+  end
+  if 0 < self._equipped_independent_title_id then
     return title_id == self._equipped_independent_title_id
   end
   if tonumber(title.displayorder) == title_display_order.pre then
@@ -574,6 +591,22 @@ function M:_is_title_equipped(title)
 end
 
 function M:_sync_equipped_visuals()
+  local title_ids = list_to_table(CsSocialModuleUtil.CurTitleIdList)
+  local pre_id = to_title_id(title_ids[1])
+  local after_id = to_title_id(title_ids[2])
+  local independent_id = 0
+  for _, title_id in ipairs(title_ids) do
+    local title_cfg = self:_get_title_cfg(title_id)
+    if title_cfg and tonumber(title_cfg.displayorder) == title_display_order.independent then
+      independent_id = to_title_id(title_cfg.titleid)
+      break
+    end
+  end
+  local is_independent = 0 < independent_id
+  local unlock_ids = social_module.unlock_title_ids or {}
+  self._equipped_independent_title_id = unlock_ids[independent_id] == true and independent_id or 0
+  self._equipped_pre_title_id = is_independent and 0 or pre_id
+  self._equipped_after_title_id = is_independent and 0 or after_id
   for _, item in pairs(self._item_list) do
     if not_null(item) and item.set_equipped then
       item:set_equipped(self:_is_title_equipped(item._cur_cfg))

@@ -24,6 +24,16 @@ function M:on_disable()
   self:_clear_sprite()
 end
 
+function M:on_close()
+  base.on_close(self)
+  local data = self._extra_data
+  if data and data.close_cb then
+    local close_cb = data.close_cb
+    data.close_cb = nil
+    close_cb()
+  end
+end
+
 function M:bind_input_action()
   base.bind_input_action(self)
   self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)

@@ -159,6 +159,10 @@ function M:on_enable()
   if select_uid then
     self:_select_friend_by_id(select_uid)
   end
+  if sub_view_type == social_module.open_sub_view_type.bestie_space and social_module:try_block_bestie_with_tip() then
+    sub_view_type = social_module.open_sub_view_type.none
+    extra_data.sub_view_type = social_module.open_sub_view_type.none
+  end
   if sub_view_type == social_module.open_sub_view_type.bestie_space then
     if self._mainpanel then
       self._mainpanel.alpha = 0
@@ -358,7 +362,11 @@ function M:register_events()
       return
     end
     if self._cur_tog_type == tog_type.friend and self._cur_panel then
-      self._cur_panel:refresh_list_view()
+      if self:_is_active_chat_panel() then
+        self._friend_chat_panel:refresh_list_view()
+      else
+        self._cur_panel:refresh_list_view()
+      end
     end
   end)
   self:add_lua_listener(lua_event_module.event_type.on_friend_request_infos_update, function()
@@ -474,6 +482,10 @@ end
 
 function M:on_before_close()
   base.on_before_close(self)
+  self._is_closing = true
+  self:_cancel_bestie_orbit_wait(false)
+  self:_force_exit_bestie_view(false)
+  self._cur_tog_type = tog_type.none
   if self:_is_active_chat_panel() then
     self:_hide_chat_panel()
   end
@@ -519,6 +531,8 @@ function M:_on_tog_passerby_friend_click(is_on)
       end
       self._ui_state_group_tod:SetState(0)
     end)
+    star_friend_social_module:clear_info_moonlets_orbit()
+    star_friend_social_module:clear_friend_info_scene()
     star_friend_social_module:exit_star_friend_info_camera()
     CsGameplayUtilitiesCameraUtil.PushStateAndSetTargetByTransform("PasserBy", self._passerby_follow_target, self._passerby_look_target)
     self:_change_type(tog_type.passerby_friend, self._passerby_friend_panel)
@@ -582,6 +596,22 @@ function M:chat_panel_to_ope_panel(chat_uid)
   self:play_anim("anim_starfriendsocialpage_chat_out")
   self:_hide_chat_panel()
   self._friend_option_panel:show()
+end
+
+function M:refresh_lucky_bag_up_icon(friend_data)
+  local unlocked = spring_festival_gate_module:is_drop_rate_up_activity_unlocked() and spring_festival_gate_module:is_tracker_8010_pass()
+  if not unlocked then
+    UIUtil.set_active(self._trans_icon, false)
+    return
+  end
+  UIUtil.set_active(self._trans_icon, true)
+  local item_id = friend_data and tonumber(friend_data.daily_up_lucky_bag_id) or 0
+  local has_data = 0 < item_id
+  self._ui_state_online:SetState(has_data and 1 or 0)
+  if not has_data or is_null(self._img_icon) then
+    return
+  end
+  UIUtil.set_image(self._img_icon, item_module:get_item_icon(item_id), self:get_load_proxy())
 end
 
 function M:_refresh_red_point_friend_request()
@@ -686,6 +716,9 @@ function M:open_bestie_space(friend_data, select_key)
   if not friend_data or not social_module:is_friend(friend_data.uid) then
     return
   end
+  if social_module:try_block_bestie_with_tip() then
+    return
+  end
   self._bestie_space_open = true
   local page_moment_list = star_friend_social_module:get_moment_sphere_page_moments(friend_data.uid) or {}
   self._bestie_space_select_key = select_key or 0 < #page_moment_list and 1 or nil
@@ -755,12 +788,17 @@ function M:_get_bestie_viewing_uid()
 end
 
 function M:_force_exit_bestie_view(restore_friend_panel)
-  if not self._disable_by_open_bestie then
+  local viewing_uid = self._bestie_viewing_uid
+  local was_in_bestie = self._disable_by_open_bestie
+  if not was_in_bestie and not self._bestie_space_open then
     return
   end
   self._disable_by_open_bestie = false
-  self._bestie_viewing_uid = nil
   self:on_close_bestie_space()
+  if not was_in_bestie then
+    self._bestie_viewing_uid = nil
+    return
+  end
   if restore_friend_panel then
     self:_play_scene_map_anim(scene_map_anim_type.to_friend)
   end
@@ -768,14 +806,17 @@ function M:_force_exit_bestie_view(restore_friend_panel)
   if self._bestie_main_panel then
     self._bestie_main_panel:close_bestie_space_main()
     self._bestie_main_panel:change_state(EUIState.Hide)
+  elseif viewing_uid then
+    star_friend_social_module:force_clear_moment_sphere(viewing_uid)
   end
   if self._mainpanel then
     self._mainpanel.alpha = 1
     UIUtil.set_active(self._mainpanel, true)
   end
-  if restore_friend_panel and self._friend_option_panel then
+  if self._friend_option_panel then
     self._friend_option_panel:show()
   end
+  self._bestie_viewing_uid = nil
 end
 
 function M:_init_scene_data()

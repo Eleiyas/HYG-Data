@@ -7,6 +7,7 @@ function M:init()
   self.config.prefab_path = "UI/CompanionStar/StarBay/StarBayNpcSelectPCPanel"
   self._npc_item_panels = {}
   self._is_init = true
+  self._last_reload_count = nil
 end
 
 function M:on_create()
@@ -62,9 +63,12 @@ function M:refresh()
   if self._is_init then
     self._grid_scroller:Init(pack(self, M._refresh_list_item), max_count)
     self._is_init = false
+  elseif self._last_reload_count == max_count then
+    self._grid_scroller:RefreshCurrent()
   else
     self._grid_scroller:ReLoad(pack(self, M._refresh_list_item), max_count)
   end
+  self._last_reload_count = max_count
   self:_try_move_to_first_max_favor_npc(true)
 end
 

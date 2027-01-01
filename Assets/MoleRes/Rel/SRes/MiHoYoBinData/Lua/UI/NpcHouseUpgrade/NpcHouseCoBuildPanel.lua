@@ -24,7 +24,7 @@ function M:_refresh_view()
     UIUtil.set_text(self._txt_info, str)
   end
   UIUtil.set_text(self._txt_num, tostring(num))
-  local donate_time = os.date("%y-%m-%d", self._co_build_data.DonateTime)
+  local donate_time = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(self._co_build_data.DonateTime):ToLocalTime())
   UIUtil.set_text(self._txt_date, donate_time)
   UIUtil.set_active(self._trans_costed, self._co_build_data.IsCosted)
 end

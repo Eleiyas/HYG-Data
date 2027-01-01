@@ -83,9 +83,9 @@ function M:_open_detail_panel(item_id)
           BGSceneManagerIns:show_item(item_id, self._gallery_handbook_detail_panel._trans_item_rect, function(go)
             self._gallery_handbook_detail_panel:set_active(true)
             self._is_loading_3d = false
-          end)
+          end, self.__cname)
         end)
-      end)
+      end, self.__cname)
     end, true)
   end
 end

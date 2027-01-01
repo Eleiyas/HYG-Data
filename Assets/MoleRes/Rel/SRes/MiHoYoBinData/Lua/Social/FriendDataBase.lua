@@ -20,7 +20,9 @@ function friend_data:init_with_server_data(server_data, friend_data_type)
   self.is_theme_season_open = server_data.IsThemeSeasonOpen
   self.theme_season_id = server_data.ThemeSeasonId
   self.has_single_bp = server_data.HasSingleBp
+  self.forbid_bp_gift_reason = server_data.ForbidBpGiftReason
   self.chat_permission = server_data.ChatPermission
+  self.daily_up_lucky_bag_id = server_data.DailyUpLuckyBagId
   self.request_time = 0
   self.scene_info = {scene_id = 0}
   self.scene_info.player_scene = nil

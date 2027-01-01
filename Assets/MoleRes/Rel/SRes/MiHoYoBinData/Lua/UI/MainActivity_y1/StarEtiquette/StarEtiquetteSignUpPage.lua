@@ -97,15 +97,19 @@ function M:_refresh_ui()
       UIUtil.set_text_by_id(self._txt_over, "SantaStar_Page_07")
     end
   elseif phase == ESecretSantaPhase.SecretSantaPhaseClaim then
-    local is_over = star_etiquette_module:is_stocking_task_complete() and not CsSecretSantaModuleUtil.HasAnyClaimableGift()
-    self._state_group:SetState(is_over and 1 or 0)
-    if is_over then
-      UIUtil.set_text_by_id(self._txt_over, "SantaMainPage_08")
+    if not star_etiquette_module:is_stocking_task_complete() then
+      self._state_group:SetState(0)
+      UIUtil.set_active(self._btn_sign_up, false)
     else
-      self._claim_tracking_action = star_etiquette_module:get_activity_center_tracking_action()
-      local can_track_stocking = self._claim_tracking_action.target ~= nil and self._claim_tracking_action.target.kind == activity_center_module.tracking_kind.feature
-      UIUtil.set_active(self._btn_sign_up, can_track_stocking)
-      UIUtil.set_text_by_id(self._txt_sign_up, "SantaStar_Page_08")
+      local is_over = not CsSecretSantaModuleUtil.HasAnyClaimableGift()
+      self._state_group:SetState(is_over and 1 or 0)
+      if is_over then
+        UIUtil.set_text_by_id(self._txt_over, "SantaMainPage_08")
+      else
+        self._claim_tracking_action = star_etiquette_module:get_stocking_tracking_action()
+        UIUtil.set_active(self._btn_sign_up, self._claim_tracking_action.target ~= nil)
+        UIUtil.set_text_by_id(self._txt_sign_up, "SantaStar_Page_08")
+      end
     end
   end
   self:_refresh_time_remain()
@@ -134,7 +138,7 @@ function M:_on_btn_close_click()
 end
 
 function M:_on_btn_help_click()
-  common_ui_module:show_introduction_dialog(45)
+  activity_center_module:show_activity_introduction_dialog(self._activity_id, 45)
 end
 
 function M:_on_btn_sign_up_click()

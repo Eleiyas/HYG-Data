@@ -43,6 +43,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_ui_listener()
 end
 
@@ -334,6 +335,9 @@ function M:_on_arrow_right_click()
 end
 
 function M:_on_btn_find_click()
+  if theme_season_module:try_block_theme_season_with_tip() then
+    return
+  end
   local chapter = self._chapters[self._selected_index]
   theme_season_module:goto_season_task_in_memo(chapter and chapter.id or 0)
 end

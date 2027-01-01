@@ -39,6 +39,10 @@ function M:_bind_toggle()
   end
   self:bind_callback(self._toggle, function(is_on)
     if not is_on then
+      local group = self._toggle.group
+      if not_null(group) and not group:AnyTogglesOn() then
+        self._toggle.isOnValue = true
+      end
       return
     end
     if self._on_select_callback then
@@ -51,7 +55,15 @@ function M:set_selected(selected)
   if is_null(self._toggle) then
     return
   end
-  self._toggle.isOn = selected and true or false
+  selected = selected and true or false
+  if self._toggle.isOn == selected then
+    return
+  end
+  self._toggle.isOnValue = selected
+end
+
+function M:is_toggle_on()
+  return not_null(self._toggle) and self._toggle.isOn == true
 end
 
 function M:get_cfg()

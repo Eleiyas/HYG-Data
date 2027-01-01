@@ -1,6 +1,7 @@
 local M = G.Class("AppraisalChattingPage", G.UIWindow)
 local base = G.UIWindow
 local ENABLE_CHAT_PAGE_PRICE_RATIO = false
+local CHAT_ACTION_DIALOG_PATH = "UI/ChatAction/ChatActionDialog"
 
 function M:init()
   base.init(self)
@@ -51,9 +52,14 @@ function M:update(deltaTime)
     elseif self._stage == galactic_bazaar_module.AppraisalUIStage.SpeakingMixed then
       self._countdown_state:SetState(total_seconds <= galactic_bazaar_module:get_appraisal_time_const().mixed_countdown and 1 or 0)
     end
-    local minutes = math.floor(total_seconds / 60)
+    local hours = math.floor(total_seconds / 3600)
+    local minutes = math.floor(total_seconds % 3600 / 60)
     local seconds = total_seconds % 60
-    UIUtil.set_text(self._txt_countdown, string.format("%02d:%02d", minutes, seconds))
+    if 0 < hours then
+      UIUtil.set_text(self._txt_countdown, string.format("%02d:%02d:%02d", hours, minutes, seconds))
+    else
+      UIUtil.set_text(self._txt_countdown, string.format("%02d:%02d", minutes, seconds))
+    end
   end
   if not_null(self._stage) and self._stage == galactic_bazaar_module.AppraisalUIStage.Ready then
     return
@@ -173,6 +179,7 @@ function M:refresh(data)
   if is_null(data) then
     return
   end
+  self:_ensure_chat_panel_visible()
   galactic_bazaar_module:sync_chat_type_to_panel(self._chat_input_field_panel, data)
   self:_hide_ai_helper_options()
   if data.Stage ~= galactic_bazaar_module.AppraisalUIStage.Ready then
@@ -237,10 +244,16 @@ end
 function M:_refresh_evaluation_stage(data)
 end
 
+function M:_ensure_chat_panel_visible()
+  if UIManagerInstance:is_show(CHAT_ACTION_DIALOG_PATH) then
+    return
+  end
+  self._chat_input_field_panel:set_chat_panel_all_active(true)
+end
+
 function M:_hide_ai_helper_options()
   self._ai_helper_options_seq = (self._ai_helper_options_seq or 0) + 1
-  self._chat_input_field_panel:set_options_content_active(false)
-  self._chat_input_field_panel:set_option_loading_state(0)
+  self._chat_input_field_panel:cancel_ai_helper_options()
 end
 
 function M:_get_trend_style()

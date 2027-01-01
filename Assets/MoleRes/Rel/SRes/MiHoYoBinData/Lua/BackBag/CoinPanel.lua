@@ -135,12 +135,19 @@ function M:refresh_items()
     local coin_type = self._all_coin_type[i]
     if coin_view == nil then
       if coin_type and 0 < coin_type then
+        local loading_item = {coin_id = coin_type, is_loading = true}
+        self._all_items[i] = loading_item
         self.holder:load_prefab_async(back_bag_module.coin_item_path, function(obj)
-          if self._all_coin_type[i] ~= coin_type then
+          local current_coin_type = self._all_coin_type[i]
+          if self._all_items[i] ~= loading_item or current_coin_type == nil or current_coin_type <= 0 or current_coin_type ~= loading_item.coin_id then
+            UIUtil.destroy_go(obj)
+            if self._all_items[i] == loading_item then
+              self._all_items[i] = nil
+            end
             return
           end
           coin_view = self:add_panel(coin_item_view_cls, obj, {
-            coin_id = coin_type,
+            coin_id = current_coin_type,
             coin_list = self._all_coin_type,
             auto_update = false,
             anim_time = self._coin_anim_time,
@@ -157,6 +164,8 @@ function M:refresh_items()
           self:_try_play_pending_anim()
         end, self.trans, true)
       end
+    elseif coin_view.is_loading then
+      self._all_items[i].coin_id = coin_type
     else
       if coin_type and 0 < coin_type then
         coin_view:set_data({
@@ -195,7 +204,7 @@ function M:update_coin(coin_type, anim_time)
     return
   end
   local coin_view = self._all_items[index]
-  if is_null(coin_view) then
+  if is_null(coin_view) or coin_view.is_loading then
     return
   end
   coin_view:animated_refresh(anim_time)
@@ -237,7 +246,7 @@ function M:_try_play_pending_anim()
       req.origins[coin_type] = nil
     else
       local coin_view = index and self._all_items and self._all_items[index]
-      if not is_null(coin_view) then
+      if not is_null(coin_view) and not coin_view.is_loading then
         coin_view._cur_coin_num = origin - 1
         coin_view:animated_refresh(req.anim_time)
         req.origins[coin_type] = nil

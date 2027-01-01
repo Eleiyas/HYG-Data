@@ -980,7 +980,7 @@ function spring_festival_activity_module:is_seven_days_day_task_in_list(day)
   end
   for index = 1, #task_ids do
     local task_id = task_ids[index]
-    if task_module:task_is_ongoing(task_id) or task_module:task_is_finish(task_id) then
+    if activity_center_module:is_task_navigable(task_id) or task_module:task_is_finish(task_id) then
       return true
     end
   end
@@ -1143,7 +1143,12 @@ function spring_festival_activity_module:get_lantern_cant_exchange_text_id(tab_i
     return nil
   end
   local text_id = self.lantern_cant_exchange_text_id
-  return activity_center_module:is_tracking_tasks_finished(final_tracking_id) and text_id.all_finished or text_id.wait_next
+  local is_all_finished = activity_center_module:is_tracking_tasks_finished(final_tracking_id)
+  if not is_all_finished then
+    local running_tracking_id = self:get_running_tracking_id(self.page_key.lantern_riddles, tab_index)
+    is_all_finished = running_tracking_id == 0
+  end
+  return is_all_finished and text_id.all_finished or text_id.wait_next
 end
 
 function spring_festival_activity_module:get_page_title_desc_task_id(page_key, image_id)

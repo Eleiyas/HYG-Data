@@ -22,6 +22,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_init_top_tabs()
   self:bind_callbacks()
 end
@@ -65,6 +66,9 @@ function M:_process_pending_list_refresh()
   self._list_dirty = false
   self:_refresh_list()
   self:_refresh_selection()
+  if not_null(self._scroll_act_list) then
+    LayoutRebuilder.MarkLayoutForRebuild(self._scroll_act_list.transform)
+  end
 end
 
 function M:on_enable()
@@ -157,14 +161,15 @@ function M:_on_btn_help_click()
     return
   end
   local cfg = activity_center_module:get_ui_cfg(activity_id)
-  if not cfg or not string.is_valid(cfg.activityruledetail) then
+  if cfg == nil then
     return
   end
-  local introduction_cfg_id = tonumber(cfg.activityruledetail) or 0
+  local introduction_cfg_id = cfg.activityruledetail or 0
   if introduction_cfg_id <= 0 then
     return
   end
-  activity_center_module:show_activity_introduction_dialog(activity_id, introduction_cfg_id)
+  local hide_time = activity_id == new_year_sprint_activity_module.main_activity_id and not new_year_sprint_activity_module:is_main_activity_running()
+  activity_center_module:show_activity_introduction_dialog(activity_id, introduction_cfg_id, hide_time)
 end
 
 function M:on_category_changed(category)
@@ -181,57 +186,35 @@ end
 
 function M:_select_top_tab(category)
   for _, item in ipairs(self._top_tab_items) do
-    local is_target = item:get_category() == category
-    item:set_selected(is_target)
-  end
-end
-
-function M:_recycle_all_act_tab_items()
-  for _, item in pairs(self._act_id_to_act_tab_items) do
-    local act_tab_type = item:get_act_tab_type()
-    item:refresh(nil)
-    local pool = self._act_tab_item_pool[act_tab_type]
-    if pool == nil then
-      pool = {}
-      self._act_tab_item_pool[act_tab_type] = pool
+    if item:get_category() == category then
+      item:set_selected(true)
     end
-    pool[#pool + 1] = item
   end
-  table.clear(self._act_id_to_act_tab_items)
-end
-
-function M:_acquire_act_tab_item(act_tab_type)
-  local pool = self._act_tab_item_pool[act_tab_type]
-  if pool ~= nil and 0 < #pool then
-    return table.remove(pool)
-  end
-  local obj = self._sub_act_list_item_binder:AddItem(act_tab_type)
-  local cls = self:add_panel(activity_center_module.list_toggle_class_path, obj)
-  self:bind_callback(cls:get_toggle(), function(is_on)
-    if is_on then
-      self:on_activity_selected(cls:get_activity_id())
-    end
-  end)
-  return cls
 end
 
 function M:_refresh_list()
-  self:_recycle_all_act_tab_items()
   local ids = activity_center_module:get_ids_by_category(self._current_category)
-  for i = 1, #ids do
-    local id = ids[i]
-    local act_tab_type = activity_center_module:get_act_tab_type(id)
-    local cls = self:_acquire_act_tab_item(act_tab_type)
-    cls:refresh({activity_id = id})
-    cls.trans:SetAsLastSibling()
-    self._act_id_to_act_tab_items[id] = cls
-    if id == self._selected_activity_id then
-      if cls:get_toggle().isOn then
-        self:on_activity_selected(id)
-      else
-        cls:set_selected(true)
-      end
+  for id, cls in pairs(self._act_id_to_act_tab_items) do
+    if not activity_center_module:has_activity(id) then
+      self._act_id_to_act_tab_items[id] = nil
+      self:_release_act_tab_item(cls)
+    elseif not table.contains(ids, id) then
+      self:_hide_act_tab_item(cls)
     end
+  end
+  local target_id = self:_get_target_activity_id(ids)
+  for _, id in ipairs(ids) do
+    local cls = self._act_id_to_act_tab_items[id]
+    if cls == nil then
+      cls = self:_acquire_act_tab_item(activity_center_module:get_act_tab_type(id))
+      self._act_id_to_act_tab_items[id] = cls
+    end
+    cls:refresh({activity_id = id})
+    cls:set_as_last_sibling()
+  end
+  local target_item = self._act_id_to_act_tab_items[target_id]
+  if target_item ~= nil then
+    target_item:set_selected(true, false)
   end
   UIUtil.set_active(self._trans_empty, #ids == 0)
   for _, panel in ipairs(self._top_tab_items) do
@@ -241,9 +224,41 @@ function M:_refresh_list()
   end
 end
 
+function M:_acquire_act_tab_item(act_tab_type)
+  local pool = self._act_tab_item_pool[act_tab_type]
+  local cls = pool and table.remove(pool)
+  if cls ~= nil then
+    return cls
+  end
+  local obj = self._sub_act_list_item_binder:AddItem(act_tab_type)
+  cls = self:add_panel(activity_center_module.list_toggle_class_path, obj)
+  self:bind_callback(cls:get_toggle(), function(is_on)
+    if is_on then
+      self:on_activity_selected(cls:get_activity_id())
+    end
+  end)
+  return cls
+end
+
+function M:_hide_act_tab_item(cls)
+  cls:refresh(nil)
+  cls:set_selected(false, false)
+end
+
+function M:_release_act_tab_item(cls)
+  self:_hide_act_tab_item(cls)
+  local act_tab_type = cls:get_act_tab_type()
+  if self._act_tab_item_pool[act_tab_type] == nil then
+    self._act_tab_item_pool[act_tab_type] = {}
+  end
+  table.insert(self._act_tab_item_pool[act_tab_type], cls)
+end
+
 function M:_refresh_all_red_dot()
   for _, panel in pairs(self._act_id_to_act_tab_items) do
-    panel:refresh_red_dot()
+    if panel.is_active then
+      panel:refresh_red_dot()
+    end
   end
   for _, panel in ipairs(self._top_tab_items) do
     if panel.is_active then
@@ -253,24 +268,21 @@ function M:_refresh_all_red_dot()
 end
 
 function M:_refresh_selection()
-  if self._selected_activity_id ~= 0 and activity_center_module:has_activity(self._selected_activity_id) and self._act_id_to_act_tab_items[self._selected_activity_id] then
-    self._act_id_to_act_tab_items[self._selected_activity_id]:set_selected(true)
+  local ids = activity_center_module:get_ids_by_category(self._current_category)
+  local target_id = self:_get_target_activity_id(ids)
+  if target_id == 0 then
+    self:_hide_current_detail_panel()
     return
   end
-  local ids = activity_center_module:get_ids_by_category(self._current_category)
-  local activity_id = ids[1]
-  if activity_id then
-    local item = self._act_id_to_act_tab_items[activity_id]
-    if item then
-      if item:get_toggle().isOn then
-        self:on_activity_selected(activity_id)
-      else
-        item:set_selected(true)
-      end
-      return
-    end
+  self:on_activity_selected(target_id)
+end
+
+function M:_get_target_activity_id(ids)
+  local selected_id = self._selected_activity_id
+  if selected_id ~= 0 and table.contains(ids, selected_id) then
+    return selected_id
   end
-  self:_hide_current_detail_panel()
+  return ids[1] or 0
 end
 
 function M:on_activity_selected(activity_id)
@@ -285,6 +297,12 @@ function M:on_activity_selected(activity_id)
   end
   self:_cancel_pending_detail_navigation_if_target_changed(activity_id)
   self._category_last_selected[self._current_category] = activity_id
+  if activity_id == 80030 or activity_id == 80036 then
+    local rp_enum = activity_id == 80030 and red_point_module.red_point_type.activity_preheat_new_year_sprint_seen or red_point_module.red_point_type.activity_preheat_valentine_seen
+    if not red_point_module:is_recorded(rp_enum) then
+      red_point_module:record(rp_enum)
+    end
+  end
   CsActivityCenterModuleUtil.OnOpenActivityPage(activity_id)
   self:_refresh_all_red_dot()
   self:_show_activity_detail(activity_id)

@@ -23,6 +23,11 @@ end
 function M:_refresh_ui()
   if self._plant_plot_delegation_data ~= nil then
     self._state_group:SetState(2)
+    local npc_cfg = npc_module:get_npc_cfg(self._plant_plot_delegation_data.NpcCfgId)
+    if npc_cfg then
+      UIUtil.set_text(self._txt_npc_name, npc_cfg.name)
+      UIUtil.set_image(self._img_npc_icon, npc_cfg.iconnamesmall, self:get_load_proxy())
+    end
     return
   end
   local npc_delegation_data = CsCropStatModuleUtil.TryGetDelegationByNpcId(plant_plot_module.can_delegation_npc_id)

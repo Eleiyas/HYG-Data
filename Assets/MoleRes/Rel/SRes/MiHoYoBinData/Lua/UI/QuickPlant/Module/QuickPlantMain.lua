@@ -34,15 +34,85 @@ function quick_plant_module:_check_is_in_tps_mode()
   end
 end
 
+local QUICK_PLANT_PAGE_PATH = "UI/QuickPlant/QuickPlantPage"
+local HARVEST_HOLD_CHECK_INTERVAL = 0.1
+local HARVEST_HOLD_GRACE = 0.3
+local HARVEST_HOLD_TIMEOUT = 15
+
 function quick_plant_module:_on_exit_farming_tps_mode()
+  if self:_try_hold_page_for_harvest() then
+    return
+  end
+  self:_clear_harvest_hold()
   quick_plant_module:close_quick_plant_page()
 end
 
+function quick_plant_module:is_holding_page_for_harvest()
+  return self._harvest_hold_id ~= nil
+end
+
+function quick_plant_module:_is_quick_plant_page_active()
+  local page = UIManagerInstance:is_show(QUICK_PLANT_PAGE_PATH)
+  return page ~= nil and page.is_active
+end
+
+function quick_plant_module:_try_hold_page_for_harvest()
+  if not CsQuickFarmingModuleUtil.IsQuickFarmSettingOn then
+    return false
+  end
+  if not CsQuickFarmingModuleUtil.IsInCropHarvest() then
+    return false
+  end
+  if not self:_is_quick_plant_page_active() then
+    return false
+  end
+  self._harvest_hold_seq = (self._harvest_hold_seq or 0) + 1
+  self._harvest_hold_id = self._harvest_hold_seq
+  self:_tick_harvest_hold(self._harvest_hold_id, 0, 0)
+  return true
+end
+
+function quick_plant_module:_clear_harvest_hold()
+  self._harvest_hold_id = nil
+end
+
+function quick_plant_module:_tick_harvest_hold(hold_id, elapsed, idle_time)
+  CsCoroutineManagerUtil.Invoke(HARVEST_HOLD_CHECK_INTERVAL, function()
+    if self._harvest_hold_id ~= hold_id then
+      return
+    end
+    elapsed = elapsed + HARVEST_HOLD_CHECK_INTERVAL
+    if not self:_is_quick_plant_page_active() then
+      self:_clear_harvest_hold()
+      return
+    end
+    if GameplayUtilities_Farming.IsAvatarInTpsFarmMode(EntityUtil.get_player_entity_guid()) then
+      self:_clear_harvest_hold()
+      return
+    end
+    local is_busy = CsQuickFarmingModuleUtil.IsInCropHarvest() or CsQuickFarmingModuleUtil.IsToolSwitching()
+    if is_busy then
+      idle_time = 0
+    else
+      idle_time = idle_time + HARVEST_HOLD_CHECK_INTERVAL
+    end
+    local should_close = not CsQuickFarmingModuleUtil.IsQuickFarmSettingOn or idle_time >= HARVEST_HOLD_GRACE or elapsed >= HARVEST_HOLD_TIMEOUT
+    if should_close then
+      self:_clear_harvest_hold()
+      quick_plant_module:close_quick_plant_page()
+      return
+    end
+    self:_tick_harvest_hold(hold_id, elapsed, idle_time)
+  end)
+end
+
 function quick_plant_module:open_quick_plant_page()
+  self:_clear_harvest_hold()
   if CsQuickFarmingModuleUtil.LuaInQuickFarmMode then
     return
   end
   if not UIManagerInstance:is_show("UI/QuickPlant/QuickPlantPage") then
+    self._open_by_equip = CsQuickFarmingModuleUtil.IsToolSwitching()
     CsQuickFarmingModuleUtil.LuaInQuickFarmMode = true
     CsQuickFarmingModuleUtil.TryFillAllItemsToSlots()
     quick_plant_module:init_all_select_slot()
@@ -50,8 +120,15 @@ function quick_plant_module:open_quick_plant_page()
   end
 end
 
+function quick_plant_module:consume_open_by_equip()
+  local val = self._open_by_equip == true
+  self._open_by_equip = false
+  return val
+end
+
 function quick_plant_module:close_quick_plant_page()
-  local page = UIManagerInstance:is_show("UI/QuickPlant/QuickPlantPage")
+  self:_clear_harvest_hold()
+  local page = UIManagerInstance:is_show(QUICK_PLANT_PAGE_PATH)
   if page ~= nil and page.is_active then
     hud_info_module:remove_hud_info_ui(hud_info_module.hud_ui_type.common_tip)
     UIManagerInstance:close(page.guid)

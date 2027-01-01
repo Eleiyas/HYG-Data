@@ -16,7 +16,7 @@ function M:set_visible(visible)
   UIUtil.set_active(self.trans, visible)
 end
 
-function M:refresh(info, load_proxy)
+function M:refresh(info, _load_proxy)
   local locked = info.locked
   self._cookware_id = info.cookware_id or 0
   if not_null(self._txt_cookware_title) then
@@ -25,30 +25,27 @@ function M:refresh(info, load_proxy)
   if not_null(self._txt_cookware) then
     UIUtil.set_text(self._txt_cookware, info.value or "")
   end
-  if not locked and self._cookware_id > 0 then
-    self:_refresh_item_icon(load_proxy)
-  elseif self._item_cls ~= nil then
-    item_module:set_item_cls(self._item_cls, 0, 0, load_proxy, nil, true)
-  end
   self:_apply_lock_state(locked)
+  local has_cookware = not locked and self._cookware_id > 0
+  if not_null(self._obj_item_v2_basic) then
+    UIUtil.set_active(self._obj_item_v2_basic, has_cookware)
+  end
+  if has_cookware then
+    self:_refresh_item_icon()
+  elseif self._item_cls ~= nil then
+    self._item_cls:set_empty()
+  end
 end
 
-function M:_refresh_item_icon(load_proxy)
-  local icon_img = self._img_icon_dynamic
-  if is_null(icon_img) then
-    return
-  end
-  local cls_root = icon_img.transform.parent
-  if is_null(cls_root) then
+function M:_refresh_item_icon()
+  if is_null(self._obj_item_v2_basic) then
     return
   end
   if self._item_cls == nil then
-    self._item_cls = item_module:init_item_cls(cls_root)
+    self._item_cls = self:add_panel(item_module.item_v2_panel_cls_name, self._obj_item_v2_basic)
+    self._item_cls:set_use_big_icon(true)
   end
-  if self._item_cls == nil then
-    return
-  end
-  item_module:set_item_cls(self._item_cls, self._cookware_id, 0, load_proxy, nil, true)
+  self._item_cls:set_item_data(self._cookware_id, 0, nil)
 end
 
 function M:_on_click()

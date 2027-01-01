@@ -4,7 +4,7 @@ local base = G.UIWindow
 function M:init()
   base.init(self)
   self.config.prefab_path = "UI/VX/DialogueFilter/DialogueFilterUI_Memory"
-  self.config.type = EUIType.Info
+  self.config.type = EUIType.BackgroundBoard
   self.config.order_in_layer = 5
 end
 

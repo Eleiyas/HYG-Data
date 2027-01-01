@@ -88,6 +88,14 @@ function player_visit_module:get_player_visit_record_detail_info(record_info)
           end
         end
       end
+      local water_flower_count = record.WaterFlowerCount or 0
+      if 0 < water_flower_count then
+        table.insert(result, UIUtil.get_text_by_id("Visit_log_16", water_flower_count))
+      end
+      local water_crop_count = record.WaterCropCount or 0
+      if 0 < water_crop_count then
+        table.insert(result, UIUtil.get_text_by_id("Visit_log_17", water_crop_count))
+      end
       for _, npc_id in ipairs(list_to_table(record.DialogNpcIdList or {})) do
         if npc_id then
           local npc_cfg = ExcelDataUtil.get_value(typeof(BNpcCfg), npc_id)
@@ -158,7 +166,7 @@ function player_visit_module:get_permission_map_ask_type(option_id)
 end
 
 function player_visit_module:is_upgrade_station()
-  return GameplayUtilities_Entities.GetEntityCountByConfigId(80005) > 0
+  return CsOpenStateModuleUtil.GetStateIsUnlock(OpenStateType.OpenStateWorldStation)
 end
 
 return player_visit_module

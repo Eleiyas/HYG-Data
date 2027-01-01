@@ -221,7 +221,7 @@ function M:_open_entry(entry)
     return
   end
   if entry.open then
-    if not can_enter_function_entrance(entry.entrance_id, false) then
+    if not Lua3CUtil.can_enter_function_entrance(entry.entrance_id, false) then
       return
     end
     entry.open(self)
@@ -234,7 +234,7 @@ function M:_open_entry(entry)
         Logger.LogError(string.format("[MenuWheel] 入口 %s 的回调 %s 在EntrancePanel上不存在", tostring(entry.key), tostring(func_name)))
         return
       end
-      if can_enter_function_entrance(entry.entrance_type, true) then
+      if Lua3CUtil.can_enter_function_entrance(entry.entrance_type, true) then
         entrance_panel[func_name](entrance_panel)
       end
       return
@@ -423,7 +423,7 @@ end
 
 function M:_handle_menu_up(action)
   if not self._is_showing then
-    return
+    return false
   end
   self:_hide_menu_wheel()
 end
@@ -437,7 +437,6 @@ function M:_show_menu_wheel()
   self:_refresh_wheel_ui()
   self:_refresh_button_entries()
   self:_refresh_button_ui()
-  self.config.input_lock_type = input_lock_type.lock_buttons | input_lock_type.lock_right_axis
   self:_on_self_show()
   CsCoroutineManagerUtil.InvokeNextFrame(function()
     if is_null(self.game_obj) or not self._is_showing then

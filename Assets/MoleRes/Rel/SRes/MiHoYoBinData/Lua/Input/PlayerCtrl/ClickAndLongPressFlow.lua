@@ -18,8 +18,14 @@ function click_and_long_press_flow:_get_delay()
 end
 
 function click_and_long_press_flow:_read_level()
+  if self._source == "shortcut" then
+    return false
+  end
   if self._source == "key" then
-    return player_controller.values._inter_action_down or player_controller.values._inter_action_pressing
+    if player_controller.values._inter_action_down or player_controller.values._inter_action_pressing then
+      return true
+    end
+    return InputManagerIns:check_input_event_by_type(ActionType.Act.InterAction, ActionType.EType.ButtonPressing)
   end
   local item = self._item
   return item ~= nil and item:is_pointer_pressed() == true

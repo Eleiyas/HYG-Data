@@ -25,6 +25,7 @@ function M:on_create()
     write_check_reply_star_msg = self._trans_write_check_reply
   }
   self._panels = {self_star_msg = nil, write_check_reply_star_msg = nil}
+  self._publish_tips_default_text_id = "MagicChatTableCheckPage_Text_12"
 end
 
 function M:on_enable()
@@ -286,6 +287,18 @@ function M:play_main_page_anim(anim_name, callback)
       callback()
     end
   end)
+end
+
+function M:set_publish_tips_text_id(text_id)
+  if is_null(self._txt_publish_tips) then
+    Logger.LogError("MagicChatTable 主页面未绑定 _txt_publish_tips，发布成功演出的活动文案不生效")
+    return
+  end
+  text_id = text_id or self._publish_tips_default_text_id
+  if not string.is_valid(text_id) then
+    return
+  end
+  UIUtil.set_text_by_id(self._txt_publish_tips, text_id)
 end
 
 function M:set_reply_close_anim_state(state)

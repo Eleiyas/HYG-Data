@@ -57,9 +57,6 @@ function M:show_item_by_id(rect_trans, item_id, load_callback, layout, from_edit
   if is_null(CsGameplayUtilitiesCameraUtil.GetMainCamera()) or is_null(UIManagerInstance.ui_camera) then
     return
   end
-  if layout == nil then
-    layout = ModelPreviewLayout.Bottom
-  end
   self._from_editor = from_editor
   if self._from_editor == nil then
     self._from_editor = false
@@ -87,7 +84,7 @@ function M:show_item_by_id(rect_trans, item_id, load_callback, layout, from_edit
     self._npc_showing = true
     if need_resize then
       self._rotate_trans:SetLocalEulerAngles(0, 180, 0)
-      self:_resize_model(rect_trans, layout)
+      self:_resize_model(rect_trans)
     end
     if load_callback then
       load_callback(self._npc_trans.gameObject)
@@ -230,7 +227,7 @@ function M:_get_world_pos(pos)
 end
 
 function M:get_world_pos_by_ui(ui_pos)
-  return self._main_camera:ViewportToWorldPoint(Vector3(ui_pos.x / Screen.width, ui_pos.y / Screen.height, camera_z_offset))
+  return CsUIUtil.ScreenToWorldPoint(self._main_camera, Vector3(ui_pos.x, ui_pos.y, camera_z_offset))
 end
 
 function M:get_cam_local_pos_by_ui(ui_pos)

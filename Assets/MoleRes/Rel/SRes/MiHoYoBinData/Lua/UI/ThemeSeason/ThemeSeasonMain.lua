@@ -22,16 +22,20 @@ function theme_season_module:add_event()
   self._events[EventID.OnThemeBpItemPurchaseRsp] = pack(self, theme_season_module._on_bp_item_purchase_rsp)
   self._events[EventID.OnNpcGoodsExchangeInfoNotify] = pack(self, theme_season_module._on_npc_goods_exchange_notify)
   self._events[EventID.OnNpcGoodsExchangeRsp] = pack(self, theme_season_module._on_npc_goods_exchange_rsp)
+  self._events[EventID.OnNpcGoodsRepeatExchangeRsp] = pack(self, theme_season_module._on_npc_goods_repeat_exchange_rsp)
   self._events[EventID.OnThemeSeasonStoryRewardClaimRsp] = pack(self, theme_season_module._on_story_reward_claim_rsp)
   self._events[EventID.OnSeasonDailyMissionNotify] = pack(self, theme_season_module._on_daily_mission_notify)
   self._events[EventID.OnClaimSeasonDailyMissionRewardRsp] = pack(self, theme_season_module._on_claim_daily_reward_rsp)
   self._events[EventID.OnSeasonDailyMissionUpdateNotify] = pack(self, theme_season_module._on_daily_mission_update)
+  self._events[EventID.TrackingChange] = pack(self, theme_season_module._on_daily_tracking_change)
   self._events[EventID.OnActivityDataChanged] = pack(self, theme_season_module._on_activity_data_changed)
   self._events[EventID.OnActivityDataAdded] = pack(self, theme_season_module._on_activity_data_changed)
   self._events[EventID.OnActivityListChanged] = pack(self, theme_season_module._on_activity_list_changed)
   self._events[EventID.OnActivityRemoved] = pack(self, theme_season_module._on_activity_list_changed)
+  self._events[EventID.OnActivityWindowExistedChanged] = pack(self, theme_season_module._on_activity_list_changed)
   self._events[EventID.OnThemeSeasonExpiredTaskRecordNotify] = pack(self, theme_season_module._on_expired_task_record_notify)
   self._events[EventID.LuaOpenStateNotify] = pack(self, theme_season_module._on_open_state_notify)
+  self._events[EventID.LuaOpenStateAllDataNotify] = pack(self, theme_season_module._on_open_state_all_data_notify)
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
   end
@@ -72,6 +76,16 @@ function theme_season_module:_on_graduate_exchange_rsp(rsp)
   end
   if rsp.Retcode == 0 and 0 < rsp.GraduateConfigId then
     self:add_exchanged_graduate(rsp.GraduateConfigId)
+    local cfg = self:get_theme_season_graduate_cfg_by_id(rsp.GraduateConfigId)
+    local item_id = cfg and cfg.itemid or 0
+    if 0 < item_id then
+      common_ui_module:show_reward_dialog(nil, nil, {
+        {
+          id = item_id,
+          num = cfg.itemcount or 1
+        }
+      })
+    end
     lua_event_module:send_event(lua_event_module.event_type.on_theme_bp_graduate_exchanged)
   end
 end
@@ -102,23 +116,39 @@ function theme_season_module:_on_bp_item_purchase_rsp(rsp)
   end
 end
 
+function theme_season_module:send_npc_goods_exchange(goods_config_ids)
+  if goods_config_ids == nil or #goods_config_ids == 0 then
+    return
+  end
+  self._npc_goods_exchange_pending = true
+  CsThemeSeasonModuleUtil.SendNpcGoodsExchangeReqBatch(goods_config_ids)
+end
+
 function theme_season_module:_on_npc_goods_exchange_notify(notify)
   if notify == nil then
     return
   end
   self:update_npc_exchange_data(notify)
+  if self._npc_goods_exchange_pending then
+    return
+  end
   self._send_npc_goods_exchanged()
 end
 
 function theme_season_module:_on_npc_goods_exchange_rsp(rsp)
+  self._npc_goods_exchange_pending = false
   if rsp == nil or rsp.Retcode ~= 0 then
+    self:_notify_npc_goods_exchanged()
     return
   end
   local id_list = rsp.GoodsConfigIdList
   if id_list == nil or 0 >= id_list.Count then
+    self:_notify_npc_goods_exchanged()
     return
   end
   local reward_items = {}
+  local bonus_count = 0
+  local bonus_npc_id = 0
   for i = 0, id_list.Count - 1 do
     local config_id = id_list[i]
     local npc_id = self:get_npc_id_by_goods_config_id(config_id)
@@ -128,17 +158,60 @@ function theme_season_module:_on_npc_goods_exchange_rsp(rsp)
     local goods_cfg = self:get_theme_season_npc_goods_cfg_by_id(config_id)
     local item_id = goods_cfg and goods_cfg.itemid or 0
     if 0 < item_id then
+      local is_bonus = goods_cfg.bonus == true
       reward_items[#reward_items + 1] = {
         id = item_id,
-        num = goods_cfg.itemcount or 0
+        num = goods_cfg.itemcount or 0,
+        bonus = is_bonus
       }
+      if is_bonus then
+        bonus_count = bonus_count + 1
+        bonus_npc_id = npc_id
+      end
     end
   end
   self:invalidate_npc_goods_cache()
   if 0 < #reward_items then
-    common_ui_module:show_reward_dialog(nil, nil, reward_items)
+    if 0 < bonus_count then
+      if self:start_npc_bonus_perform(bonus_npc_id, reward_items, 1 < bonus_count, pack(self, theme_season_module._notify_npc_goods_exchanged)) then
+        return
+      end
+      self:open_npc_goods_reward_dialog(reward_items)
+    else
+      common_ui_module:show_reward_dialog(nil, nil, reward_items)
+    end
   end
-  self._send_npc_goods_exchanged()
+  self:_notify_npc_goods_exchanged()
+end
+
+function theme_season_module:_notify_npc_goods_exchanged()
+  if self._send_npc_goods_exchanged then
+    self._send_npc_goods_exchanged()
+  end
+end
+
+function theme_season_module:send_npc_goods_repeat_exchange(goods_config_id, count)
+  if (goods_config_id or 0) <= 0 or (count or 0) <= 0 then
+    return
+  end
+  CsThemeSeasonModuleUtil.SendNpcGoodsRepeatExchangeReq(goods_config_id, count)
+end
+
+function theme_season_module:_on_npc_goods_repeat_exchange_rsp(rsp)
+  if rsp == nil or rsp.Retcode ~= 0 then
+    return
+  end
+  local goods_cfg = self:get_theme_season_npc_goods_cfg_by_id(rsp.GoodsConfigId)
+  local item_id = goods_cfg and goods_cfg.itemid or 0
+  local count = rsp.Count or 0
+  if 0 < item_id and 0 < count then
+    common_ui_module:show_reward_dialog(nil, nil, {
+      {
+        id = item_id,
+        num = (goods_cfg.itemcount or 0) * count
+      }
+    })
+  end
 end
 
 function theme_season_module:_on_story_reward_claim_rsp(rsp)
@@ -176,6 +249,10 @@ function theme_season_module:_on_activity_list_changed()
 end
 
 function theme_season_module:_on_open_state_notify(state_type)
+  if state_type == OpenStateType.OpenStateWorldStationPerformance or state_type == OpenStateType.OpenStateThemeSeasonConchDoor then
+    self._send_season_data_changed()
+    return
+  end
   if state_type ~= OpenStateType.OpenStateThemeSeason then
     return
   end
@@ -183,25 +260,118 @@ function theme_season_module:_on_open_state_notify(state_type)
   self._send_season_data_changed()
 end
 
+function theme_season_module:_on_open_state_all_data_notify()
+  self._send_season_data_changed()
+end
+
 function theme_season_module:_on_daily_mission_notify(notify)
-  local old_group_id = self:get_daily_group_id()
+  local old_group_id = self._cur_daily_tracking_group_id or 0
+  self:update_from_daily_notify(notify)
+  lua_event_module:send_event(lua_event_module.event_type.on_season_daily_mission_changed)
+  local group_id = self:get_daily_group_id()
+  if 0 < group_id then
+    self._cur_daily_tracking_group_id = group_id
+  end
+  if not self:_should_auto_track_daily_mission(old_group_id, group_id) then
+    return
+  end
+  self:_enqueue_daily_mission_tracking(group_id)
+end
+
+function theme_season_module:_should_auto_track_daily_mission(old_group_id, group_id)
+  if old_group_id ~= 0 and old_group_id ~= group_id then
+    self._daily_tracking_first_login_handled = true
+    return true
+  end
+  if not TimeUtil.IsTodayFirstLogin then
+    return false
+  end
+  if not self._daily_tracking_first_login_handled then
+    self._daily_tracking_first_login_handled = true
+    return true
+  end
+  return false
+end
+
+function theme_season_module:_enqueue_daily_mission_tracking(group_id)
+  local mission_list = self:get_daily_mission_list()
+  if group_id <= 0 or mission_list == nil or #mission_list <= 0 then
+    self._pending_daily_tracking_group_id = 0
+    return
+  end
+  self._pending_daily_tracking_group_id = group_id
+  self:_try_enqueue_daily_mission_tracking()
+end
+
+function theme_season_module:_try_enqueue_daily_mission_tracking()
+  if UIIdleDetectManagerIns == nil then
+    return
+  end
+  local group_id = self._pending_daily_tracking_group_id
+  UIIdleDetectManagerIns:enqueue_after_daily_process_transaction("theme_season_daily_tracking", function()
+    return self:_execute_daily_mission_tracking(group_id)
+  end)
+end
+
+function theme_season_module:_execute_daily_mission_tracking(group_id)
+  if self._pending_daily_tracking_group_id ~= group_id or self:get_daily_group_id() ~= group_id then
+    return true
+  end
+  if not self:is_season_active() or self:is_theme_season_entry_hidden() then
+    self._pending_daily_tracking_group_id = 0
+    return true
+  end
+  local mission_list = self:get_daily_mission_list()
+  if mission_list == nil or #mission_list <= 0 then
+    self._pending_daily_tracking_group_id = 0
+    return true
+  end
   local feature_type = tracking_module.track_type.feature
   local source_type = tracking_module.data_source_type.theme_season_daily_task
-  local was_tracking = 0 < old_group_id and tracking_module:is_tracking_by_track_type(feature_type, source_type, old_group_id)
-  self:update_from_daily_notify(notify)
-  if was_tracking then
-    local new_group_id = self:get_daily_group_id()
-    if old_group_id == new_group_id then
-      CsTrackingModuleUtil.RefreshDicTrackData(feature_type)
-    else
-      tracking_module:set_tracking_by_data_change(feature_type, source_type, old_group_id, false, false)
-      if 0 < new_group_id then
-        tracking_module:set_tracking_by_data_change(feature_type, source_type, new_group_id, true, true)
-        CsTrackingModuleUtil.RefreshDicTrackData(feature_type)
-      end
-    end
+  if tracking_module:is_tracking_by_track_type(feature_type, source_type, group_id) then
+    self:_prepare_daily_tracking_new_anim(group_id)
+    EventCenter.Broadcast(EventID.LuaTrackingChange, nil)
+    return true
   end
-  lua_event_module:send_event(lua_event_module.event_type.on_season_daily_mission_changed)
+  self._waiting_daily_tracking_confirm = true
+  tracking_module:set_tracking_by_data_change(feature_type, source_type, group_id, true, true)
+  return true
+end
+
+function theme_season_module:_on_daily_tracking_change()
+  if not self._waiting_daily_tracking_confirm then
+    return
+  end
+  local group_id = self._pending_daily_tracking_group_id
+  local feature_type = tracking_module.track_type.feature
+  local source_type = tracking_module.data_source_type.theme_season_daily_task
+  if group_id <= 0 or not tracking_module:is_tracking_by_track_type(feature_type, source_type, group_id) then
+    return
+  end
+  self:_prepare_daily_tracking_new_anim(group_id)
+end
+
+function theme_season_module:_should_keep_memo_tracking()
+  local memo_type = tracking_module.track_type.memo
+  return tracking_module:is_cur_track_type(memo_type) and tracking_module:is_can_tracking(memo_type)
+end
+
+function theme_season_module:_prepare_daily_tracking_new_anim(group_id)
+  local feature_type = tracking_module.track_type.feature
+  local source_type = tracking_module.data_source_type.theme_season_daily_task
+  if group_id <= 0 or not tracking_module:is_tracking_by_track_type(feature_type, source_type, group_id) then
+    return
+  end
+  if self:_should_keep_memo_tracking() then
+    CsTrackingModuleUtil.RefreshDicTrackData(TrackType.Feature)
+    CsTrackingModuleUtil.ClearLastChangeInfoByTrackType(feature_type)
+  else
+    tracking_module:set_cur_track_type(feature_type)
+    CsTrackingModuleUtil.RefreshDicTrackData(TrackType.Feature)
+    CsTrackingModuleUtil.SetLastChangeInfo(TrackingChangeType.New, feature_type, source_type, group_id)
+  end
+  self._pending_daily_tracking_group_id = 0
+  self._waiting_daily_tracking_confirm = false
 end
 
 function theme_season_module:_clear_daily_mission_tracking()
@@ -246,8 +416,21 @@ function theme_season_module:_on_daily_mission_update(notify)
   local was_finished = mission and mission.is_finish
   local has_new_finished_mission = notify and notify.IsFinishConditionMet and not was_finished
   self:update_from_daily_mission_update(notify)
-  if has_new_finished_mission then
-    UIUtil.show_tips_by_text_id("ThemeSeasonDailyPage_text_Done_36")
+  if has_new_finished_mission and self:is_season_active() and not self:is_theme_season_entry_hidden() then
+    local events = self._events
+    CsTimerManagerUtil.Invoke(0.2, function()
+      if self._events ~= events then
+        return
+      end
+      if level_module:is_loading() then
+        UIIdleDetectManagerIns:enqueue_after_loading_transaction("theme_season_daily_mission_tip", function()
+          hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.theme_season_daily_mission_tip)
+          return true
+        end)
+      else
+        hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.theme_season_daily_mission_tip)
+      end
+    end, TimerTickPhase.UpdateCoroutine, CsTimerManagerUtil.SCENE_INDEPENDENT)
   end
   lua_event_module:send_event(lua_event_module.event_type.on_season_daily_mission_update, tracker_id)
 end

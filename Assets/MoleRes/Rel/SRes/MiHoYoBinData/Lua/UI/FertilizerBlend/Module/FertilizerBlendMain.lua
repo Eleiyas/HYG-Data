@@ -291,6 +291,22 @@ function fertilizer_blend_module:_ensure_score_map_cache()
   self._score_map_level_max_bar = level_max_bar
 end
 
+function fertilizer_blend_module:get_auto_put_in_num(config_id, max_num)
+  local _, _, is_max, total_score, max_bar = self:get_preview_output_num()
+  if max_bar == nil then
+    return max_num
+  end
+  if is_max then
+    return math.min(1, max_num)
+  end
+  local item_score = self:get_item_score(config_id)
+  if item_score <= 0 then
+    return max_num
+  end
+  local needed_num = math.max(1, math.floor((max_bar - total_score) / item_score) + 1)
+  return math.min(max_num, needed_num)
+end
+
 function fertilizer_blend_module:get_preview_output_num()
   local total_score = 0
   for _, item_data in pairs(self._selected_items) do
@@ -299,7 +315,7 @@ function fertilizer_blend_module:get_preview_output_num()
   self:_ensure_score_map_cache()
   local growth_level = self:_get_score_map_plant_level(crop_growth_module:get_cur_level())
   if growth_level == nil then
-    return 0, 0, false
+    return 0, 0, false, total_score, nil
   end
   local max_bar = self._score_map_level_max_bar[growth_level]
   for _, entry in ipairs(self._score_map_cache) do
@@ -307,11 +323,11 @@ function fertilizer_blend_module:get_preview_output_num()
       local range = entry.level_map[growth_level]
       if range ~= nil then
         local is_max = max_bar ~= nil and max_bar <= entry.scorebar
-        return range[1], range[2], is_max
+        return range[1], range[2], is_max, total_score, max_bar
       end
     end
   end
-  return 0, 0, false
+  return 0, 0, false, total_score, max_bar
 end
 
 function fertilizer_blend_module:_get_score_map_plant_level(growth_level)

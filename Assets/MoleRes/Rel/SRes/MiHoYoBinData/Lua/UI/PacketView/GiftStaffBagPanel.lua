@@ -102,10 +102,10 @@ function M:_set_tog_is_on(tog_cls)
   self:on_tog_click(tog_cls.tog_type, true)
 end
 
-function M:init_sort_info()
-  if self.tbl_bag_show_sort_info[self.cur_tog_type] == nil then
+function M:init_filter_info()
+  if self.tbl_bag_show_filter_info[self.cur_tog_type] == nil then
     local filter_data = {}
-    self.tbl_bag_show_sort_info[self.cur_tog_type] = {
+    self.tbl_bag_show_filter_info[self.cur_tog_type] = {
       filter_datas = filter_data,
       select_index = -1,
       select_filter_data = filter_data[1]

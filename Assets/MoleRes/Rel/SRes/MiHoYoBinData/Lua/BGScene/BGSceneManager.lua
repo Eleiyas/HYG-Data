@@ -5,7 +5,6 @@ function M:_ctor()
   self._look_target = nil
   self._handle = nil
   self._cur_item_id = nil
-  self._show_item_go = nil
   self._show_item_handle = nil
   self._ready = false
   self._is_create = false
@@ -177,7 +176,7 @@ function M:show(call_back, hide_sky_box)
         self._pending_show_item = false
         local item_id = self._cur_item_id
         self._cur_item_id = nil
-        self:show_item(item_id, self._rect_trans)
+        self:show_item(item_id, self._rect_trans, nil, self._show_item_view_name)
       end
       if self._sphere_land_source == nil then
         self._sphere_land_source = CS.miHoYo.HYG.SimpleSphereLandDataSource()
@@ -218,9 +217,9 @@ function M:play_backGround_blurEnd_anim(callable)
   GameplayUtilities.Animation.RequestPlay(self._trans_3dbg_quad, "BackGround_ExitBlur", callable, nil, true)
 end
 
-function M:show_item(item_id, rect_trans, call_back)
+function M:show_item(item_id, rect_trans, call_back, view_name)
   Logger.LogWarning("show item " .. tostring(item_id))
-  if self._cur_item_id == item_id then
+  if self._cur_item_id == item_id and self._show_item_view_name == view_name then
     self._rect_trans = rect_trans
     Logger.LogWarning("show item failed point 1")
     return
@@ -228,16 +227,17 @@ function M:show_item(item_id, rect_trans, call_back)
   self._cur_item_id = item_id
   self._rect_trans = rect_trans
   self._show_item_call_back = call_back
+  self._show_item_view_name = view_name
   if not self._ready then
     self._pending_show_item = true
     Logger.LogWarning("show item failed point 2")
     return
   end
   self._pending_show_item = false
-  ModelPreviewManagerIns:show_item_by_id(rect_trans, item_id, pack(self, self._on_model_load))
+  ModelPreviewManagerIns:show_item_by_id(rect_trans, item_id, pack(self, self._on_model_load), {view_name = view_name})
 end
 
-function M:show_react_item(item_id, should_refresh_avatar, rect_trans)
+function M:show_react_item(item_id, should_refresh_avatar, rect_trans, skip_dressup_holdable)
   if self._cur_item_id == item_id then
     self._rect_trans = rect_trans
     return
@@ -247,7 +247,7 @@ function M:show_react_item(item_id, should_refresh_avatar, rect_trans)
   if not self._ready then
     return
   end
-  ModelPreviewManagerIns:show_react_item_by_id(rect_trans, should_refresh_avatar, item_id)
+  ModelPreviewManagerIns:show_react_item_by_id(rect_trans, should_refresh_avatar, item_id, skip_dressup_holdable)
 end
 
 function M:show_entity(guid, rect_trans, cfg_id)
@@ -260,7 +260,7 @@ end
 function M:clear_model()
   self._cur_item_id = nil
   self._rect_trans = nil
-  self._show_item_go = nil
+  self._show_item_view_name = nil
   self._pending_show_item = false
   ModelPreviewManagerIns:hide()
 end
@@ -269,27 +269,19 @@ function M:destroy_react_avatar_model()
   ModelPreviewManagerIns:destroy_avatar_model()
 end
 
-function M:_on_model_load(go)
-  if is_null(go) then
+function M:_on_model_load(guid)
+  if guid == nil or guid == 0 then
     Logger.LogWarning("show item failed point 3")
     return
   end
-  self._show_item_go = go
   Logger.LogWarning("show item succeed point 4" .. tostring(self._show_item_call_back))
   if self._show_item_call_back ~= nil then
-    self._show_item_call_back(go)
+    self._show_item_call_back(guid)
     self._show_item_call_back = nil
   end
   if self._cur_item_id == nil then
     ModelPreviewManagerIns:hide()
   end
-end
-
-function M:_adapt_model_size(trans, is_cloth)
-  local bounds = ModelPreviewManagerIns:get_combined_bounds(trans, is_cloth)
-  local length = Vector2(bounds.size.x, bounds.size.z).magnitude
-  local scale = 0.7 / length
-  trans:SetLocalScale(scale, scale, scale)
 end
 
 function M:hide()

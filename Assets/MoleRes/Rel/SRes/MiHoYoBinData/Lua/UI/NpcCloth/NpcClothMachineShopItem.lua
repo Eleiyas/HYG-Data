@@ -56,6 +56,9 @@ function M:refresh(goods, context)
     self._state_quality:SetState(item_cfg.rank or 0)
   end
   UIUtil.set_text(self._txt_price, goods.Price or 0)
+  if not is_null(self._img_coin_icon) then
+    item_module:set_item_icon(self._img_coin_icon, back_bag_module.coin_type.npc_cloth_ticket, nil, nil, self:get_load_proxy())
+  end
   self._view_state = self:_build_view_state(goods, self._context)
   self:_refresh_limited_time()
   self:_refresh_tag_state(self._view_state)

@@ -1,7 +1,6 @@
 local M = G.Class("MuseumLivingthingShowItem", G.UIPanel)
 local base = G.UIPanel
 local item_v2_panel_cls = "UI/Item/ItemV2Panel"
-local SELECT_ARROW_NAME = "SelectArrow"
 
 function M:init()
   base.init(self)
@@ -12,7 +11,6 @@ end
 
 function M:on_create()
   base.on_create(self)
-  self._trans_select = UIUtil.find_trans(self.trans, SELECT_ARROW_NAME)
   if not_null(self._obj_item_v2_basic) then
     self._item_panel = self:add_panel(item_v2_panel_cls, self._obj_item_v2_basic.transform)
   end
@@ -30,8 +28,10 @@ end
 function M:refresh(item_data)
   self._config_id = item_data.config_id
   self._on_click = item_data.on_click
+  UIUtil.set_active(self._trans_line, item_data.is_last ~= true)
   if self._item_panel then
     self._item_panel:set_item_data(self._config_id, 1)
+    self._item_panel:set_lustrous(item_data.is_variant == true)
   end
   local item_cfg = item_data.item_cfg
   UIUtil.set_text(self._txt_item_name, not is_null(item_cfg) and item_cfg.name or "")
@@ -61,9 +61,7 @@ function M:set_select(is_select)
   if not_null(self._tog_item) then
     self._tog_item:SetIsOnWithoutNotify(is_select)
   end
-  if not_null(self._trans_select) then
-    UIUtil.set_active(self._trans_select, is_select)
-  end
+  UIUtil.set_active(self._trans_arrow, is_select)
 end
 
 function M:get_config_id()

@@ -43,7 +43,9 @@ function M:refresh(item_id)
   self.binder:ClearAllLuaCallBack()
   BGSceneManagerIns:clear_model()
   InputManagerIns:lock_input_while(0.5)
-  ModelPreviewManagerIns:show_item_by_id(self._rect_raw, item_id)
+  ModelPreviewManagerIns:show_item_by_id(self._rect_raw, item_id, nil, {
+    view_name = self.__cname
+  })
   UIUtil.set_text(self._txt_name, item_module:get_item_name_by_id(item_id))
 end
 

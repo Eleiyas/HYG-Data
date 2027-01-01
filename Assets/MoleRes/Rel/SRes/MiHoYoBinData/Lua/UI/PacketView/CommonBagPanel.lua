@@ -1,6 +1,9 @@
 local M = G.Class("CommonBagPanel", G.UIPanel)
 local base = G.UIPanel
+local search_group_cls = "UI/CommonUI/SearchFilter/CommonSearchGroupPanel"
 local refresh_countdown_ui_max_time = 0.2
+local sort_order_state = {ascending = 0, descending = 1}
+local sort_dialog_pos_state = 1
 
 function M:init()
   base.init(self)
@@ -9,6 +12,7 @@ function M:init()
   self._cur_tog_type_cache = back_bag_module.bag_main_type.empty
   self.cur_tog_type = back_bag_module.bag_main_type.empty
   self._tbl_all_show_data = nil
+  self._tbl_cs_guids = nil
   self._lst_cur_show_data = nil
   self._tbl_item_data_guid_and_index = nil
   self._tbl_cur_multi_stack = nil
@@ -35,17 +39,27 @@ function M:init()
   self.all_togs = {}
   self._show_callback = nil
   self._hide_callback = nil
-  self.tbl_bag_show_sort_info = nil
+  self.tbl_bag_show_filter_info = nil
+  self._tbl_sort_datas = nil
+  self._sort_select_index = 1
+  self._sort_is_descending = false
   self._tutorial_index = 0
   self._tutorial_key = 0
   self._tutorial_guid = 0
+  self._focus_cfg_id = 0
+  self._focus_select = false
   self._tbl_dynamic_lock_item_cfg_id = nil
   self._refresh_item_cache = nil
   self._is_cloth_change = false
   self._is_close = false
   self._all_tab_infos = nil
   self._is_need_refresh_tog_tracking_state = false
+  self._is_need_refresh_tog_new_tag = false
+  self._is_refresh_tog_new_tag_full = false
   self._is_hide_close_listener = false
+  self._tbl_new_tag_visible = nil
+  self._search_group_panel = nil
+  self._search_keyword = ""
 end
 
 function M:on_create()
@@ -71,15 +85,23 @@ end
 function M:on_disable()
   base.on_disable(self)
   self:_set_bag_type_tips_show_state(false)
+  self:_clear_sort_data()
+  self:_invalidate_cs_guids()
+  self:_reset_new_tag_visible()
 end
 
 function M:update(deltaTime)
+  base.update(self, deltaTime)
   if self._is_cloth_change then
     self:_on_cloth_change()
   end
   if self._is_need_refresh_tog_tracking_state then
     self:_refresh_tog_tracking_state()
     self._is_need_refresh_tog_tracking_state = false
+  end
+  if self._is_need_refresh_tog_new_tag then
+    self:_refresh_tog_new_tag_state()
+    self._is_need_refresh_tog_new_tag = false
   end
   if self._cur_time < refresh_countdown_ui_max_time then
     self._cur_time = self._cur_time + deltaTime
@@ -102,6 +124,13 @@ end
 
 function M:close_self()
   self._is_close = true
+  if string.is_valid(self._search_keyword) then
+    self._search_keyword = ""
+    CsPacketModuleUtil.RefreshSearchTabCounts(self._bag_show_type, "")
+  end
+  if self._search_group_panel ~= nil and self._search_group_panel:is_open() then
+    self._search_group_panel:close()
+  end
 end
 
 function M:on_destroy()
@@ -177,6 +206,13 @@ function M:on_bag_change(change_stack_data)
   if not is_change then
     return
   end
+  if self._search_group_panel ~= nil and self._search_group_panel:is_open() then
+    CsPacketModuleUtil.ClearSearchNameCache(self._bag_show_type)
+  end
+  local is_searching = string.is_valid(self._search_keyword)
+  if is_searching and not self:_filter_search_matched_changes(add_items, del_items, change_items) then
+    return
+  end
   self._select_item_index_cache = self._select_item_index
   for i, v in ipairs(self._all_tab_infos) do
     for _, item in ipairs(del_items) do
@@ -203,6 +239,9 @@ function M:on_bag_change(change_stack_data)
       end
     end
   end
+  if is_searching then
+    self:_refresh_tog_search_count(self._search_keyword)
+  end
   self:refresh_cur_show_data()
   self:refresh_bag()
   self:set_select_item_index(self._select_item_index)
@@ -213,12 +252,32 @@ function M:on_bag_change(change_stack_data)
   self:_show_transfer_effect(transfer_effect_dict)
 end
 
+function M:_filter_search_matched_changes(add_items, del_items, change_items)
+  for i = #add_items, 1, -1 do
+    if not CsPacketModuleUtil.IsSearchCfgIdMatched(self._bag_show_type, add_items[i].ConfigId) then
+      table.remove(add_items, i)
+    end
+  end
+  for i = #del_items, 1, -1 do
+    if not CsPacketModuleUtil.IsSearchCfgIdMatched(self._bag_show_type, del_items[i].ConfigId) then
+      table.remove(del_items, i)
+    end
+  end
+  for stack in pairs(change_items) do
+    if not CsPacketModuleUtil.IsSearchCfgIdMatched(self._bag_show_type, stack.ConfigId) then
+      change_items[stack] = nil
+    end
+  end
+  return 0 < #add_items or 0 < #del_items or 0 < table.count(change_items)
+end
+
 function M:del_item_data(bag_type, guid)
   if self._tbl_item_data_guid_and_index[bag_type] then
     local index = self._tbl_item_data_guid_and_index[bag_type][guid]
     if index and 0 < index then
       self._tbl_all_show_data[bag_type][index] = {}
       self._tbl_item_data_guid_and_index[bag_type][guid] = nil
+      self:_invalidate_cs_guids(bag_type)
     end
     if index == self._select_item_index then
       self._select_item_index = 0
@@ -239,15 +298,15 @@ end
 
 function M:replace_item_data(add_items, transfer_effect_dict)
   transfer_effect_dict = transfer_effect_dict or {}
-  local sort_info, select_index
+  local filter_info, select_index
   for bag_type, item_datas in pairs(self._tbl_all_show_data) do
     if #add_items <= 0 then
       break
     end
-    sort_info = self:get_selected_sort_info()
+    filter_info = self:get_selected_filter_info()
     select_index = 1
-    if sort_info then
-      select_index = sort_info.select_index
+    if filter_info and not string.is_valid(self._search_keyword) then
+      select_index = filter_info.select_index
     end
     select_index = select_index - 1
     for i, item_data in ipairs(item_datas) do
@@ -260,6 +319,7 @@ function M:replace_item_data(add_items, transfer_effect_dict)
         self._tbl_item_data_guid_and_index[bag_type][add_items[1].StackGuid] = i
         table.remove(add_items, 1)
         transfer_effect_dict[bag_type] = true
+        self:_invalidate_cs_guids(bag_type)
       end
     end
   end
@@ -271,10 +331,10 @@ function M:add_item_data(bag_type, item)
     return
   end
   local select_index = 1
-  local sort_info = self:get_selected_sort_info()
+  local filter_info = self:get_selected_filter_info()
   select_index = 1
-  if sort_info then
-    select_index = sort_info.select_index
+  if filter_info and not string.is_valid(self._search_keyword) then
+    select_index = filter_info.select_index
   end
   select_index = select_index - 1
   if self._all_tab_infos[bag_type]:CheckItemHasTagByFilterIndex(item.ConfigId, select_index) then
@@ -284,6 +344,7 @@ function M:add_item_data(bag_type, item)
     end
     table.insert(self._tbl_all_show_data[bag_type], {guid = stack_id})
     self._tbl_item_data_guid_and_index[bag_type][stack_id] = #self._tbl_all_show_data[bag_type]
+    self:_invalidate_cs_guids(bag_type)
   end
 end
 
@@ -297,6 +358,11 @@ function M:_add_ui_listener()
   end)
   self:bind_callback(self._tog_tab, pack(self, M._on_tog_tab_click))
   self:bind_callback(self._btn_lock, pack(self, M._on_btn_lock_click))
+  self:bind_callback(self._tog_sort, function(is_on)
+    if is_on then
+      self:_open_sort_dialog()
+    end
+  end)
 end
 
 function M:init_togs()
@@ -324,12 +390,13 @@ function M:on_tog_click(tog_type, tab_info, is_on)
       return
     end
     lua_event_module:send_event(lua_event_module.event_type.bag_tab_change)
+    self:_reset_new_tag_visible()
     self.cur_tog_type = tog_type
     if not_null(tab_info) and not_null(self._txt_title) then
       UIUtil.set_text(self._txt_title, tab_info:GetName())
     end
     self:tog_change()
-    self:refresh_bag_change_count_ui()
+    self:set_refresh_tog_new_tag_state()
   end
 end
 
@@ -347,28 +414,53 @@ function M:refresh_data(bag_show_type)
   self._is_show_tog_tips = false
   self._tbl_all_show_data = {}
   self._tbl_item_data_guid_and_index = {}
+  self._tbl_cs_guids = {}
   self._bag_show_type = bag_show_type
   self._all_tab_infos = list_to_table(CsPacketModuleUtil.GetPacketTabInfos(self._bag_show_type))
-  if self.tbl_bag_show_sort_info == nil then
-    self.tbl_bag_show_sort_info = {}
+  if self.tbl_bag_show_filter_info == nil then
+    self.tbl_bag_show_filter_info = {}
   end
-  for _, v in pairs(self.tbl_bag_show_sort_info) do
+  for _, v in pairs(self.tbl_bag_show_filter_info) do
     v.select_index = 1
   end
+  self._tbl_sort_datas = nil
+  self._sort_select_index = 1
+  self._sort_is_descending = false
   self._tutorial_item_id = 0
+  self._focus_cfg_id = 0
+  self._focus_select = false
 end
 
 function M:set_cur_item_select_type(select_type)
   self.cur_item_select_type = select_type
 end
 
+function M:set_focus_cfg_id(cfg_id, is_select)
+  self._focus_cfg_id = cfg_id or 0
+  self._focus_select = is_select == true
+end
+
+function M:focus_item(cfg_id, is_select)
+  if is_null(cfg_id) or cfg_id <= 0 then
+    return
+  end
+  self:set_focus_cfg_id(cfg_id, is_select)
+  local target_index = self:_resolve_tog_index(nil)
+  if 0 < target_index and target_index ~= self.cur_tog_type and self.all_togs[target_index]:set_is_on(true) then
+    return
+  end
+  self:_refresh_focus_pos()
+end
+
 function M:refresh_ui(tog_sort_type)
   self._refresh_item_cache = {}
+  self:set_search_active(self:is_search_supported())
   self:init_togs()
+  local target_index = self:_resolve_tog_index(tog_sort_type)
   local tog_cls
-  if not_null(tog_sort_type) then
-    for i, info in ipairs(self._all_tab_infos) do
-      if info.packetTabId == tog_sort_type and is_null(tog_cls) then
+  if 0 < target_index then
+    for i = 1, #self._all_tab_infos do
+      if i == target_index then
         tog_cls = self.all_togs[i]
       else
         self.all_togs[i]:set_is_on(false)
@@ -382,6 +474,36 @@ function M:refresh_ui(tog_sort_type)
       end
     end
   end
+end
+
+function M:_can_focus_on_tog(info)
+  return info.IsShow and not info.isHideInUI and not info.isLock
+end
+
+function M:_resolve_tog_index(tog_sort_type)
+  local specified_index = 0
+  if not_null(tog_sort_type) then
+    for i, info in ipairs(self._all_tab_infos) do
+      if info.packetTabId == tog_sort_type then
+        specified_index = i
+        break
+      end
+    end
+  end
+  if 0 >= self._focus_cfg_id then
+    return specified_index
+  end
+  if 0 < specified_index and self:_can_focus_on_tog(self._all_tab_infos[specified_index]) and self._all_tab_infos[specified_index]:ContainsNewTagCfgId(self._focus_cfg_id, self._bag_show_type) then
+    return specified_index
+  end
+  for i, info in ipairs(self._all_tab_infos) do
+    if self:_can_focus_on_tog(info) and info:ContainsNewTagCfgId(self._focus_cfg_id, self._bag_show_type) then
+      return i
+    end
+  end
+  Logger.LogWarning(string.format("背包定位：道具%s不在任何可进入的页签内，按默认页签打开", tostring(self._focus_cfg_id)))
+  self._focus_cfg_id = 0
+  return specified_index
 end
 
 function M:_set_tog_is_on(tog_cls)
@@ -404,8 +526,20 @@ function M:reload_data(reload_data_types)
   if not_null(reload_data_types) and 0 < #reload_data_types then
     for _, tog_type in ipairs(reload_data_types) do
       self._tbl_all_show_data[tog_type] = nil
+      self:_invalidate_cs_guids(tog_type)
     end
   end
+end
+
+function M:_invalidate_cs_guids(bag_type)
+  if self._tbl_cs_guids == nil then
+    return
+  end
+  if bag_type == nil then
+    self._tbl_cs_guids = {}
+    return
+  end
+  self._tbl_cs_guids[bag_type] = nil
 end
 
 function M:reload_bag()
@@ -423,7 +557,7 @@ function M:get_item_select_num_by_guid(guid)
 end
 
 function M:should_auto_click_selected_item_after_bag_change()
-  return true
+  return self.cur_item_select_type ~= back_bag_module.packet_item_select_type.multi_selected
 end
 
 function M:get_fixed_select_item_num(server_data)
@@ -567,6 +701,7 @@ end
 function M:tog_change()
   self._cur_tog_type_cache = self.cur_tog_type
   self:_refresh_dropdown()
+  self:_refresh_sort_btn()
   self:refresh_cur_show_data()
   self:set_select_item_index(0)
   self._is_reload_grid_scroller = true
@@ -576,22 +711,51 @@ function M:tog_change()
 end
 
 function M:refresh_cur_show_data()
-  local sort_info = self:get_selected_sort_info()
+  local filter_info = self:get_selected_filter_info()
   local select_index = 1
-  if sort_info then
-    select_index = sort_info.select_index
+  if filter_info then
+    select_index = filter_info.select_index
   end
   if self._tbl_all_show_data[self.cur_tog_type] == nil then
-    self._tbl_all_show_data[self.cur_tog_type] = {}
-    self._tbl_item_data_guid_and_index[self.cur_tog_type] = {}
+    local show_datas = {}
+    local guid_indexes = {}
+    self._tbl_all_show_data[self.cur_tog_type] = show_datas
+    self._tbl_item_data_guid_and_index[self.cur_tog_type] = guid_indexes
     local guids = self:get_item_guids(select_index)
-    for i, guid in ipairs(guids) do
-      table.insert(self._tbl_all_show_data[self.cur_tog_type], {guid = guid})
-      self._tbl_item_data_guid_and_index[self.cur_tog_type][guid] = i
+    for i = 1, #guids do
+      local guid = guids[i]
+      show_datas[i] = {guid = guid}
+      guid_indexes[guid] = i
     end
   end
   self._lst_cur_show_data = self._tbl_all_show_data[self.cur_tog_type] or {}
   self._tutorial_index, self._tutorial_key, self._tutorial_guid = self:_find_tutorial_item()
+end
+
+function M:_resort_cur_show_data()
+  local show_datas = self._tbl_all_show_data[self.cur_tog_type]
+  local guid_indexes = self._tbl_item_data_guid_and_index[self.cur_tog_type]
+  if show_datas == nil or guid_indexes == nil then
+    return false
+  end
+  local filter_info = self:get_selected_filter_info()
+  local guids = self:get_item_guids(filter_info and filter_info.select_index or 1)
+  if #guids ~= #show_datas then
+    return false
+  end
+  local new_datas = {}
+  for i = 1, #guids do
+    local guid = guids[i]
+    local item_data = show_datas[guid_indexes[guid]]
+    if item_data == nil or item_data.guid ~= guid then
+      return false
+    end
+    item_data.index = i
+    new_datas[i] = item_data
+    guid_indexes[guid] = i
+  end
+  self._tbl_all_show_data[self.cur_tog_type] = new_datas
+  return true
 end
 
 function M:set_state_online(state)
@@ -599,7 +763,46 @@ function M:set_state_online(state)
 end
 
 function M:get_item_guids(select_index)
-  return list_to_table(CsPacketModuleUtil.GetItemGuids(self._bag_show_type, self.cur_tog_type - 1, select_index - 1))
+  if string.is_valid(self._search_keyword) then
+    select_index = 1
+  end
+  local sort_data = self:_get_custom_sort_data()
+  local guids = self._tbl_cs_guids and self._tbl_cs_guids[self.cur_tog_type]
+  local positive = not self._sort_is_descending
+  if is_null(guids) then
+    guids = CsPacketModuleUtil.GetItemGuids(self._bag_show_type, self.cur_tog_type - 1, select_index - 1, sort_data == nil)
+    if self._tbl_cs_guids then
+      self._tbl_cs_guids[self.cur_tog_type] = guids
+    end
+  elseif sort_data == nil then
+    sort_data = self._tbl_sort_datas and self._tbl_sort_datas[1]
+    positive = true
+  end
+  if self:_is_valid_sort_data(sort_data) then
+    guids = sort_data.sortFuncClass:Sort(guids, positive)
+  end
+  if is_null(guids) then
+    return {}
+  end
+  local list = {}
+  for i = 0, guids.Count - 1 do
+    list[i + 1] = guids[i]
+  end
+  return list
+end
+
+function M:_get_custom_sort_data()
+  if not self:can_sort() then
+    return nil
+  end
+  if self._sort_select_index <= 1 and not self._sort_is_descending then
+    return nil
+  end
+  local sort_data = self._tbl_sort_datas[self._sort_select_index]
+  if not self:_is_valid_sort_data(sort_data) then
+    return nil
+  end
+  return sort_data
 end
 
 function M:refresh_bag()
@@ -609,14 +812,21 @@ function M:refresh_bag()
   UIUtil.set_active(self._obj_is_empty, count <= 0)
   self:_refresh_arrow_show_state()
   self:_refresh_tutorial_pos()
-  self:refresh_bag_change_count_ui()
+  self:_refresh_focus_pos()
+  self:set_refresh_tog_new_tag_state()
 end
 
 function M:set_dropdown_active(active)
-  if is_null(self._dropdown_item_sort) then
-    return
+  if not is_null(self._dropdown_item_filter) then
+    UIUtil.set_active(self._dropdown_item_filter, active)
   end
-  UIUtil.set_active(self._dropdown_item_sort, active)
+  if not is_null(self._tog_sort) then
+    if active then
+      self:_refresh_sort_btn()
+    else
+      UIUtil.set_active(self._tog_sort, false)
+    end
+  end
 end
 
 function M:_refresh_grid_scroller(item_count)
@@ -700,10 +910,38 @@ function M:_refresh_item(trans, index, i)
     if item_data.dynamic_lock_state ~= dynamic_lock_state then
       item_data.dynamic_lock_state = dynamic_lock_state
     end
+    item_data.is_new_tag_visible = self:_check_new_tag_visible(item_data.server_data.ConfigId)
   end
   cls:set_extra_data(item_data)
   cls:refresh()
   cls:refresh_tracking_point_state(self._bag_show_type)
+end
+
+function M:_check_new_tag_visible(config_id)
+  if config_id == nil or config_id <= 0 then
+    return false
+  end
+  if self._tbl_new_tag_visible == nil then
+    self._tbl_new_tag_visible = {}
+  end
+  local is_visible = self._tbl_new_tag_visible[config_id]
+  if is_visible ~= nil then
+    return is_visible
+  end
+  is_visible = CsPacketModuleUtil.IsNewTagVisible(config_id)
+  self._tbl_new_tag_visible[config_id] = is_visible
+  if is_visible then
+    CsPacketModuleUtil.RecordNewTagExposed(config_id)
+    self:set_refresh_tog_new_tag_state(true)
+  end
+  return is_visible
+end
+
+function M:_reset_new_tag_visible()
+  if self._tbl_new_tag_visible == nil then
+    return
+  end
+  table.clear(self._tbl_new_tag_visible)
 end
 
 function M:_get_item_dynamic_lock_state(server_data)
@@ -749,7 +987,9 @@ function M:_select_item(index, by_click, is_force_refresh)
   if self.cur_item_select_type == back_bag_module.packet_item_select_type.one_selected then
     self:_refresh_one_selected_item(index, is_force_refresh)
   elseif self.cur_item_select_type == back_bag_module.packet_item_select_type.multi_selected then
-    self:_refresh_multi_selected_item(index, is_force_refresh)
+    if by_click or is_force_refresh then
+      self:_refresh_multi_selected_item(index, is_force_refresh)
+    end
   elseif self.cur_item_select_type == back_bag_module.packet_item_select_type.num_multi_selected then
     self:_refresh_num_multi_selected_item(index, is_force_refresh)
   elseif self.cur_item_select_type == back_bag_module.packet_item_select_type.fixed_num_multi_selected then
@@ -942,13 +1182,14 @@ function M:_item_btn_click(cls)
   if not cls:is_new() then
     return
   end
-  red_point_module:record_with_id(red_point_module.red_point_type.bag_new_tag, cls_data.server_data.ConfigId)
-  for _, v in pairs(self._tbl_items) do
-    local extra_data = v:get_extra_data()
-    if extra_data and extra_data.server_data and extra_data.server_data.ConfigId == cls_data.server_data.ConfigId then
-      v:refresh_new_tag()
-    end
+  local config_id = cls_data.server_data.ConfigId
+  CsPacketModuleUtil.RecordNewTagExposed(config_id)
+  if self._tbl_new_tag_visible ~= nil then
+    self._tbl_new_tag_visible[config_id] = false
   end
+  self:set_refresh_tog_new_tag_state(true)
+  cls_data.is_new_tag_visible = false
+  cls:refresh_new_tag()
 end
 
 function M:_subtract_btn_click(cls)
@@ -1019,7 +1260,19 @@ function M:_refresh_arrow_show_state()
   UIUtil.set_active(self._obj_arrow_bottom, pos_y < self._bag_item_parent_height - self._bag_scroll_view_height - self._item_y)
 end
 
-function M:refresh_bag_change_count_ui()
+function M:set_refresh_tog_new_tag_state(is_shrink_only)
+  self._is_need_refresh_tog_new_tag = true
+  if not is_shrink_only then
+    self._is_refresh_tog_new_tag_full = true
+  end
+end
+
+function M:_refresh_tog_new_tag_state()
+  CsPacketModuleUtil.RefreshNewTagTabState(self._bag_show_type, self._is_refresh_tog_new_tag_full == true)
+  self._is_refresh_tog_new_tag_full = false
+  for _, tog_cls in ipairs(self.all_togs) do
+    tog_cls:refresh_new_tag_ui()
+  end
 end
 
 function M:_show_transfer_effect(show_types)
@@ -1074,6 +1327,70 @@ function M:_refresh_tutorial_pos()
   end
 end
 
+function M:_find_item_index_by_cfg_id(cfg_id)
+  if is_null(self._lst_cur_show_data) then
+    return 0
+  end
+  for i, v in ipairs(self._lst_cur_show_data) do
+    if not_null(v.guid) and 0 < v.guid then
+      local server_data = v.server_data or self:get_item_by_guid(v.guid)
+      if not_null(server_data) and server_data.ConfigId == cfg_id then
+        return i
+      end
+    end
+  end
+  return 0
+end
+
+local focus_wait_frame_limit = 30
+
+function M:_refresh_focus_pos()
+  if self._focus_cfg_id <= 0 then
+    return
+  end
+  local cfg_id = self._focus_cfg_id
+  local is_select = self._focus_select
+  self._focus_cfg_id = 0
+  self._focus_select = false
+  CsCoroutineManagerUtil.InvokeNextFrame(function()
+    self:_focus_when_refresh_done(cfg_id, is_select, focus_wait_frame_limit)
+  end)
+end
+
+function M:_focus_when_refresh_done(cfg_id, is_select, remain_frames)
+  if self._is_close then
+    return
+  end
+  if 0 < remain_frames and not_null(self._refresh_item_cache) and 0 < #self._refresh_item_cache then
+    CsCoroutineManagerUtil.InvokeNextFrame(function()
+      self:_focus_when_refresh_done(cfg_id, is_select, remain_frames - 1)
+    end)
+    return
+  end
+  local index = self:_find_item_index_by_cfg_id(cfg_id)
+  if index <= 0 then
+    Logger.LogWarning(string.format("背包定位：道具%s不在当前页签的可见列表内，仅切换页签", tostring(cfg_id)))
+    return
+  end
+  self:_update_bag_item_parent_pos(index)
+  self:_refresh_arrow_show_state()
+  if is_select then
+    CsCoroutineManagerUtil.InvokeNextFrame(function()
+      if self._is_close then
+        return
+      end
+      local cur_index = self:_find_item_index_by_cfg_id(cfg_id)
+      if 0 < cur_index then
+        local is_multi_selected = self.cur_item_select_type == back_bag_module.packet_item_select_type.multi_selected
+        if is_multi_selected and self._tbl_cur_multi_stack[self._lst_cur_show_data[cur_index].guid] ~= nil then
+          return
+        end
+        self:_select_item(cur_index, is_multi_selected)
+      end
+    end)
+  end
+end
+
 function M:cur_tab_info_has_tag(tag)
   if is_null(self._all_tab_infos[self.cur_tog_type]) then
     return false
@@ -1085,17 +1402,129 @@ function M:get_cur_tab_info()
   return self._all_tab_infos[self.cur_tog_type]
 end
 
-function M:get_selected_sort_info()
-  return self.tbl_bag_show_sort_info[self.cur_tog_type]
+function M:is_search_supported()
+  return not_null(self._search_group) and CsPacketModuleUtil.IsPacketSearchEnabled(self._bag_show_type)
 end
 
-function M:init_sort_info()
-  if self.tbl_bag_show_sort_info[self.cur_tog_type] == nil then
+function M:set_search_active(is_active)
+  if is_null(self._search_group) then
+    return
+  end
+  is_active = is_active == true
+  UIUtil.set_active(self._search_group, is_active)
+  if not is_active then
+    return
+  end
+  if self._search_group_panel == nil then
+    self._search_group_panel = self:add_panel(search_group_cls, self._search_group)
+    self._search_group_panel:set_history_source(function()
+      return self:_get_search_history()
+    end)
+    self._search_group_panel:set_suggestion_source(function(keyword)
+      return self:_get_search_suggestions(keyword)
+    end)
+    self._search_group_panel:set_callbacks(function(keyword)
+      return self:_on_search(keyword)
+    end, pack(self, M._on_search_exit), pack(self, M._on_search_open), pack(self, M._on_search_exit))
+  else
+    self._search_group_panel:close()
+  end
+end
+
+function M:_get_search_history()
+  return list_to_table(CsPacketModuleUtil.GetSearchHistory(self._bag_show_type))
+end
+
+function M:_on_search_open()
+  CsPacketModuleUtil.ClearSearchNameCache(self._bag_show_type)
+end
+
+function M:_on_search_exit()
+  if self._is_close then
+    return
+  end
+  if not string.is_valid(self._search_keyword) then
+    self:_refresh_tog_search_count("")
+    return
+  end
+  self:_refresh_search_result("")
+end
+
+function M:_get_search_suggestions(keyword)
+  return list_to_table(CsPacketModuleUtil.GetSearchSuggestions(self._bag_show_type, keyword))
+end
+
+function M:_on_search(keyword)
+  Logger.Log("[BuriedPoint] PacketSearch 1200, keyword = " .. tostring(keyword))
+  CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.packet_search, "PacketSearch", {})
+  local total_count = CsPacketModuleUtil.RefreshSearchTabCounts(self._bag_show_type, keyword)
+  if total_count <= 0 then
+    if string.is_valid(self._search_keyword) then
+      self:_refresh_search_result("")
+    end
+    UIUtil.show_tips_by_text_id("Bag_Search_Fail")
+    return false
+  end
+  self:_refresh_search_result(keyword, total_count)
+  CsPacketModuleUtil.AddSearchHistory(self._bag_show_type, keyword)
+  return true
+end
+
+function M:_refresh_search_result(keyword, total_count)
+  self._search_keyword = keyword or ""
+  self:_invalidate_cs_guids()
+  self._tbl_all_show_data = {}
+  self._tbl_item_data_guid_and_index = {}
+  local has_result, is_tog_changed = self:_refresh_tog_search_count(self._search_keyword, total_count)
+  if not is_tog_changed then
+    self:refresh_cur_show_data()
+    self:set_select_item_index(0)
+    self._is_reload_grid_scroller = true
+    self:refresh_bag()
+  end
+  return has_result
+end
+
+function M:_refresh_tog_search_count(keyword, total_count)
+  total_count = total_count or CsPacketModuleUtil.RefreshSearchTabCounts(self._bag_show_type, keyword)
+  local is_searching = string.is_valid(keyword)
+  for _, tog_cls in ipairs(self.all_togs) do
+    tog_cls:refresh_search_count(is_searching)
+  end
+  local is_tog_changed = self:_refresh_search_tog_selection()
+  return 0 < total_count, is_tog_changed
+end
+
+function M:_refresh_search_tog_selection()
+  local cur_tog = self.all_togs[self.cur_tog_type]
+  if not_null(cur_tog) and cur_tog:can_select() then
+    cur_tog:set_is_on(true)
+    return false
+  end
+  local last_tog_type = self.cur_tog_type
+  for _, tog_cls in ipairs(self.all_togs) do
+    if tog_cls:can_select() then
+      tog_cls:set_is_on(true)
+      return self.cur_tog_type ~= last_tog_type
+    end
+  end
+  for _, tog_cls in ipairs(self.all_togs) do
+    tog_cls:set_is_on(false)
+  end
+  return false
+end
+
+function M:get_selected_filter_info()
+  return self.tbl_bag_show_filter_info[self.cur_tog_type]
+end
+
+function M:init_filter_info()
+  if self.tbl_bag_show_filter_info[self.cur_tog_type] == nil then
     local filter_cfg = CsPacketModuleUtil.GetPacketTabInfoByIndex(self._bag_show_type, self.cur_tog_type - 1)
     if is_null(filter_cfg) then
       return false
     end
-    self.tbl_bag_show_sort_info[self.cur_tog_type] = {
+    self.tbl_bag_show_filter_info[self.cur_tog_type] = {
       filter_datas = list_to_table(filter_cfg.FilterDatas),
       select_index = 1
     }
@@ -1104,31 +1533,31 @@ function M:init_sort_info()
 end
 
 function M:_refresh_dropdown()
-  if is_null(self._dropdown_item_sort) then
-    self:init_sort_info()
+  if is_null(self._dropdown_item_filter) then
+    self:init_filter_info()
     return
   end
   local tab_info = self:get_cur_tab_info()
-  if not self:init_sort_info() or tab_info.isHideFilterUI then
-    UIUtil.set_active(self._dropdown_item_sort, false)
+  if not self:init_filter_info() or tab_info.isHideFilterUI then
+    UIUtil.set_active(self._dropdown_item_filter, false)
     return
   end
-  UIUtil.set_active(self._dropdown_item_sort, true)
-  local sort_info = self:get_selected_sort_info()
-  local filter_datas = (sort_info or {}).filter_datas
-  self._dropdown_item_sort.options:Clear()
+  UIUtil.set_active(self._dropdown_item_filter, true)
+  local filter_info = self:get_selected_filter_info()
+  local filter_datas = (filter_info or {}).filter_datas
+  self._dropdown_item_filter.options:Clear()
   local index = 0
   for i, data in ipairs(filter_datas) do
-    if sort_info.select_index == i then
+    if filter_info.select_index == i then
       index = i - 1
     end
-    self:_add_drop_item(self._dropdown_item_sort, data.name)
+    self:_add_drop_item(self._dropdown_item_filter, data.name)
   end
-  self:bind_callback(self._dropdown_item_sort, function(index)
-    self:_on_sort_select(index)
+  self:bind_callback(self._dropdown_item_filter, function(index)
+    self:_on_filter_select(index)
   end)
-  self._dropdown_item_sort.value = index
-  self._dropdown_item_sort:RefreshShownValue()
+  self._dropdown_item_filter.value = index
+  self._dropdown_item_filter:RefreshShownValue()
 end
 
 function M:_add_drop_item(drop_down, text)
@@ -1137,23 +1566,30 @@ function M:_add_drop_item(drop_down, text)
   drop_down.options:Add(drop_item)
 end
 
-function M:on_sort_select(index)
-  self._dropdown_item_sort.value = index - 1
-  self._dropdown_item_sort:RefreshShownValue()
+function M:on_filter_select(index)
+  self._is_code_filter_select = true
+  self._dropdown_item_filter.value = index - 1
+  self._is_code_filter_select = false
+  self._dropdown_item_filter:RefreshShownValue()
 end
 
-function M:_on_sort_select(index)
+function M:_on_filter_select(index)
   index = index + 1
-  local sort_info = self:get_selected_sort_info()
-  if is_null(sort_info) then
+  local filter_info = self:get_selected_filter_info()
+  if is_null(filter_info) then
     return
   end
-  local select_index = sort_info.select_index
+  local select_index = filter_info.select_index
   if select_index == index then
     return
   end
-  sort_info.select_index = index
+  filter_info.select_index = index
+  Logger.Log("[BuriedPoint] PacketFilter 1202, index = " .. tostring(index) .. ", is_code = " .. tostring(self._is_code_filter_select == true))
+  if not self._is_code_filter_select then
+    CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.packet_filter, "PacketFilter", {})
+  end
   self._tbl_all_show_data[self.cur_tog_type] = nil
+  self:_invalidate_cs_guids(self.cur_tog_type)
   self:refresh_cur_show_data()
   self:set_select_item_index(0)
   self._is_reload_grid_scroller = true
@@ -1161,9 +1597,151 @@ function M:_on_sort_select(index)
   lua_event_module:send_event(lua_event_module.event_type.change_bag_filter, index)
 end
 
+function M:init_sort_type_info()
+  if self._tbl_sort_datas == nil then
+    self._tbl_sort_datas = {}
+    local sort_cfg = LocalDataUtil.get_value(typeof(CS.PacketSortCfg), self._bag_show_type)
+    if is_null(sort_cfg) then
+      return false
+    end
+    if is_null(sort_cfg.defSortTypeCfg) then
+      return false
+    end
+    table.insert(self._tbl_sort_datas, sort_cfg.defSortTypeCfg)
+    for _, data in ipairs(list_to_table(sort_cfg:GetSortTypeCfgs())) do
+      if self:_is_valid_sort_data(data) then
+        table.insert(self._tbl_sort_datas, data)
+      end
+    end
+    self._sort_select_index = CsPacketModuleUtil.GetSortSelectIndex(self._bag_show_type)
+    if self._sort_select_index < 1 or self._sort_select_index > #self._tbl_sort_datas then
+      self._sort_select_index = 1
+    end
+    self._sort_is_descending = CsPacketModuleUtil.GetSortIsDescending(self._bag_show_type)
+  end
+  return #self._tbl_sort_datas > 1
+end
+
+function M:can_sort()
+  if not self:init_sort_type_info() then
+    return false
+  end
+  local tab_info = self:get_cur_tab_info()
+  return not not_null(tab_info) or not tab_info.isHideFilterUI
+end
+
+function M:_is_valid_sort_data(sort_data)
+  return not_null(sort_data) and not_null(sort_data.sortFuncClass)
+end
+
+function M:_get_sort_title(sort_data)
+  if not self:_is_valid_sort_data(sort_data) or is_null(sort_data.sortTitle) then
+    return ""
+  end
+  return UIUtil.get_text_by_id(sort_data.sortTitle) or ""
+end
+
+function M:_refresh_sort_btn()
+  if is_null(self._tog_sort) then
+    return
+  end
+  if not self:can_sort() then
+    UIUtil.set_active(self._tog_sort, false)
+    return
+  end
+  UIUtil.set_active(self._tog_sort, true)
+  if not_null(self._txt_select_sort_name) then
+    UIUtil.set_text(self._txt_select_sort_name, self:_get_sort_title(self._tbl_sort_datas[self._sort_select_index]))
+  end
+  if not_null(self._state_group) then
+    self._state_group:SetState(self._sort_is_descending and sort_order_state.descending or sort_order_state.ascending)
+  end
+end
+
+function M:_open_sort_dialog()
+  if not self:can_sort() then
+    return
+  end
+  local options = {}
+  for i, data in ipairs(self._tbl_sort_datas) do
+    table.insert(options, {
+      title = self:_get_sort_title(data),
+      value = i
+    })
+  end
+  common_ui_module:open_sort_dialog({
+    options = options,
+    selected_index = self._sort_select_index,
+    show_order = true,
+    is_descending = self._sort_is_descending,
+    on_selected = function(_, index, is_descending)
+      self:_on_sort_type_selected(index, is_descending)
+    end,
+    on_close = function()
+      if not_null(self._tog_sort) then
+        self._tog_sort:SetIsOnWithoutNotify(false)
+      end
+    end,
+    align_target = self._tog_sort.transform,
+    pos_state = sort_dialog_pos_state
+  })
+end
+
+function M:_clear_sort_data()
+  if self._tbl_sort_datas == nil then
+    return
+  end
+  local sort_cfg = LocalDataUtil.get_value(typeof(CS.PacketSortCfg), self._bag_show_type)
+  if not is_null(sort_cfg) then
+    sort_cfg:Clear()
+  end
+end
+
+function M:_on_sort_type_selected(index, is_descending)
+  index = index or self._sort_select_index
+  if self._tbl_sort_datas == nil or index < 1 or index > #self._tbl_sort_datas then
+    return
+  end
+  is_descending = is_descending == true
+  if self._sort_select_index == index and self._sort_is_descending == is_descending then
+    return
+  end
+  self._sort_select_index = index
+  self._sort_is_descending = is_descending
+  Logger.Log("[BuriedPoint] PacketSort 1201, index = " .. tostring(index) .. ", is_descending = " .. tostring(is_descending))
+  CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.packet_sort, "PacketSort", {})
+  CsPacketModuleUtil.SaveSortSelection(self._bag_show_type, index, is_descending)
+  self:_refresh_sort_btn()
+  local resorted = self:_resort_cur_show_data()
+  for tog_type in pairs(self._tbl_all_show_data) do
+    if not resorted or tog_type ~= self.cur_tog_type then
+      self._tbl_all_show_data[tog_type] = nil
+      self._tbl_item_data_guid_and_index[tog_type] = nil
+    end
+  end
+  self:refresh_cur_show_data()
+  self:set_select_item_index(0)
+  self._is_reload_grid_scroller = true
+  self:refresh_bag()
+end
+
 function M:_on_cloth_change()
   self._is_cloth_change = false
+  local is_searching = string.is_valid(self._search_keyword)
+  if is_searching then
+    CsPacketModuleUtil.ClearSearchNameCache(self._bag_show_type)
+    for i, tab_info in ipairs(self._all_tab_infos) do
+      if i ~= self.cur_tog_type and tab_info:HasTag(EntityTagTags.Tags.clothing) then
+        self._tbl_all_show_data[i] = nil
+        self._tbl_item_data_guid_and_index[i] = nil
+        self:_invalidate_cs_guids(i)
+      end
+    end
+  end
   if not self:cur_tab_info_has_tag(EntityTagTags.Tags.clothing) then
+    if is_searching then
+      self:_refresh_tog_search_count(self._search_keyword)
+    end
     return
   end
   local all_make_guid = dic_to_table(appearance_module:get_player_all_cloth_make_guid_and_num())
@@ -1179,7 +1757,10 @@ function M:_on_cloth_change()
         end
         local index = self._tbl_item_data_guid_and_index[self.cur_tog_type][guid]
         if index == nil or index <= 0 then
-          table.insert(add_items, self:get_item_by_guid(guid))
+          local item = self:get_item_by_guid(guid)
+          if not is_searching or not_null(item) and CsPacketModuleUtil.IsSearchCfgIdMatched(self._bag_show_type, item.ConfigId) then
+            table.insert(add_items, item)
+          end
         end
       end
     end
@@ -1193,6 +1774,9 @@ function M:_on_cloth_change()
     for _, item in ipairs(add_items) do
       self:add_item_data(self.cur_tog_type, item)
     end
+  end
+  if is_searching then
+    self:_refresh_tog_search_count(self._search_keyword)
   end
   self:set_select_item_index(0)
   self:refresh_cur_show_data()

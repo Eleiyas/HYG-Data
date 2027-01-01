@@ -16,6 +16,7 @@ function M:init()
   self.config.prefab_path = "UI/ChatAction/ChatActionPanel"
   self.config.type = EUIType.Dialog
   self._show_reaction = true
+  self.config.enable_ui_state = true
   self.config.player_ctrl_cfg = {
     ctrl_cfg = {
       move = false,
@@ -323,11 +324,11 @@ function M:_setup_action(action, cfg, is_friend_locked)
       UIUtil.show_tips_by_text_id("Action_Suit_Tips1", tips_param)
       return
     end
-    CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.furnish_reaction, "Reaction", {
-      id = cfg.id
-    })
     action:set_red_point()
     if not self._show_reaction then
+      CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.furnish_reaction, "Reaction", {
+        id = cfg.id
+      })
       if cfg.id == 10011 then
         self:_open_photo_face_to_face_share()
       else
@@ -336,6 +337,13 @@ function M:_setup_action(action, cfg, is_friend_locked)
       self:close_self()
       return
     end
+    if ReactionClickThrottle:blocked() then
+      return
+    end
+    ReactionClickThrottle:mark()
+    CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.furnish_reaction, "Reaction", {
+      id = cfg.id
+    })
     local target_guid = 0
     if cfg.participant == 2 and self._player_data then
       target_guid = self._player_data.PlayerGuid
@@ -366,6 +374,10 @@ function M:_open_photo_face_to_face_share()
   if photo_module:try_block_face_to_face_share_with_tip() then
     return
   end
+  local uid = self._player_data and self._player_data.PlayerUid or 0
+  if uid == 0 then
+    return
+  end
   photo_module:open_album_page({
     is_multiple_select_mode = true,
     multiple_mode_max_select_num = photo_module:get_share_photo_max_num(),
@@ -380,7 +392,7 @@ function M:_open_photo_face_to_face_share()
       if #share_photos <= 0 then
         return
       end
-      photo_module:share_photo_multiple(share_photos, self._player_data and self._player_data.PlayerUid)
+      photo_module:share_photo_multiple(share_photos, uid)
     end
   })
 end

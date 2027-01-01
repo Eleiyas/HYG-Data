@@ -80,8 +80,11 @@ function M:refresh(item_data, sequence)
 end
 
 function M:_get_display_sequence()
-  if self.item_data.Type == CodexDataType.Creature and self.item_data.CodexCfg then
-    return self.item_data.CodexCfg.index
+  if self.item_data.Type == CodexDataType.Creature then
+    local codex_cfg = self.item_data.CodexCfg
+    if not_null(codex_cfg) and not codex_cfg.__empty and codex_cfg.index > 0 then
+      return codex_cfg.index
+    end
   end
   return self.sequence
 end
@@ -92,7 +95,10 @@ function M:_set_lock_sequence()
     return
   end
   local seq_str = string.format("%03d", sequence)
-  UIUtil.set_text(self._txt_lock_num, seq_str)
+  UIUtil.set_text(self._txt_num, seq_str)
+  if not_null(self._txt_lock_num) then
+    UIUtil.set_text(self._txt_lock_num, seq_str)
+  end
 end
 
 function M:_set_collection_time()

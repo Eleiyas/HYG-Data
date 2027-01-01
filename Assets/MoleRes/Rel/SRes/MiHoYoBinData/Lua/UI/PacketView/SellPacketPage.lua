@@ -46,7 +46,11 @@ function M:on_enable()
     CsGameplayUtilitiesCameraUtil.PushStateAndSetTargetByEntity(self._shop_camera_state, player_entity, target_entity)
   else
     UIUtil.set_active(self._obj_btn_group, cfg_id ~= 10754)
-    self._shop_camera_state = "UIShopFocusR"
+    if cfg_id ~= 10754 then
+      self._shop_camera_state = "UIShopFocusR"
+    else
+      self._shop_camera_state = "UIShopFocusCabinetR"
+    end
     CsGameplayUtilitiesCameraUtil.PushStateAndSetTargetByEntity(self._shop_camera_state, target_entity, target_entity)
   end
 end
@@ -79,9 +83,15 @@ function M:_add_ui_listener()
     self:_on_btn_sell_click()
   end)
   self:bind_callback(self._btn_sell_tab, function()
+    if shop_module:try_block_glenn_shop_with_tip() then
+      return
+    end
     self:_switch_tab(true)
   end)
   self:bind_callback(self._btn_shop_tab, function()
+    if shop_module:try_block_glenn_shop_with_tip() then
+      return
+    end
     self:_switch_tab(false)
   end)
 end
@@ -102,7 +112,7 @@ function M:_on_btn_close_click_self()
   self._is_close = true
   self._is_sell_succeed = false
   CsShopModuleUtil.shopData:GetNpcShoeBuyState(0)
-  UIManagerInstance:close(self.guid)
+  self:close_self()
   EventCenter.Broadcast(EventID.Performance.OnGlennShopEnd, performance_value)
   if self.common_bag_panel then
     self.common_bag_panel:close_self()
@@ -110,13 +120,19 @@ function M:_on_btn_close_click_self()
 end
 
 function M:_on_btn_sell_click()
+  if shop_module:try_block_glenn_shop_with_tip() then
+    return
+  end
   local select_items = self:get_all_select_item_data()
   local food_market_tags = self:_get_gelian_food_market_sell_crops(select_items)
   if 0 < #food_market_tags then
+    if gelian_market_module:try_block_crop_market_with_tip() then
+      return
+    end
+    
     local function yes_callback()
       back_bag_module:open_packet_page({
         [1] = back_bag_module.bag_show_type.gelian_market,
-        
         [2] = back_bag_module.bag_main_type.normal
       })
     end
@@ -130,6 +146,9 @@ function M:_on_btn_sell_click()
   end
   
   local function sell_callback()
+    if shop_module:try_block_glenn_shop_with_tip() then
+      return
+    end
     local items = {}
     for _, item_data in pairs(select_items) do
       for guid, num in pairs(back_bag_module:get_select_stack_info_by_stack_id(item_data.server_data.StackGuid)) do
@@ -289,17 +308,8 @@ function M:_get_gelian_food_market_sell_crops(items)
   local is_self = player_module:get_player_uid() == player_module:get_scene_owner_uid()
   for i = 1, #tags do
     local tag = tags[i]
-    local sell_limit = CsGeLianMarketModuleUtil.GetSellLimit(tag)
-    local sell_data = CsGeLianMarketModuleUtil.GetSellDataByTag(tag)
-    local sell_count = 0
-    if is_self then
-      sell_count = sell_data and sell_data.selfSellCount or 0
-    else
-      local count_dict = dic_to_table(sell_data and sell_data.friendSellCountDic)
-      local friend_id = player_module:get_scene_owner_uid()
-      sell_count = count_dict[friend_id] or 0
-    end
-    if sell_limit > sell_count then
+    local sell_limit = CsGeLianMarketModuleUtil.GetSellLimitByScope(tag, is_self)
+    if 0 < sell_limit then
       table.insert(final_tags, tag)
     end
   end

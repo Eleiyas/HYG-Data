@@ -100,14 +100,7 @@ function M:refresh()
 end
 
 function M:_format_num(num)
-  if num < ABBREV_MIN_VALUE then
-    local language_type_value = LocManagerIns:get_cur_lan_type()
-    if language_type_value == LanguageType.LanguageSc then
-      return num
-    end
-    return TextMapFormatUtil.FormatInteger(num, language_type_value)
-  end
-  return TextMapFormatUtil.FormatAbbreviation(num)
+  return TextMapFormatUtil.FormatAbbreviationFrom(num, ABBREV_MIN_VALUE)
 end
 
 function M:get_coin_num()

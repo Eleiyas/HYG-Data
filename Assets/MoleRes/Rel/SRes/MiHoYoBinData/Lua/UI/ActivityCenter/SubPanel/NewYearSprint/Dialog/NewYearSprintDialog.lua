@@ -215,7 +215,7 @@ function M:_refresh_reward_list()
     if panel ~= nil then
       local item_id = item_ids[index]
       panel:set_item_data(item_id, nil)
-      panel:bind_item_info_btn(item_id)
+      panel:bind_item_info_btn(item_id, nil, true)
       panel:set_active(true)
     end
   end

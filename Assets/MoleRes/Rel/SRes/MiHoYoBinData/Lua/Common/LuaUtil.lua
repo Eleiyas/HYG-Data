@@ -17,24 +17,14 @@ function _ENV:pack_with_3c(func, ...)
   end
 end
 
-function can_enter_function_entrance(entrance_id, fallback_to_default_3c)
-  local cfg = entrance_id and LocalDataUtil.get_value(typeof(FunctionEntranceStateCfg), entrance_id)
-  local tag_id = cfg and cfg.uiStateTag.TagId or 0
-  if tag_id == 0 then
-    return not fallback_to_default_3c or GameplayUtilities_Avatar.UIDefaultValidatePlayerStates()
-  end
-  if GameplayUtilities_Avatar.UIValidateState(tag_id) then
-    return true
-  end
-  UIUtil.show_tips_by_text_id("Common_Page_Lock_Tip")
-  return false
-end
-
-function _ENV:pack_with_entrance_3c(func, entrance_id)
+function _ENV:pack_with_entrance_3c(func, entrance_id, fallback_to_default_3c)
   assert(self == nil or type(self) == "table")
   assert(func ~= nil and type(func) == "function")
+  if fallback_to_default_3c == nil then
+    fallback_to_default_3c = true
+  end
   return function(...)
-    if can_enter_function_entrance(entrance_id, true) then
+    if Lua3CUtil.can_enter_function_entrance(entrance_id, fallback_to_default_3c) then
       func(self, ...)
     end
   end
@@ -318,29 +308,9 @@ function close_tbl(tbl)
   return nil
 end
 
+UI_GUID_COUNTER = UI_GUID_COUNTER or 0
+
 function create_guid()
-  local seed = {
-    "0",
-    "1",
-    "2",
-    "3",
-    "4",
-    "5",
-    "6",
-    "7",
-    "8",
-    "9",
-    "a",
-    "b",
-    "c",
-    "d",
-    "e",
-    "f"
-  }
-  local tb = {}
-  for i = 1, 32 do
-    table.insert(tb, seed[math.random(1, 16)])
-  end
-  local sid = table.concat(tb)
-  return string.format("%s-%s-%s-%s-%s", string.sub(sid, 1, 8), string.sub(sid, 9, 12), string.sub(sid, 13, 16), string.sub(sid, 17, 20), string.sub(sid, 21, 32))
+  UI_GUID_COUNTER = UI_GUID_COUNTER + 1
+  return tostring(UI_GUID_COUNTER)
 end

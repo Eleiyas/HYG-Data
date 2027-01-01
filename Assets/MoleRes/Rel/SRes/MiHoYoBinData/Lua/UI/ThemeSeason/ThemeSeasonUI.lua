@@ -1,10 +1,34 @@
 theme_season_module = theme_season_module or {}
 local MAIN_PAGE_CLS = "UI/ThemeSeason/ThemeSeasonMainPage"
+local IMPRESSION_HALL_PAGE_CLS = "UI/ThemeSeason/ThemeSeasonNpcImpressionHallPage"
+local PRELOAD_TIMEOUT_SEC = 8
 local GIFT_CONFIRM_TEXT_ID = "ThemeSeason_UI_047"
 local GIFT_DIALOG_TITLE_TEXT_ID = "ThemeSeason_UI_050"
-local GIFT_CONFIRM_TITLE_TEXT_ID = "ThemeSeason_UI_065"
+local CONFIRM_TITLE_TEXT_ID = "ThemeSeason_UI_065"
+
+function theme_season_module:is_theme_season_blocked()
+  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseThemeSeason)
+end
+
+function theme_season_module:is_theme_season_entry_hidden()
+  return self:is_theme_season_blocked() and CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchHideMode(EmergencySwitchType.EmergencySwitchCloseThemeSeason)
+end
+
+function theme_season_module:try_block_theme_season_with_tip()
+  if not self:is_theme_season_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
 
 function theme_season_module:open_theme_season_main_page()
+  if self:is_theme_season_entry_hidden() then
+    return
+  end
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
   local guid = UIManagerInstance:open(MAIN_PAGE_CLS)
   self._main_page_guid = guid
 end
@@ -25,7 +49,7 @@ function theme_season_module:on_coin_item_add_click(coin_id)
 end
 
 function theme_season_module:try_block_bp_shop_with_tip()
-  if not CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseBpShop) then
+  if not CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseBpShop) and not CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseCurioShopBp) then
     return false
   end
   CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
@@ -33,6 +57,9 @@ function theme_season_module:try_block_bp_shop_with_tip()
 end
 
 function theme_season_module:open_bp_pay_page()
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
   if self:try_block_bp_shop_with_tip() then
     return
   end
@@ -43,6 +70,9 @@ function theme_season_module:open_bp_pay_page()
 end
 
 function theme_season_module:open_plot_page()
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
   if not self:_ensure_season_active() then
     return
   end
@@ -50,6 +80,9 @@ function theme_season_module:open_plot_page()
 end
 
 function theme_season_module:open_daily_page()
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
   if not self:_ensure_season_active() then
     return
   end
@@ -57,13 +90,80 @@ function theme_season_module:open_daily_page()
 end
 
 function theme_season_module:open_npc_impression_hall_page()
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
   if not self:_ensure_season_active() then
     return
   end
-  UIManagerInstance:open("UI/ThemeSeason/ThemeSeasonNpcImpressionHallPage")
+  if UIManagerInstance:is_singleton_window_busy(IMPRESSION_HALL_PAGE_CLS) then
+    local hall_page = UIManagerInstance:get_window_by_class(IMPRESSION_HALL_PAGE_CLS)
+    if hall_page ~= nil and hall_page.switch_to_npc_tab ~= nil then
+      hall_page:switch_to_npc_tab()
+    end
+  end
+  self:_open_impression_hall_with_preload(nil)
+end
+
+function theme_season_module:_open_impression_hall_with_preload(extra_data)
+  if self._hall_open_input_locked then
+    return
+  end
+  local npc_id = self:get_default_impression_hall_npc_id()
+  local star_cfg = 0 < npc_id and companion_star_module:get_star_map_cfg_by_npc_id(npc_id) or nil
+  if star_cfg == nil or 0 < CsNPCSphereLandManagerUtil.GetCurStarId() then
+    UIManagerInstance:open(IMPRESSION_HALL_PAGE_CLS, extra_data)
+    return
+  end
+  self:cancel_open_impression_hall()
+  local seq = self._hall_open_seq
+  InputManagerIns:lock_input(input_lock_from.Common)
+  self._hall_open_input_locked = true
+  UIManagerInstance:pre_open(IMPRESSION_HALL_PAGE_CLS, extra_data)
+  companion_star_module:_init_screen_setting_obj(nil)
+  
+  local function open_page(start_star_load)
+    if seq ~= self._hall_open_seq then
+      return
+    end
+    self._hall_open_seq = self._hall_open_seq + 1
+    InputManagerIns:unlock_input(input_lock_from.Common)
+    self._hall_open_input_locked = false
+    if start_star_load and CsNPCSphereLandManagerUtil.curMap ~= nil then
+      CsNPCSphereLandManagerUtil.ShowStar(star_cfg.npcstarid)
+    end
+    UIManagerInstance:open(IMPRESSION_HALL_PAGE_CLS, extra_data)
+  end
+  
+  CsCoroutineManagerUtil.Invoke(PRELOAD_TIMEOUT_SEC, function()
+    if seq == self._hall_open_seq then
+      Logger.LogWarning("[ThemeSeason] impression hall map preload timeout, open page directly")
+    end
+    open_page(false)
+  end)
+  CsNPCSphereLandManagerUtil.LoadMap(star_cfg.npcstarmapid, function()
+    if seq ~= self._hall_open_seq then
+      if CsNPCSphereLandManagerUtil.GetCurStarId() == 0 and UIManagerInstance:is_in_stack(IMPRESSION_HALL_PAGE_CLS) == nil and UIManagerInstance:is_in_stack("UI/CompanionStarDetail/StarBayPage") == nil then
+        CsNPCSphereLandManagerUtil.UnloadAll()
+      end
+      return
+    end
+    open_page(true)
+  end)
+end
+
+function theme_season_module:cancel_open_impression_hall()
+  self._hall_open_seq = (self._hall_open_seq or 0) + 1
+  if self._hall_open_input_locked then
+    InputManagerIns:unlock_input(input_lock_from.Common)
+    self._hall_open_input_locked = false
+  end
 end
 
 function theme_season_module:open_season_codex_page()
+  if self:try_block_theme_season_with_tip() then
+    return false
+  end
   local season_id = self:get_cur_season_id()
   if season_id == 0 then
     return false
@@ -73,13 +173,19 @@ function theme_season_module:open_season_codex_page()
 end
 
 function theme_season_module:open_graduation_dialog()
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
   if not self:_ensure_season_active() then
     return
   end
-  UIManagerInstance:open("UI/ThemeSeason/ThemeSeasonGraduationDialog")
+  self:_open_impression_hall_with_preload({tab = "graduation"})
 end
 
 function theme_season_module:open_bp_gift_dialog(gift_item_id)
+  if self:try_block_theme_season_with_tip() then
+    return false
+  end
   if not self:_ensure_season_active() then
     return false
   end
@@ -90,7 +196,7 @@ function theme_season_module:open_bp_gift_dialog(gift_item_id)
     title_key = GIFT_DIALOG_TITLE_TEXT_ID,
     gift_item_id = gift_item_id,
     gift_item_num = theme_season_module.GIFT_ITEM_NUM,
-    confirm_title_key = GIFT_CONFIRM_TITLE_TEXT_ID,
+    confirm_title_key = CONFIRM_TITLE_TEXT_ID,
     build_confirm_text = function(target)
       return UIUtil.get_text_by_id(GIFT_CONFIRM_TEXT_ID, item_module:get_item_name_by_id(gift_item_id), target and target.name or "", self:get_gift_bp_unlock_name(gift_item_id))
     end,
@@ -119,15 +225,216 @@ function theme_season_module:open_bp_gift_dialog(gift_item_id)
   return true
 end
 
+function theme_season_module:try_use_unlock_bp_item(item_data)
+  if is_null(item_data) then
+    return
+  end
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
+  local item_id = item_data.ConFigID
+  local item_guid = item_data.GUID
+  if self:try_block_unlock_bp_with_tip(item_id) then
+    return
+  end
+  local popup = UIUtil.get_confirm_popup()
+  popup:set_texts(self:get_unlock_bp_use_confirm_text(item_id), UIUtil.get_text_by_id("Common_Confirm"), UIUtil.get_text_by_id("Common_Cancel"), UIUtil.get_text_by_id(CONFIRM_TITLE_TEXT_ID))
+  popup:set_callbacks(function()
+    if self:try_block_theme_season_with_tip() then
+      return
+    end
+    if self:try_block_unlock_bp_with_tip(item_id) then
+      return
+    end
+    local cur_item = back_bag_module:get_item_by_guid(item_guid)
+    if is_null(cur_item) then
+      Logger.LogWarning(string.format("通用BP券%s在二确期间已不在背包中，取消本次使用", tostring(item_guid)))
+      return
+    end
+    item_module:play_eate_req(cur_item)
+  end)
+  popup:show()
+end
+
 function theme_season_module:open_bp_gift_giving_page()
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
   UIManagerInstance:open("UI/ThemeSeason/ThemeSeasonBpGiftGivingPage")
 end
 
 function theme_season_module:open_bp_gift_receive_dialog(ctx)
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
   if ctx == nil or ctx.gift_id == nil or ctx.gift_id <= 0 then
     return
   end
   UIManagerInstance:open("UI/ThemeSeason/ThemeSeasonBpGiftReceiveDialog", ctx)
+end
+
+function theme_season_module:open_npc_goods_reward_dialog(reward_items, on_close)
+  if reward_items == nil or #reward_items == 0 then
+    if on_close then
+      on_close()
+    end
+    return
+  end
+  UIManagerInstance:open("UI/ThemeSeason/NpcImpressionHallRewardDialog", {items = reward_items, on_close = on_close})
+end
+
+local BONUS_ARCHPOR_COUNT = 3
+
+function theme_season_module:get_npc_bonus_archpor_ids(npc_id, reward_items)
+  local archpor_id = CsCompanionStarModuleUtil.GetNpcArchporItemId(npc_id or 0)
+  local ids = {}
+  for _ = 1, BONUS_ARCHPOR_COUNT do
+    ids[#ids + 1] = archpor_id
+  end
+  return ids
+end
+
+function theme_season_module:get_npc_bonus_perform_id(npc_id, reward_items, is_batch)
+  if is_batch then
+    return self:_get_multi_reward_perform_id()
+  end
+  local goods_cfg = self:_find_bonus_goods_cfg_by_reward(npc_id, reward_items)
+  return goods_cfg and goods_cfg.rewardperformid or 0
+end
+
+function theme_season_module:_get_multi_reward_perform_id()
+  local param = self:get_const_param(self.CONST_TYPE.MULTI_REWARD_PERFORM_ID)
+  return math.tointeger(tonumber(param)) or 0
+end
+
+function theme_season_module:_find_bonus_goods_cfg_by_reward(npc_id, reward_items)
+  if reward_items == nil or npc_id == nil or npc_id <= 0 then
+    return nil
+  end
+  local rows = self:_get_npc_goods_cfg_index()[npc_id]
+  if rows == nil then
+    return nil
+  end
+  for i = 1, #reward_items do
+    local entry = reward_items[i]
+    if entry.bonus == true and 0 < (entry.id or 0) then
+      for j = 1, #rows do
+        local cfg = rows[j]
+        if cfg.bonus == true and cfg.itemid == entry.id then
+          return cfg
+        end
+      end
+    end
+  end
+  return nil
+end
+
+function theme_season_module:_save_bonus_reward_snapshot(npc_id, reward_items)
+  local item_ids = CS.System.Collections.Generic.List(CS.System.UInt32)()
+  if reward_items ~= nil then
+    for i = 1, #reward_items do
+      local entry = reward_items[i]
+      if entry.bonus == true and 0 < (entry.id or 0) then
+        item_ids:Add(entry.id)
+      end
+    end
+  end
+  CsThemeSeasonModuleUtil.SetBonusRewardSnapshot(npc_id, item_ids)
+end
+
+function theme_season_module:start_npc_bonus_perform(npc_id, reward_items, is_batch, on_finish)
+  local stage = self:get_active_exchange_stage()
+  if stage == nil then
+    return false
+  end
+  if stage.get_npc_id and stage:get_npc_id() ~= npc_id then
+    Logger.LogWarning("[ThemeSeason] bonus perform stage npc mismatch, stage: " .. tostring(stage:get_npc_id()) .. " npc: " .. tostring(npc_id))
+    return false
+  end
+  if self._bonus_perform_flow and not self._bonus_perform_flow:is_finished() then
+    return false
+  end
+  self:_save_bonus_reward_snapshot(npc_id, reward_items)
+  local flow_cls = require("UI/ThemeSeason/Stage/NpcBonusPerformFlow")
+  local flow = G.New(flow_cls, {
+    stage = stage,
+    reward_items = reward_items,
+    archpor_ids = self:get_npc_bonus_archpor_ids(npc_id, reward_items),
+    performance_id = self:get_npc_bonus_perform_id(npc_id, reward_items, is_batch),
+    prev_mode = theme_season_module.EXCHANGE_STAGE_MODE.PREVIEW,
+    on_finish = function()
+      self._bonus_perform_flow = nil
+      CsThemeSeasonModuleUtil.ClearBonusRewardSnapshot()
+      if on_finish then
+        on_finish()
+      end
+    end
+  })
+  self._bonus_perform_flow = flow
+  flow:start()
+  return true
+end
+
+function theme_season_module:is_npc_bonus_performing()
+  return self._bonus_perform_flow ~= nil and not self._bonus_perform_flow:is_finished()
+end
+
+function theme_season_module:abort_npc_bonus_perform()
+  if self._bonus_perform_flow then
+    self._bonus_perform_flow:abort()
+    self._bonus_perform_flow = nil
+  end
+end
+
+function theme_season_module:debug_start_npc_bonus_perform(item_id, is_batch)
+  local stage = self:get_active_exchange_stage()
+  if stage == nil then
+    return false, "没有就位的兑换舞台，先打开印象馆页或星湾兑换页签"
+  end
+  local npc_id = stage.get_npc_id and stage:get_npc_id() or 0
+  local reward_items
+  if item_id and 0 < item_id then
+    reward_items = {
+      {
+        id = item_id,
+        num = 1,
+        bonus = true
+      }
+    }
+  else
+    local goods_cfg = self:get_npc_bonus_goods_cfg(npc_id)
+    if goods_cfg == nil then
+      return false, "当前 NPC 没有配 bonus 商品，请在参数里指定物品 id"
+    end
+    reward_items = {
+      {
+        id = goods_cfg.itemid,
+        num = goods_cfg.itemcount or 1,
+        bonus = true
+      }
+    }
+  end
+  if not self:start_npc_bonus_perform(npc_id, reward_items, is_batch, nil) then
+    return false, "演出未启动：星球未就位，或已有演出在播"
+  end
+  return true, ""
+end
+
+function theme_season_module:get_npc_bonus_goods_cfg(npc_id)
+  if npc_id == nil or npc_id <= 0 then
+    return nil
+  end
+  local rows = self:_get_npc_goods_cfg_index()[npc_id]
+  if rows == nil then
+    return nil
+  end
+  for i = 1, #rows do
+    local cfg = rows[i]
+    if cfg.bonus == true and 0 < (cfg.itemid or 0) then
+      return cfg
+    end
+  end
+  return nil
 end
 
 function theme_season_module:open_bp_purchase_success_dialog(product_id)
@@ -149,11 +456,21 @@ function theme_season_module:open_bp_purchase_success_dialog(product_id)
 end
 
 function theme_season_module:open_chapter_detail_page(chapters, selected_index)
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
   UIManagerInstance:open("UI/ThemeSeason/ThemeSeasonChapterDetailPage", {chapters = chapters, selected_index = selected_index})
 end
 
 function theme_season_module:open_current_chapter_detail()
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
   if not self:_ensure_season_active() then
+    return
+  end
+  if not self:is_story_unlocked() then
+    self:open_plot_page()
     return
   end
   local acts = self:build_story_acts_data()
@@ -192,7 +509,20 @@ function theme_season_module:open_current_chapter_detail()
 end
 
 function theme_season_module:goto_season_task_in_memo(story_task_id)
-  local task_id = self:get_season_memo_task_id(story_task_id)
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
+  self:_open_season_memo_at_task(self:get_season_memo_task_id(story_task_id))
+end
+
+function theme_season_module:goto_season_task_in_memo_by_task_id(task_id)
+  if self:try_block_theme_season_with_tip() then
+    return
+  end
+  self:_open_season_memo_at_task(self:is_task_in_season_memo(task_id) and task_id or 0)
+end
+
+function theme_season_module:_open_season_memo_at_task(task_id)
   self:close_all_season_pages()
   if 0 < task_id then
     memo_module:open_memo_page(false, memo_module.tab_type.task, self:_get_season_memo_category_id(), task_id)
@@ -215,8 +545,7 @@ local SEASON_PAGE_CLASSES = {
   "UI/ThemeSeason/ThemeSeasonPlotPage",
   "UI/ThemeSeason/ThemeSeasonDailyPage",
   "UI/ThemeSeason/ThemeSeasonChapterDetailPage",
-  "UI/ThemeSeason/ThemeSeasonNpcImpressionHallPage",
-  "UI/ThemeSeason/ThemeSeasonGraduationDialog"
+  "UI/ThemeSeason/ThemeSeasonNpcImpressionHallPage"
 }
 
 function theme_season_module:_get_opened_main_page()

@@ -84,6 +84,10 @@ end
 
 function M:on_destroy()
   base.on_destroy(self)
+  if self._is_show_tool_bar then
+    self._is_show_tool_bar = false
+    InputManagerIns:lock_mouse_setup(false)
+  end
 end
 
 function M:update(deltaTime)
@@ -204,8 +208,11 @@ function M:_put_on_equip(cls)
   if cls.data.ItemGuid == 0 then
     CsToolUtil.PlayerManualUnequip(guid)
   else
-    CsToolUtil.EquipToolByMakeGuid(guid, cls.data.ItemGuid)
     local config_id = cls.data.ConfigId or 0
+    if CsQuickFarmingModuleUtil.IsFarmTool(config_id) then
+      CsQuickFarmingModuleUtil.EquipFarmToolFromToolWheel(cls.data.ItemGuid)
+    end
+    CsToolUtil.EquipToolByMakeGuid(guid, cls.data.ItemGuid)
     if config_id ~= 0 and config_id ~= 20015 then
       EventCenter.Broadcast(EventID.ShowStrength, 2)
     end
@@ -268,6 +275,10 @@ function M:_refresh_tools_ui()
     end
     self:_set_tool_item(cls, i)
   end
+  local select_cls = items[self._cur_select_index]
+  if select_cls then
+    select_cls:set_selected(true)
+  end
 end
 
 function M:_set_tool_item(cls, index)
@@ -278,6 +289,9 @@ function M:_set_tool_item(cls, index)
 end
 
 function M:_on_tool_item_click(cls)
+  if not self._is_tab_down then
+    return
+  end
   self:_put_on_equip(cls)
   self._is_tab_down = false
   self:_hide_tool_bar()
@@ -326,7 +340,9 @@ function M:_on_tool_item_drop(cls)
   local real_src = self._display_to_real[self._dragging_index] or self._dragging_index
   local real_dst = self._display_to_real[cls.index] or cls.index
   player_module:exchange_quick_slot_req(real_src, real_dst)
-  cls:set_selected(false)
+  if not self._is_list then
+    self:_set_tool_index(cls.index)
+  end
 end
 
 function M:_on_tool_item_end_drag(cls)
@@ -346,6 +362,9 @@ function M:_refresh_all_slot(enable)
 end
 
 function M:_update_rotate()
+  if not self._is_mouse_position_ready then
+    return
+  end
   local all_count = #self._display_tools
   if all_count <= 0 then
     return
@@ -447,6 +466,13 @@ function M:_set_select_txt()
   UIUtil.set_text(self._txt_equip_name, name_str)
 end
 
+function M:_reset_all_items_transition()
+  local items = self:_get_current_tools_items()
+  for _, cls in pairs(items) do
+    cls:reset_transition_state()
+  end
+end
+
 function M:_init_select(skip_select_txt)
   local items = self:_get_current_tools_items()
   local last_cls = items[self._cur_select_index]
@@ -492,6 +518,13 @@ function M:_handle_tab_down(action)
     })
     return
   end
+  if InputManagerIns:is_joystick() then
+    if not self._is_tab_down then
+      self._is_tab_down = true
+      self:_show_tool_bar()
+    end
+    return
+  end
   self._is_tab_down = not self._is_tab_down
   local guid = player_module:get_last_equip_make_guid()
   if Time.realtimeSinceStartup - self._tab_down_click_time < show_tool_bar_max_time and 0 < guid then
@@ -508,6 +541,9 @@ function M:_handle_tab_down(action)
 end
 
 function M:_handle_tab_up(action)
+  if not self._is_tab_down then
+    return
+  end
   local items = self:_get_current_tools_items()
   local cls = items[self._cur_select_index]
   if InputManagerIns:is_key_mouse() and action ~= nil and cls == nil then
@@ -539,6 +575,9 @@ function M:_show_tool_wheel_panel()
 end
 
 function M:_enable_mouse_tool_wheel_mode()
+  if not self._is_show_tool_bar then
+    return
+  end
   self._ui_follow_mouse:SetIsCanUpdate(false)
   InputManagerIns:mouse_tool_wheel_mode(self:_get_mouse_position())
   InputManagerIns:lock_mouse_setup(true)
@@ -547,6 +586,7 @@ function M:_enable_mouse_tool_wheel_mode()
       return
     end
     self:_init_select()
+    self:_reset_all_items_transition()
     self._is_mouse_position_ready = true
     self._ui_follow_mouse:SetIsCanUpdate(true)
   end)
@@ -603,9 +643,7 @@ function M:exit_anim_call_back()
   self:_init_select(true)
   UIUtil.set_active(self._trans_tool_bar, false)
   UIUtil.set_active(self._trans_tool_list, false)
-  if InputManagerIns:is_key_mouse() then
-    InputManagerIns:lock_mouse_setup(false)
-  end
+  InputManagerIns:lock_mouse_setup(false)
   self.holder:refresh_ability_availability()
 end
 

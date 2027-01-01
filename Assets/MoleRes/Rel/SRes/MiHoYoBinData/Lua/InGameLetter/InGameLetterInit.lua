@@ -18,7 +18,6 @@ end
 function in_game_letter_module:add_event()
   self:remove_event()
   self._events = {}
-  self._events[EventID.VCLetterBoxReady] = pack(self, in_game_letter_module.check_unread_letter)
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
   end

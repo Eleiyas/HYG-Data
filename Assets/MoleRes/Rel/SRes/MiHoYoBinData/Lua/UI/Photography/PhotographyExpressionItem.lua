@@ -50,7 +50,10 @@ function M:refresh(cfg, cur_select)
   local is_sit_can_play_action = cfg.canplaywhensit == 1
   self._toggle.interactable = true
   self._toggle.isResponse = true
-  if in_sit_state then
+  if 1 < cfg.canplaywhensit or 1 < cfg.participant then
+    self._toggle.interactable = false
+    self._toggle.isResponse = false
+  elseif in_sit_state then
     self._toggle.interactable = is_sit_can_play_action
     self._toggle.isResponse = is_sit_can_play_action
   end

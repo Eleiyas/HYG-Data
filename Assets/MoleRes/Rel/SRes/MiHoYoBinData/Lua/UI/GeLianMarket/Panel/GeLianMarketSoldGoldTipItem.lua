@@ -11,17 +11,12 @@ function M.get_profit_threshold()
 end
 
 function M.get_current_sold_gold()
-  local sold_gold_map = dic_to_table(CsGeLianMarketModuleUtil.GetAllCropTagSoldGold()) or {}
-  local total = 0
-  for _, gold in pairs(sold_gold_map) do
-    total = total + (gold or 0)
-  end
-  return total
+  return CsGeLianMarketModuleUtil.GetSelfSoldGold()
 end
 
-function M:render(data)
-  local threshold = data and data.threshold or 0
-  local current_gold = data and data.current_gold or 0
+function M:render()
+  local threshold = self.get_profit_threshold()
+  local current_gold = self.get_current_sold_gold()
   local is_show = 0 < threshold
   if not is_show then
     self:set_active(false)

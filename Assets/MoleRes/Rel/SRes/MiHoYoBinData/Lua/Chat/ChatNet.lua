@@ -30,13 +30,11 @@ function chat_module:pull_private_chat_req(uid, sequence, num)
     PullNum = num
   }
   NetHandlerIns:send_data(PullPrivateChatReq, data)
-  print("[chat_net]pull_private_chat_req:" .. table.serialize(data))
 end
 
 function chat_module:read_private_chat_req(uid, sequence)
   local data = {TargetUid = uid, ReadSequence = sequence}
   NetHandlerIns:send_data(ReadPrivateChatReq, data)
-  print("[chat_net]read_private_chat_req:" .. table.serialize(data))
 end
 
 function chat_module:_handle_private_chat_rsp(data)
@@ -46,7 +44,6 @@ function chat_module:_handle_private_chat_rsp(data)
   if data.Retcode == 0 then
     lua_event_module:send_event(lua_event_module.event_type.on_chat_succ)
   end
-  print("[chat_net]_handle_private_chat_rsp:" .. table.serialize(data))
 end
 
 function chat_module:_handle_channel_chat_rsp(data)
@@ -195,7 +192,6 @@ function chat_module:_handle_read_private_chat_rsp(server_data)
     friend_data.read_sequence = data.req.read_sequence
   end
   lua_event_module:send_event(lua_event_module.event_type.refresh_chat_red_state)
-  print("[chat_net]_handle_read_private_chat_rsp:" .. table.serialize(data))
 end
 
 return chat_module

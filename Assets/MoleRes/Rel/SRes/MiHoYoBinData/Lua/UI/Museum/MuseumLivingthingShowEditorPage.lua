@@ -2,9 +2,81 @@ local M = G.Class("MuseumLivingthingShowEditorPage", G.UIWindow)
 local base = G.UIWindow
 local editor_item_class = "UI/Museum/MuseumLivingthingShowEditorItem"
 local arrow_hint_scene_type = scene_ui_manager.SceneType.MuseumArrow
+local forbidden_watch_text_id = "Gallery_ForbiddenWatch"
+local camera_rebind_delay = 0.05
+local camera_rebind_interval = 0.1
+local camera_rebind_times = 30
+local camera_rebind_settle_delay = 2
 local TIER_CUR_AREA = 1
 local TIER_OTHER_AREA = 2
 local TIER_NOT_EXHIBITED = 3
+local REPLACE_OPT_BIGGEST = 0
+local REPLACE_OPT_HETERO = 1
+local replace_option_text_ids = {
+  [REPLACE_OPT_BIGGEST] = "Gallery_Replace_Button_Size",
+  [REPLACE_OPT_HETERO] = "Gallery_Replace_Button_Color"
+}
+local replace_none_text_ids = {
+  [REPLACE_OPT_BIGGEST] = "Gallery_Replace_Sizetips",
+  [REPLACE_OPT_HETERO] = "Gallery_Replace_Colortips"
+}
+local replace_title_text_id = "Gallery_Replace_Button"
+local filter_dialog_cls = "UI/CommonUI/Filter/CommonFilterDialog"
+local FILTER_QUALITY = "quality"
+local FILTER_APPEARANCE = "appearance"
+local FILTER_SIZE = "size"
+local FILTER_DISPLAY = "display"
+local QUALITY_GOLD = 3
+local QUALITY_PURPLE = 2
+local QUALITY_WHITE = 0
+local quality_filter_options = {
+  {
+    key = QUALITY_GOLD,
+    label_text_id = "Gallery_Filter_Quality_G",
+    color = Color(0.9686274509803922, 0.8313725490196079, 0.403921568627451, 1)
+  },
+  {
+    key = QUALITY_PURPLE,
+    label_text_id = "Gallery_Filter_Quality_P",
+    color = Color(0.6980392156862745, 0.47058823529411764, 0.9019607843137255, 1)
+  },
+  {
+    key = QUALITY_WHITE,
+    label_text_id = "Gallery_Filter_Quality_W",
+    color = Color(1, 1, 1, 1)
+  }
+}
+local APPEARANCE_NORMAL = 0
+local APPEARANCE_VARIANT = 1
+local DISPLAY_NONE = 0
+
+local function get_quality_key(rank)
+  if rank >= QUALITY_GOLD then
+    return QUALITY_GOLD
+  elseif rank == QUALITY_PURPLE then
+    return QUALITY_PURPLE
+  end
+  return QUALITY_WHITE
+end
+
+local function get_appearance_key(info)
+  return info.is_variant and APPEARANCE_VARIANT or APPEARANCE_NORMAL
+end
+
+local function is_filter_on(group_selected)
+  return group_selected ~= nil and next(group_selected) ~= nil
+end
+
+local function is_filter_match(group_selected, key)
+  if not is_filter_on(group_selected) then
+    return true
+  end
+  return group_selected[key] == true
+end
+
+local function add_count(counts, key)
+  counts[key] = (counts[key] or 0) + 1
+end
 
 function M:init()
   base.init(self)
@@ -18,6 +90,9 @@ function M:on_create()
   self._item_cfgs = ExcelDataUtil.get_table(typeof(BItemCfg)) or {}
   self._items = {}
   self._creatures = {}
+  self._show_creatures = {}
+  self._filter_selected = {}
+  self._bag_creatures = {}
   self._exhibit_area_map = {}
   self._cur_area_exhibits = {}
   self._selected_config_id = nil
@@ -28,6 +103,8 @@ function M:on_create()
   self._is_auto_display = true
   self._waiting_auto_display = false
   self._auto_display_token = 0
+  self._waiting_replace = false
+  self._replace_token = 0
   self._trans_parent = not_null(self._obj_item) and self._obj_item.transform.parent or nil
   UIUtil.set_active(self._obj_item, false)
   self:_add_btn_listener()
@@ -38,12 +115,15 @@ function M:on_enable()
   self._is_close = false
   self._interact_id = self:get_extra_data()
   self._camera_area_id = self._interact_id
-  self._handbook_dic = dic_to_table(CsGalleryModuleUtil.HandbookDic)
+  self._filter_selected = {}
   self:_build_area_list()
   self:_get_area_info()
   self:_build_creature_pool()
+  self:_build_bag_creature_pool()
   self:_refresh_area()
   self:_refresh_auto_display()
+  self:_refresh_replace_entry()
+  self:_refresh_replace_dropdown_text()
   self:_set_ui_hidden(false)
 end
 
@@ -53,13 +133,25 @@ function M:on_disable()
   self._waiting_set_display = false
   self._auto_display_token = (self._auto_display_token or 0) + 1
   self._waiting_auto_display = false
+  self._replace_token = (self._replace_token or 0) + 1
+  self._waiting_replace = false
   self._arrow_token = (self._arrow_token or 0) + 1
+  self:_stop_camera_rebind()
+  self._camera_settle_until = nil
   scene_ui_manager:close_scene(arrow_hint_scene_type)
 end
 
 function M:on_close()
   base.on_close(self)
   self:_pop_display_state()
+end
+
+function M:on_destroy()
+  if not is_null(self._dropdown_replace) and self._replace_dropdown_show_hide ~= nil then
+    self._dropdown_replace.onShowHide:RemoveListener(self._replace_dropdown_show_hide)
+    self._replace_dropdown_show_hide = nil
+  end
+  base.on_destroy(self)
 end
 
 function M:on_before_close()
@@ -83,6 +175,8 @@ function M:_add_btn_listener()
     self:_switch_area(1)
   end)
   self:bind_callback(self._tog_switch, pack(self, M._on_auto_display_click))
+  self:bind_callback(self._btn_replace_select, pack(self, M._on_btn_filter_click))
+  self:_init_replace_dropdown()
 end
 
 function M:_on_btn_close_click()
@@ -136,7 +230,15 @@ function M:_is_area_in_scene(interact_id)
   if interact_id == self._interact_id then
     return true
   end
-  return not is_null(CsGalleryModuleUtil.CreatureTanks[interact_id])
+  return not is_null(self:_get_tank(interact_id))
+end
+
+function M:_get_tank(interact_id)
+  local ok, tank = CsGalleryModuleUtil.CreatureTanks:TryGetValue(interact_id)
+  if not ok then
+    return nil
+  end
+  return tank
 end
 
 function M:_get_auto_display_group_id()
@@ -203,8 +305,37 @@ function M:_build_creature_pool()
         rank = item_cfg and item_cfg.rank or 0,
         star_level = self:_get_star_level(config_id),
         is_variant = 0 < (donated_item.colorVariantId or 0),
+        size_scale = donated_item.sizeScale or 0,
         donate_time = donated_item.timestamp or 0,
         tier = TIER_NOT_EXHIBITED
+      })
+    end
+  end
+end
+
+function M:_build_bag_creature_pool()
+  self._bag_creatures = {}
+  if not CsGameplayUtilitiesWorldUtil.IsSelfOrPublicWorld() then
+    return
+  end
+  local wanted = {}
+  for _, info in ipairs(self._creatures) do
+    wanted[info.config_id] = true
+  end
+  local bag_items = list_to_table(CsPacketModuleUtil.GetItemsByBackPackType(CS.Proto.BackPackType.Biota)) or {}
+  for _, item in ipairs(bag_items) do
+    local config_id = item.ConFigID
+    if wanted[config_id] then
+      local list = self._bag_creatures[config_id]
+      if list == nil then
+        list = {}
+        self._bag_creatures[config_id] = list
+      end
+      table.insert(list, {
+        guid = item.GUID,
+        star_level = CsGalleryModuleUtil.GetStarLevelBySizeScale(item.SizeScale or 0),
+        is_variant = 0 < (item.ColorVariantId or 0),
+        size_scale = item.SizeScale or 0
       })
     end
   end
@@ -311,8 +442,9 @@ function M:_get_area_name(interact_id)
 end
 
 function M:_refresh_creature_list()
-  for i = 1, #self._creatures do
-    local info = self._creatures[i]
+  self:_apply_filter()
+  for i = 1, #self._show_creatures do
+    local info = self._show_creatures[i]
     local config_id = info.config_id
     local item = self:_get_or_create_item(i)
     item:refresh({
@@ -321,6 +453,9 @@ function M:_refresh_creature_list()
       star_level = info.star_level,
       is_exhibited = info.tier ~= TIER_NOT_EXHIBITED,
       area_name = self:_get_item_area_name(info),
+      is_variant = info.is_variant,
+      size_scale = info.size_scale,
+      bag_creatures = self._bag_creatures[config_id],
       on_click = function(clicked_id, is_select)
         self:_on_item_click(clicked_id, is_select)
       end,
@@ -329,12 +464,13 @@ function M:_refresh_creature_list()
       end
     })
   end
-  for i = #self._creatures + 1, #self._items do
+  for i = #self._show_creatures + 1, #self._items do
     UIUtil.set_active(self._items[i].trans, false)
   end
   if not_null(self._trans_parent) then
     LayoutRebuilder.ForceRebuildLayoutImmediate(self._trans_parent)
   end
+  self._ui_state_empty:SetState(#self._show_creatures > 0 and 1 or 0)
 end
 
 function M:_get_item_area_name(info)
@@ -357,18 +493,25 @@ function M:_get_or_create_item(index)
 end
 
 function M:_get_star_level(config_id)
-  local entity_handbook = self._handbook_dic[config_id]
-  return entity_handbook and entity_handbook.StarLevel or 0
+  return CsGalleryModuleUtil.GetDonatedStarLevel(config_id)
 end
 
 function M:_on_item_click(config_id, is_select)
+  if is_select and self:_is_lizard(config_id) then
+    UIUtil.show_tips(UIUtil.get_text_by_id(forbidden_watch_text_id))
+  end
   self:_set_select(is_select and config_id or nil)
 end
 
 function M:_set_select(config_id)
+  self:_stop_camera_rebind()
   self._selected_config_id = config_id
   for _, item in ipairs(self._items) do
     item:set_select(config_id ~= nil and item:get_config_id() == config_id)
+  end
+  if config_id ~= nil and self:_is_camera_settling(config_id) then
+    self:_schedule_settled_camera(config_id)
+    return
   end
   self:_pop_display_state()
   self:_refresh_arrow_hint(config_id)
@@ -401,7 +544,7 @@ function M:_get_creature_guid(config_id)
   if config_id == nil or not self._cur_area_exhibits[config_id] then
     return nil
   end
-  local tank = CsGalleryModuleUtil.CreatureTanks[self._interact_id]
+  local tank = self:_get_tank(self._interact_id)
   if is_null(tank) then
     return nil
   end
@@ -418,6 +561,228 @@ function M:_pop_display_state()
   end
   CsGameplayUtilitiesCameraUtil.PopState("GalleryDisplay")
   self._is_display_camera_pushed = false
+end
+
+function M:_schedule_camera_rebind()
+  local config_id = self._selected_config_id
+  if config_id ~= nil and self._camera_pending_select_id == config_id then
+    return
+  end
+  if config_id ~= nil and self._camera_rebind_settling and self._camera_rebind_config_id == config_id then
+    return
+  end
+  if not (self._is_display_camera_pushed and config_id ~= nil and self._cur_area_exhibits[config_id]) or self:_is_lizard(config_id) then
+    self:_stop_camera_rebind()
+    return
+  end
+  if self._camera_rebind_timer ~= nil and self._camera_rebind_config_id == config_id then
+    return
+  end
+  self:_stop_camera_rebind()
+  self._camera_rebind_config_id = config_id
+  self._camera_rebind_old_guid = self:_get_creature_guid(config_id)
+  self._camera_rebind_token = (self._camera_rebind_token or 0) + 1
+  self:_start_camera_rebind_poll()
+end
+
+function M:_start_camera_rebind_poll()
+  self._camera_rebind_settling = false
+  self._camera_rebind_seen_guid = nil
+  local token = self._camera_rebind_token
+  if self._camera_rebind_timer ~= nil then
+    CsTimerManagerUtil.StopTimer(self._camera_rebind_timer)
+    self._camera_rebind_timer = nil
+  end
+  self._camera_rebind_left = camera_rebind_times
+  self._camera_rebind_timer = CsTimerManagerUtil.StartTimer(camera_rebind_delay, function()
+    self:_tick_camera_rebind(token)
+  end, camera_rebind_interval, camera_rebind_times)
+end
+
+function M:_tick_camera_rebind(token)
+  if token ~= self._camera_rebind_token then
+    return
+  end
+  local config_id = self._camera_rebind_config_id
+  if config_id == nil or config_id ~= self._selected_config_id or not self._is_display_camera_pushed then
+    self:_stop_camera_rebind()
+    return
+  end
+  local guid = self:_get_creature_guid(config_id)
+  if guid ~= nil and guid == self._camera_rebind_old_guid then
+    self:_stop_camera_rebind()
+    return
+  end
+  if self._camera_rebind_gone_at == nil then
+    self._camera_rebind_gone_at = Time.time
+  end
+  if guid ~= nil then
+    local remain = self:_rebind_settle_remain(config_id)
+    if remain <= 0 then
+      self:_finish_camera_rebind(config_id)
+      return
+    end
+    self:_arm_rebind_settle_timer(remain)
+    return
+  end
+  self._camera_rebind_left = (self._camera_rebind_left or 1) - 1
+  if 0 < self._camera_rebind_left then
+    return
+  end
+  self:_stop_camera_rebind()
+  self:_pop_display_state()
+  self:_refresh_arrow_hint(config_id)
+  self:_set_camera_to_exhibit()
+end
+
+function M:_rebind_settle_remain(config_id)
+  local remain = 0
+  if self._camera_rebind_gone_at ~= nil then
+    remain = camera_rebind_settle_delay - (Time.time - self._camera_rebind_gone_at)
+  end
+  local settle_until = self._camera_settle_until and self._camera_settle_until[config_id]
+  if settle_until ~= nil then
+    remain = math.max(remain, settle_until - Time.time)
+  end
+  return remain
+end
+
+function M:_arm_rebind_settle_timer(wait)
+  self._camera_rebind_settling = true
+  self._camera_rebind_seen_guid = self:_get_creature_guid(self._camera_rebind_config_id)
+  local token = self._camera_rebind_token
+  if self._camera_rebind_timer ~= nil then
+    CsTimerManagerUtil.StopTimer(self._camera_rebind_timer)
+    self._camera_rebind_timer = nil
+  end
+  self._camera_rebind_timer = CsTimerManagerUtil.StartTimer(math.max(0, wait), function()
+    self:_on_rebind_settle_timer(token)
+  end)
+end
+
+function M:_on_rebind_settle_timer(token)
+  if token ~= self._camera_rebind_token then
+    return
+  end
+  local config_id = self._camera_rebind_config_id
+  if config_id == nil or config_id ~= self._selected_config_id or not self._is_display_camera_pushed then
+    self:_stop_camera_rebind()
+    return
+  end
+  local guid = self:_get_creature_guid(config_id)
+  if guid ~= nil and guid == self._camera_rebind_old_guid then
+    self:_stop_camera_rebind()
+    return
+  end
+  if guid == nil then
+    self._camera_rebind_gone_at = nil
+    self:_start_camera_rebind_poll()
+    return
+  end
+  if guid ~= self._camera_rebind_seen_guid then
+    self._camera_rebind_gone_at = Time.time
+  end
+  local remain = self:_rebind_settle_remain(config_id)
+  if 0 < remain then
+    self:_arm_rebind_settle_timer(remain)
+    return
+  end
+  self:_finish_camera_rebind(config_id)
+end
+
+function M:_finish_camera_rebind(config_id)
+  self:_stop_camera_rebind()
+  self:_pop_display_state()
+  self:_refresh_arrow_hint(config_id)
+  self:_set_camera_to_exhibit_item(config_id)
+end
+
+function M:_note_camera_settle()
+  local donated_items = dic_to_table(CsGalleryModuleUtil.OwnerDonatedItems)
+  self._camera_settle_until = self._camera_settle_until or {}
+  local now = Time.time
+  for _, info in ipairs(self._creatures) do
+    if self._cur_area_exhibits[info.config_id] then
+      local donated_item = donated_items[info.config_id]
+      if donated_item ~= nil then
+        local is_variant = 0 < (donated_item.colorVariantId or 0)
+        local size_scale = donated_item.sizeScale or 0
+        local donate_time = donated_item.timestamp or 0
+        if info.is_variant ~= is_variant or info.size_scale ~= size_scale or info.donate_time ~= donate_time then
+          self._camera_settle_until[info.config_id] = now + camera_rebind_settle_delay
+        end
+      end
+    end
+  end
+end
+
+function M:_is_camera_settling(config_id)
+  local settle_until = self._camera_settle_until and self._camera_settle_until[config_id]
+  if settle_until == nil then
+    return false
+  end
+  if settle_until <= Time.time then
+    self._camera_settle_until[config_id] = nil
+    return false
+  end
+  return true
+end
+
+function M:_schedule_settled_camera(config_id)
+  local settle_until = self._camera_settle_until and self._camera_settle_until[config_id]
+  if settle_until == nil then
+    return
+  end
+  self:_stop_camera_rebind()
+  self._camera_pending_select_id = config_id
+  self._camera_rebind_token = (self._camera_rebind_token or 0) + 1
+  local token = self._camera_rebind_token
+  self:_arm_settled_camera_timer(config_id, token)
+end
+
+function M:_arm_settled_camera_timer(config_id, token)
+  local settle_until = self._camera_settle_until and self._camera_settle_until[config_id]
+  local wait = 0
+  if settle_until ~= nil then
+    wait = math.max(0, settle_until - Time.time)
+  end
+  if self._camera_rebind_timer ~= nil then
+    CsTimerManagerUtil.StopTimer(self._camera_rebind_timer)
+    self._camera_rebind_timer = nil
+  end
+  self._camera_rebind_timer = CsTimerManagerUtil.StartTimer(wait, function()
+    self:_on_settled_camera(config_id, token)
+  end)
+end
+
+function M:_on_settled_camera(config_id, token)
+  if token ~= self._camera_rebind_token or self._camera_pending_select_id ~= config_id or self._selected_config_id ~= config_id then
+    return
+  end
+  if self:_is_camera_settling(config_id) then
+    self:_arm_settled_camera_timer(config_id, token)
+    return
+  end
+  self._camera_rebind_timer = nil
+  self._camera_pending_select_id = nil
+  self:_pop_display_state()
+  self:_refresh_arrow_hint(config_id)
+  self:_set_camera_to_exhibit_item(config_id)
+end
+
+function M:_stop_camera_rebind()
+  self._camera_rebind_token = (self._camera_rebind_token or 0) + 1
+  if self._camera_rebind_timer ~= nil then
+    CsTimerManagerUtil.StopTimer(self._camera_rebind_timer)
+    self._camera_rebind_timer = nil
+  end
+  self._camera_rebind_config_id = nil
+  self._camera_rebind_old_guid = nil
+  self._camera_rebind_gone_at = nil
+  self._camera_rebind_left = 0
+  self._camera_rebind_settling = false
+  self._camera_rebind_seen_guid = nil
+  self._camera_pending_select_id = nil
 end
 
 function M:_on_checkbox_click(config_id)
@@ -464,11 +829,16 @@ function M:_refresh_exhibit_view()
   self:_collect_exhibit_state()
   self:_update_creature_tiers()
   UIUtil.set_text(self._txt_area_limit, string.format("%d/%d", self._cur_area_count, self._slot_count))
-  for i = 1, #self._creatures do
-    local info = self._creatures[i]
-    local item = self._items[i]
-    if item then
-      item:set_exhibit_state(info.tier ~= TIER_NOT_EXHIBITED, self:_get_item_area_name(info))
+  if is_filter_on(self._filter_selected[FILTER_DISPLAY]) then
+    self:_refresh_creature_list()
+    self:_reselect_after_refresh()
+  else
+    for i = 1, #self._show_creatures do
+      local info = self._show_creatures[i]
+      local item = self._items[i]
+      if item then
+        item:set_exhibit_state(info.tier ~= TIER_NOT_EXHIBITED, self:_get_item_area_name(info))
+      end
     end
   end
   if self._selected_config_id ~= nil and not self._cur_area_exhibits[self._selected_config_id] then
@@ -510,6 +880,269 @@ function M:_on_auto_display_click()
   end)
 end
 
+function M:_refresh_replace_entry()
+  UIUtil.set_active(self._obj_dropdown_replace, CsGameplayUtilitiesWorldUtil.IsSelfOrPublicWorld())
+end
+
+function M:_init_replace_dropdown()
+  if is_null(self._dropdown_replace) then
+    return
+  end
+  self._replace_title_text = self._dropdown_replace.captionText
+  self:_refresh_replace_dropdown_text()
+  self._dropdown_replace.captionText = nil
+  self._dropdown_replace.placeholder = self._replace_title_text
+  self:_reset_replace_dropdown()
+  self:bind_callback(self._dropdown_replace, pack(self, M._on_replace_option_click))
+  self._replace_dropdown_show_hide = pack(self, M._on_replace_dropdown_show_hide)
+  self._dropdown_replace.onShowHide:AddListener(self._replace_dropdown_show_hide)
+end
+
+function M:_on_replace_dropdown_show_hide(is_show)
+  if not is_show then
+    return
+  end
+  self:_refresh_replace_dropdown_items()
+end
+
+function M:_refresh_replace_dropdown_text()
+  if is_null(self._dropdown_replace) then
+    return
+  end
+  self._dropdown_replace.options:Clear()
+  for i = REPLACE_OPT_BIGGEST, REPLACE_OPT_HETERO do
+    local option = Dropdown.OptionData()
+    option.text = UIUtil.get_text_by_id(replace_option_text_ids[i])
+    self._dropdown_replace.options:Add(option)
+  end
+  if not is_null(self._replace_title_text) then
+    UIUtil.set_text_by_id(self._replace_title_text, replace_title_text_id)
+  end
+  self:_refresh_replace_dropdown_items()
+end
+
+function M:_refresh_replace_dropdown_items()
+  if is_null(self._dropdown_replace) then
+    return
+  end
+  local scroll_rect = self._dropdown_replace:GetComponentInChildren(typeof(ScrollRect))
+  if is_null(scroll_rect) or is_null(scroll_rect.content) then
+    return
+  end
+  local content = scroll_rect.content
+  local index = REPLACE_OPT_BIGGEST
+  for i = 0, content.childCount - 1 do
+    local child = content:GetChild(i)
+    if not is_null(child) and child.gameObject.activeSelf and index <= REPLACE_OPT_HETERO then
+      local label = child:Find("Item Label")
+      if not is_null(label) then
+        UIUtil.set_text_by_id(label, replace_option_text_ids[index])
+      end
+      index = index + 1
+    end
+  end
+end
+
+function M:_reset_replace_dropdown()
+  if is_null(self._dropdown_replace) then
+    return
+  end
+  self._dropdown_replace:SetValueWithoutNotify(-1)
+end
+
+function M:_on_replace_option_click(index)
+  self:_reset_replace_dropdown()
+  if self._waiting_replace then
+    return
+  end
+  local is_hetero = index == REPLACE_OPT_HETERO
+  self._replace_token = (self._replace_token or 0) + 1
+  local token = self._replace_token
+  self._waiting_replace = true
+  local req_count = CsGalleryModuleUtil.SendMuseumReplaceDonateReq(self._interact_id, is_hetero, function(retcode, replaced_count)
+    if token ~= self._replace_token then
+      return
+    end
+    self._waiting_replace = false
+    if retcode ~= 0 then
+      return
+    end
+    EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("Gallery_Replace_Result", replaced_count))
+    self:_refresh_creature_info()
+  end)
+  if req_count <= 0 then
+    self._waiting_replace = false
+    EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id(replace_none_text_ids[index]))
+  end
+end
+
+function M:_refresh_creature_info()
+  self:_note_camera_settle()
+  local donated_items = dic_to_table(CsGalleryModuleUtil.OwnerDonatedItems)
+  for _, info in ipairs(self._creatures) do
+    local donated_item = donated_items[info.config_id]
+    info.star_level = self:_get_star_level(info.config_id)
+    if donated_item ~= nil then
+      info.is_variant = 0 < (donated_item.colorVariantId or 0)
+      info.size_scale = donated_item.sizeScale or 0
+      info.donate_time = donated_item.timestamp or 0
+    end
+  end
+  self:_build_bag_creature_pool()
+  self:_refresh_creature_list()
+  self:_reselect_after_refresh()
+  self:_schedule_camera_rebind()
+end
+
+function M:_on_btn_filter_click()
+  UIManagerInstance:open(filter_dialog_cls, {
+    title_text_id = "Gallery_Filter_Title",
+    reset_text_id = "Gallery_Filter_Reset",
+    confirm_text_id = "Gallery_Filter_Confirm",
+    groups = self:_build_filter_groups(),
+    selected = self._filter_selected,
+    on_confirm = function(selected)
+      self:_on_filter_confirm(selected)
+    end
+  })
+end
+
+function M:_get_display_key(info)
+  return self._exhibit_area_map[info.config_id] or DISPLAY_NONE
+end
+
+function M:_build_filter_groups()
+  local quality_counts = {}
+  local appearance_counts = {}
+  local display_counts = {}
+  for _, info in ipairs(self._creatures) do
+    add_count(quality_counts, get_quality_key(info.rank))
+    add_count(appearance_counts, get_appearance_key(info))
+    add_count(display_counts, self:_get_display_key(info))
+  end
+  local quality_items = {}
+  for _, option in ipairs(quality_filter_options) do
+    table.insert(quality_items, {
+      key = option.key,
+      label_text_id = option.label_text_id,
+      color = option.color,
+      count = quality_counts[option.key] or 0
+    })
+  end
+  return {
+    {
+      key = FILTER_QUALITY,
+      title_text_id = "Gallery_Filter_Quality",
+      item_type = "TextColorCount",
+      is_multi = true,
+      items = quality_items
+    },
+    {
+      key = FILTER_APPEARANCE,
+      title_text_id = "Gallery_Filter_Appearance",
+      item_type = "TextCount",
+      is_multi = true,
+      items = {
+        {
+          key = APPEARANCE_NORMAL,
+          label_text_id = "Gallery_Filter_Appearance_Normal",
+          count = appearance_counts[APPEARANCE_NORMAL] or 0
+        },
+        {
+          key = APPEARANCE_VARIANT,
+          label_text_id = "Gallery_Filter_Appearance_Variant",
+          count = appearance_counts[APPEARANCE_VARIANT] or 0
+        }
+      }
+    },
+    {
+      key = FILTER_SIZE,
+      title_text_id = "Gallery_Filter_Size",
+      item_type = "SizeList",
+      is_multi = true,
+      items = {
+        {key = 3, star = 3},
+        {key = 2, star = 2},
+        {key = 1, star = 1}
+      }
+    },
+    {
+      key = FILTER_DISPLAY,
+      title_text_id = "Gallery_Filter_DisplayStatus",
+      item_type = "TextCount",
+      is_multi = true,
+      items = self:_build_display_filter_items(display_counts)
+    }
+  }
+end
+
+function M:_build_display_filter_items(display_counts)
+  local id_set = {}
+  for _, interact_id in ipairs(self._area_interact_ids) do
+    id_set[interact_id] = true
+  end
+  for interact_id in pairs(display_counts) do
+    if interact_id ~= DISPLAY_NONE then
+      id_set[interact_id] = true
+    end
+  end
+  local ids = {}
+  for interact_id in pairs(id_set) do
+    table.insert(ids, interact_id)
+  end
+  table.sort(ids)
+  local items = {}
+  for _, interact_id in ipairs(ids) do
+    table.insert(items, {
+      key = interact_id,
+      label = self:_get_area_title(interact_id),
+      count = display_counts[interact_id] or 0
+    })
+  end
+  table.insert(items, {
+    key = DISPLAY_NONE,
+    label_text_id = "Gallery_Filter_DisplayStatus_ND",
+    count = display_counts[DISPLAY_NONE] or 0
+  })
+  return items
+end
+
+function M:_is_creature_match_filter(info)
+  local selected = self._filter_selected
+  return is_filter_match(selected[FILTER_QUALITY], get_quality_key(info.rank)) and is_filter_match(selected[FILTER_APPEARANCE], get_appearance_key(info)) and is_filter_match(selected[FILTER_SIZE], info.star_level) and is_filter_match(selected[FILTER_DISPLAY], self:_get_display_key(info))
+end
+
+function M:_apply_filter()
+  self._show_creatures = {}
+  for _, info in ipairs(self._creatures) do
+    if self:_is_creature_match_filter(info) then
+      table.insert(self._show_creatures, info)
+    end
+  end
+end
+
+function M:_on_filter_confirm(selected)
+  self._filter_selected = selected or {}
+  self:_refresh_creature_list()
+  self:_reselect_after_refresh()
+end
+
+function M:_reselect_after_refresh()
+  local selected_id = self._selected_config_id
+  if selected_id == nil then
+    return
+  end
+  for _, info in ipairs(self._show_creatures) do
+    if info.config_id == selected_id then
+      for _, item in ipairs(self._items) do
+        item:set_select(item:get_config_id() == selected_id)
+      end
+      return
+    end
+  end
+  self:_set_select(nil)
+end
+
 function M:_set_camera_to_exhibit()
   if self._camera_area_id == self._interact_id then
     return
@@ -528,15 +1161,26 @@ function M:_set_camera_to_exhibit()
 end
 
 function M:_find_interaction_point_transform()
-  local tank = CsGalleryModuleUtil.CreatureTanks[self._interact_id]
+  local tank = self:_get_tank(self._interact_id)
   if tank and tank.GetTransform then
     return tank:GetTransform()
   end
   return nil
 end
 
+function M:_is_lizard(config_id)
+  return config_id ~= nil and CsGameplayTagUtilUtil.ConfigHasTag(config_id, EntityTagTags.Tags.organism_animal_landcreature_insect_terrestrialreptiles_gecko)
+end
+
 function M:_set_camera_to_exhibit_item(config_id)
-  local tank = CsGalleryModuleUtil.CreatureTanks[self._interact_id]
+  if self:_is_lizard(config_id) then
+    return
+  end
+  if self:_is_camera_settling(config_id) then
+    self:_schedule_settled_camera(config_id)
+    return
+  end
+  local tank = self:_get_tank(self._interact_id)
   if config_id and self._cur_area_exhibits[config_id] and tank then
     local creature_entity = tank:GetCreatureEntityByConfigId(config_id)
     local cam_point_trans = UIUtil.find_trans(tank.transform, "CameraPoint")
@@ -552,6 +1196,8 @@ end
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.onExhibitInfoUpdated, pack(self, M._refresh_exhibit_view))
+  self:add_evt_listener(EventID.onMuseumDonateInfoUpdated, pack(self, M._refresh_creature_info))
+  self:add_evt_listener(EventID.onAfterLanguageChange, pack(self, M._refresh_replace_dropdown_text))
 end
 
 function M:bind_input_action()

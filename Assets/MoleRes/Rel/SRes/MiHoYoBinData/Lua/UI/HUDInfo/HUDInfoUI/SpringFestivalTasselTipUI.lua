@@ -5,6 +5,7 @@ local GROUP_ID_TO_STATE = {
   [3] = 1
 }
 local DEFAULT_DURATION = 2
+local EXIT_ANIMATION_NAME = "anim_springfestival_commonnoticedialog_out"
 
 function M:init()
   base.init(self)
@@ -34,7 +35,7 @@ function M:_show_tip(group_id)
   end
   self.is_unlock = true
   self:start_close_timer(DEFAULT_DURATION, function(ui)
-    ui:close_self()
+    ui.binder:PlayAnimation(EXIT_ANIMATION_NAME, pack(ui, M.close_self))
   end)
 end
 

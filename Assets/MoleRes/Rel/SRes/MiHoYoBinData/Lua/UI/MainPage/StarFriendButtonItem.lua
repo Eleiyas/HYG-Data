@@ -94,11 +94,7 @@ function M:_on_btn_star_etiquette()
       local cfg_id = EntityUtil.get_cfg_id_by_guid(self._curr_star_guid)
       EventCenter.Broadcast(EventID.OnEntityTrackingCompleted, cfg_id)
     end
-    if star_etiquette_module:is_planet_task_complete() then
-      star_etiquette_module:open_sign_up_page()
-    else
-      UIUtil.show_tips_by_text_id("SantaStar_Tab_08")
-    end
+    star_etiquette_module:open_sign_up_page()
   end
 end
 
@@ -144,30 +140,30 @@ function M:refresh(data)
     return
   end
   local is_secret_santa = self:_is_secret_santa_target(data)
+  if is_secret_santa then
+    self._friend_buttons_hidden = true
+    UIUtil.set_active(self._trans_key_mouse_btn, false)
+    UIUtil.set_active(self._btn_look_star_field, false)
+  elseif self._friend_buttons_hidden then
+    self._friend_buttons_hidden = false
+    self:check_adaptive()
+  end
   UIUtil.set_active(self._obj_star_etiquette, is_secret_santa)
   local is_key_mouse = InputManagerIns:is_key_mouse()
   if self._last_is_key_mouse ~= is_key_mouse then
     self._last_is_key_mouse = is_key_mouse
-    if not is_secret_santa then
-      UIUtil.set_active(self._trans_key_mouse_btn, is_key_mouse)
-      UIUtil.set_active(self._btn_look_star_field, not is_key_mouse)
-    else
+    if is_secret_santa then
       UIUtil.set_active(self._trans_star_key, is_key_mouse)
     end
   end
   if is_secret_santa then
-    local state = 0
-    if star_etiquette_module:is_planet_task_complete() then
-      state = 3
-      if CsSecretSantaModuleUtil.IsSubmitPhase() then
-        state = CsSecretSantaModuleUtil.CanSubmitGift() and 1 or 2
-      end
+    local state = 3
+    if CsSecretSantaModuleUtil.IsSubmitPhase() then
+      state = CsSecretSantaModuleUtil.CanSubmitGift() and 1 or 2
     end
     self._state_star_etiquette:SetState(state)
     if self._curr_star_guid ~= data.guid then
       UIUtil.set_active(self._obj_tags, false)
-      UIUtil.set_active(self._trans_key_mouse_btn, false)
-      UIUtil.set_active(self._btn_look_star_field, false)
       self._curr_star_guid = data.guid
       self._last_is_key_mouse = nil
       UIUtil.set_text_by_id(self._txt_starname, "SantaStar_Tab_01")

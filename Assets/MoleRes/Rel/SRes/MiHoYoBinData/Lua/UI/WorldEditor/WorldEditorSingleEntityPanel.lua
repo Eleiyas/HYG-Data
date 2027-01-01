@@ -7,23 +7,67 @@ local HINT_FOLLOW_SCREEN_PADDING = 20
 
 function M:init()
   base.init(self)
+  self._is_hide_close_listener = false
 end
 
 function M:on_create()
   base.on_create(self)
   self._locating = false
+  self._hover_data = nil
   self:_init_hint_follow()
   self:_add_ui_listener()
+  self:refresh_view()
 end
 
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.WorldEdit.LuaUI.SelectSingleEntity, pack(self, M._on_select_single_entity))
+  self:add_evt_listener(EventID.WorldEdit.LuaUI.HoverSingleEntity, pack(self, M._on_hover_single_entity))
+  self:add_evt_listener(EventID.WorldEdit.LuaUI.UnhoverSingleEntity, pack(self, M._on_unhover_single_entity))
 end
 
 function M:_on_select_single_entity()
+  if self:_is_hover_only_state() then
+    return
+  end
   self:_refresh_action_availability()
   self:_refresh_hint_follow()
+end
+
+function M:_can_switch_to_hover()
+  local is_in_closing_anim = false
+  local is_in_multiselect_mode = true
+  if self.holder and self.holder._is_single_closing then
+    is_in_closing_anim = true
+  end
+  if self.holder and not self.holder:_is_multi_select_mode() then
+    is_in_multiselect_mode = false
+  end
+  return InputManagerIns:is_joystick() and (is_in_closing_anim or self._extra_data == nil) and not is_in_multiselect_mode
+end
+
+function M:_is_hover_only_state()
+  return self:_can_switch_to_hover() and self._hover_data ~= nil
+end
+
+function M:_on_hover_single_entity(entity)
+  if not self:_can_switch_to_hover() then
+    return
+  end
+  self._hover_data = entity
+  self:refresh_view()
+end
+
+function M:_on_unhover_single_entity()
+  if self._hover_data == nil then
+    return
+  end
+  self._hover_data = nil
+  self:refresh_view()
+end
+
+function M:is_entity_selected()
+  return self._extra_data ~= nil
 end
 
 function M:_is_multi_mode()
@@ -82,8 +126,41 @@ function M:late_update(deltaTime)
   if base.late_update then
     base.late_update(self, deltaTime)
   end
+  if self:_is_hover_only_state() then
+    self:_refresh_hint_follow()
+    self:_refresh_hover_only_view(true)
+    return
+  end
+  self:_refresh_hover_only_view(false)
+  if self._hover_data ~= nil then
+    self._hover_data = nil
+    if self._extra_data == nil then
+      self:refresh_view()
+    end
+  end
   self:_refresh_action_availability()
   self:_refresh_hint_follow()
+end
+
+function M:_refresh_hover_only_view(is_hover)
+  local is_hovered_ui_visable = is_hover
+  local is_selected_ui_visable = not is_hover
+  if self._canvas_group_left and is_hover then
+    self._canvas_group_left.alpha = 1
+  end
+  UIUtil.set_active(self._trans_name_furniture, is_selected_ui_visable)
+  UIUtil.set_active(self._btn_info, is_selected_ui_visable)
+  UIUtil.set_active(self._trans_locate_tip, is_selected_ui_visable)
+  UIUtil.set_active(self._btn_rotate, is_selected_ui_visable)
+  UIUtil.set_active(self._trans_rotate_tip, is_selected_ui_visable)
+  UIUtil.set_active(self._btn_cancel, is_selected_ui_visable)
+  UIUtil.set_active(self._trans_cancel_tip, is_selected_ui_visable)
+  UIUtil.set_active(self._btn_withdraw, is_selected_ui_visable)
+  UIUtil.set_active(self._trans_withdraw_tip, is_selected_ui_visable)
+  UIUtil.set_active(self._btn_interact, is_selected_ui_visable)
+  UIUtil.set_active(self._trans_interact_tip, is_selected_ui_visable)
+  UIUtil.set_active(self._btn_locate, is_selected_ui_visable)
+  UIUtil.set_active(self._trans_hovered_tip, is_hovered_ui_visable)
 end
 
 function M:_refresh_action_availability()
@@ -127,7 +204,7 @@ function M:_refresh_action_availability()
     if self._btn_locate then
       local can_locate = self:_can_locate()
       self._btn_locate.interactable = can_locate
-      UIUtil.set_active(self._trans_locate_tip, is_joystick_control ~= true and can_locate)
+      UIUtil.set_active(self._trans_locate_tip, can_locate)
     end
     local can_interact = editCtrl:CanShowInteractionButton()
     if is_joystick_control and not self:_is_object_adjust_state() then
@@ -146,6 +223,7 @@ end
 function M:on_disable()
   base.on_disable(self)
   self._locating = false
+  self._hover_data = nil
   self:_reset_hint_follow()
 end
 
@@ -198,6 +276,11 @@ function M:_get_current_object_world_pos()
   local entity = editCtrl.curSelectdEntity
   if entity ~= nil and entity.IsValid then
     local pos = entity:GetPosition()
+    return pos.x, pos.y, pos.z
+  end
+  local hover_entity = self._hover_data
+  if hover_entity ~= nil and hover_entity.IsValid then
+    local pos = hover_entity:GetPosition()
     return pos.x, pos.y, pos.z
   end
   return nil
@@ -421,6 +504,9 @@ function M:on_btn_locate_click()
   local pos = Vector3(wx, wy, wz)
   self._locating = true
   CsGameplayUtilitiesCameraUtil.FocusOnFurniture(pos, LOCATE_FOCUS_DURATION, function(success)
+    if not is_null(RuntimeWorldEditor.Current) then
+      RuntimeWorldEditor.Current:RecenterSceneCursor()
+    end
     self._locating = false
   end)
 end
@@ -449,6 +535,12 @@ function M:on_btn_confirm_click()
 end
 
 function M:refresh_view()
+  local is_hover = self:_is_hover_only_state()
+  self:_refresh_hover_only_view(is_hover)
+  if is_hover then
+    self:set_active(true)
+    return
+  end
   self:set_active(self._extra_data ~= nil)
   if not self._extra_data then
     return
@@ -491,6 +583,10 @@ function M:on_btn_info_click()
     num = 1,
     owned_num = owned_num
   })
+end
+
+function M:is_locating()
+  return self._locating == true
 end
 
 return M

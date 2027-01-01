@@ -1,6 +1,21 @@
 appearance_module = appearance_module or {}
 
+function appearance_module:is_dress_up_blocked()
+  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseDressUp)
+end
+
+function appearance_module:try_block_dress_up_with_tip()
+  if not self:is_dress_up_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
 function appearance_module:open_appearance_page()
+  if self:try_block_dress_up_with_tip() then
+    return
+  end
   UIManagerInstance:open("UI/Appearance/AppearancePage")
 end
 
@@ -19,6 +34,9 @@ function appearance_module:open_attrib_unlock_tips(data)
 end
 
 function appearance_module:open_appearance_page_with_preset(preset_info)
+  if self:try_block_dress_up_with_tip() then
+    return
+  end
   UIManagerInstance:open("UI/Appearance/AppearancePage", preset_info)
 end
 

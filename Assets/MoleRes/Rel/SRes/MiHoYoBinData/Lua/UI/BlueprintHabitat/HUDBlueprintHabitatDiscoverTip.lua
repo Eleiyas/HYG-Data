@@ -71,4 +71,9 @@ function M:bind_callbacks()
   end)
 end
 
+function M:bind_input_action()
+  base.bind_input_action(self)
+  self:bind_input_and_btn(ActionType.Act.L3, self._btn)
+end
+
 return M

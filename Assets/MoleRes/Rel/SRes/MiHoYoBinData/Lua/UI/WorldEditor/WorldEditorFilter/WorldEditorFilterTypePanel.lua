@@ -10,6 +10,10 @@ function M:on_create()
   base.on_create(self)
   self._selected_tag_items = {}
   UIUtil.set_active(self._obj_selected_filter_item, false)
+  UIUtil.set_active(self._trans_selected_filter_parent, true)
+  if not_null(self._trans_bag_item) then
+    UIUtil.set_active(self._trans_bag_item, false)
+  end
 end
 
 function M:on_enable()

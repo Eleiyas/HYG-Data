@@ -52,8 +52,11 @@ function recipe_module:set_recipe_item(cls, recipe_id, load_proxy)
   cls.recipe_id = recipe_id
   cls.is_new = recipe_module:get_recipe_is_new(recipe_id)
   item_module:set_item_cls(cls, recipe_cfg.itemid, 0, load_proxy, nil, true)
-  UIUtil.set_image(cls.img_suit_frame, recipe_cfg.cardpath, load_proxy)
-  UIUtil.set_image(cls.img_topic, recipe_cfg.DiyGroupCfg.iconpath, load_proxy)
+  local group_id = recipe_module:get_group_id_by_recipe_cfg(recipe_cfg)
+  local group_cfg = recipe_module:get_group_cfg_by_id(group_id)
+  UIUtil.set_image(cls.img_suit_frame, group_cfg ~= nil and group_cfg.cardpath or nil, load_proxy)
+  local set_cfg = recipe_module:get_group_item_cfg_by_id(group_id)
+  UIUtil.set_image(cls.img_topic, set_cfg ~= nil and set_cfg.icon or nil, load_proxy)
   UIUtil.set_text(cls.txt_recipe_name, recipe_cfg.name)
   UIUtil.set_active(cls.img_like, recipe.IsLike or false)
   UIUtil.set_active(cls.img_new, cls.is_new or false)
@@ -63,16 +66,26 @@ function recipe_module:open_diy_handbook_page(data)
   UIManagerInstance:open("UI/Recipe/DIYHandbookPage", data)
 end
 
+function recipe_module:open_diy_handbook_new_page(data)
+  UIManagerInstance:open("UI/Recipe/DIYHandbookNewPage", data or {})
+end
+
 function recipe_module:open_recipe_group_page()
   UIManagerInstance:open("UI/Recipe/RecipeGroupPage", {})
+end
+
+function recipe_module:open_recipe_group_new_page()
+  UIManagerInstance:open("UI/Recipe/RecipeGroupNewPage", {})
+end
+
+function recipe_module:open_recipe_group_info_page(group_id, group_ids)
+  UIManagerInstance:open("UI/Recipe/RecipeGroupInfoPage", {group_id = group_id, group_ids = group_ids})
 end
 
 function recipe_module:open_diy_recipe_info_page(recipe_id, cur_show_ids)
   recipe_module:set_cur_recipe_id(recipe_id)
   recipe_module:set_cur_show_recipe_ids(cur_show_ids)
-  BGSceneManagerIns:show(function()
-    UIManagerInstance:open("UI/Recipe/DIYRecipeInfoPage", true)
-  end)
+  UIManagerInstance:open("UI/Recipe/DIYRecipeInfoPage", true)
 end
 
 function recipe_module:beiwanglu_open_diy_recipe_info_page(recipe_id)
@@ -80,9 +93,7 @@ function recipe_module:beiwanglu_open_diy_recipe_info_page(recipe_id)
   local ids = {recipe_id}
   recipe_module:set_cur_show_recipe_ids(ids)
   recipe_module:set_is_tool_table_state(false)
-  BGSceneManagerIns:show(function()
-    UIManagerInstance:open("UI/Recipe/DIYRecipeInfoPage", true)
-  end)
+  UIManagerInstance:open("UI/Recipe/DIYRecipeInfoPage", true)
 end
 
 function recipe_module:set_is_tool_table_state(is_tool_table)
@@ -91,8 +102,8 @@ function recipe_module:set_is_tool_table_state(is_tool_table)
 end
 
 function recipe_module:close_recipe_info_page()
-  local page = UIManagerInstance:is_show("UI/Recipe/DIYRecipeInfoPage")
-  if page then
+  local page = UIManagerInstance:get_window_by_class("UI/Recipe/DIYRecipeInfoPage")
+  if page ~= nil and UIManagerInstance:is_window_busy_by_guid(page.guid) then
     UIManagerInstance:close(page.guid)
   end
 end

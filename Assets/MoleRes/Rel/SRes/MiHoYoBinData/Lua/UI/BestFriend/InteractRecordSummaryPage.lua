@@ -254,10 +254,16 @@ function M:init()
   self._bestie_random_items = {}
   self._friend_uid = nil
   self._become_moment_photo = nil
+  self._aspect_ratio_fitter = nil
+  self._default_aspect_ratio = nil
 end
 
 function M:on_create()
   base.on_create(self)
+  local record_view = friend_level_module and friend_level_module.interact_record_view
+  if record_view then
+    self._default_aspect_ratio = record_view.get_default_photo_aspect_ratio(self._aspect_ratio_fitter)
+  end
   if not_null(self._trans_item_random) then
     UIUtil.set_active(self._trans_item_random, false)
   end
@@ -311,7 +317,8 @@ end
 function M:refresh_friend_info()
   local friend_name = self._friend_data.nick_name
   local timestamp = math.floor(self._friend_data.become_friend_time)
-  local add_time = os.date("%Y-%m-%d", timestamp)
+  local date_time = TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime()
+  local add_time = TextMapFormatUtil.FormatDateYMD(date_time)
   self:_set_friend_head_icon()
   UIUtil.set_text(self._txt_friend_name, friend_name)
   UIUtil.set_text(self._txt_time, UIUtil.get_text_by_id("BEST_FRIEND_FORM_TIME") .. ":" .. add_time)
@@ -535,27 +542,39 @@ function M:_refresh_become_photo(friend_data)
   if is_null(friend_data.moment_list) or friend_data:check_need_update_moment() then
     social_module:friend_bestie_all_moment_req(friend_data.uid)
   end
+  if self._become_moment_photo then
+    self._become_moment_photo:ClearPhoto()
+    self._become_moment_photo = nil
+  end
   local moment_list = friend_data.moment_list and list_to_table(friend_data.moment_list) or {}
   if #moment_list == 0 then
     UIUtil.set_active(self._img_become, false)
+    local record_view = friend_level_module and friend_level_module.interact_record_view
+    if record_view then
+      record_view.set_photo_aspect_ratio(self._aspect_ratio_fitter, nil, self._default_aspect_ratio)
+    end
     return
   end
   local moment = _get_become_bestie_moment(moment_list)
   local photo_url = moment and moment.MomentPhotoUrl
   if not string.is_valid(photo_url) then
     UIUtil.set_active(self._img_become, false)
+    local record_view = friend_level_module and friend_level_module.interact_record_view
+    if record_view then
+      record_view.set_photo_aspect_ratio(self._aspect_ratio_fitter, nil, self._default_aspect_ratio)
+    end
     return
-  end
-  if self._become_moment_photo then
-    self._become_moment_photo:ClearPhoto()
-    self._become_moment_photo = nil
   end
   local photo_data = CsAlbumManagerUtil.GetOrCreateMomentPhoto(photo_url)
   self._become_moment_photo = photo_data
   photo_data:LoadPhotoTextureAsync(function(has_tex)
-    if has_tex and not_null(self._img_become) then
+    if has_tex and self._become_moment_photo == photo_data and not_null(self._img_become) then
       UIUtil.set_active(self._img_become, true)
       UIUtil.set_image(self._img_become, photo_data.photoSprite, self:get_load_proxy())
+      local record_view = friend_level_module and friend_level_module.interact_record_view
+      if record_view then
+        record_view.set_photo_aspect_ratio(self._aspect_ratio_fitter, photo_data.photoSprite, self._default_aspect_ratio)
+      end
     end
   end)
 end

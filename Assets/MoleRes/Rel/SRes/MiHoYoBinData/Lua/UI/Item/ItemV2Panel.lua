@@ -1,4 +1,11 @@
 local EMarkWarning = item_module.EMarkWarning
+
+local function safe_set_active(trans, active)
+  if not is_null(trans) then
+    UIUtil.set_active(trans, active)
+  end
+end
+
 local M = G.Class("ItemV2Panel", G.UIPanel)
 local base = G.UIBase
 
@@ -7,6 +14,7 @@ function M:init()
   self._cfg_id = 0
   self._star_list_inited = false
   self._player_buff_item = nil
+  self._use_big_icon = false
 end
 
 function M:on_create()
@@ -41,7 +49,12 @@ function M:set_item_data(cfg_id, num, server_data)
   self:set_star(server_data)
   self:set_npc_cloth_state(cfg_id)
   self:set_food_perfect(server_data)
+  self:set_lustrous(item_module:is_lustrous(server_data))
   self:_refresh_buff_ui(server_data)
+end
+
+function M:set_use_big_icon(use_big)
+  self._use_big_icon = use_big == true
 end
 
 function M:set_empty()
@@ -49,15 +62,15 @@ function M:set_empty()
   if not_null(self._ui_state_group_quality) then
     self._ui_state_group_quality:SetState(0)
   end
-  UIUtil.set_active(self._txt_num, false)
+  safe_set_active(self._txt_num, false)
   self:set_star(nil)
   self:set_red_point(false)
   self:_set_all_icon_active(false)
-  if not is_null(self._img_icon_prismatic) then
-    self._img_icon_prismatic.sprite = nil
-  end
   self:set_npc_cloth_state(0)
   self:set_food_perfect(nil)
+  self:set_lustrous(false)
+  self:set_important(false)
+  self:set_addition(false)
   self:_refresh_buff_ui(nil)
 end
 
@@ -194,6 +207,31 @@ function M:set_food_perfect(server_data)
   UIUtil.set_active(self._img_food_perfect, item_module:is_food_perfect(server_data))
 end
 
+function M:set_lustrous(is_lustrous)
+  if is_null(self._ui_state_group_lustrous) then
+    return
+  end
+  self._ui_state_group_lustrous:SetState(is_lustrous and 1 or 0)
+end
+
+function M:set_lock_state(is_unlocked)
+  if is_null(self._ui_state_group_lock) then
+    return
+  end
+  self._ui_state_group_lock:SetState(is_unlocked and 1 or 0)
+end
+
+function M:set_important(show)
+  safe_set_active(self._obj_important, show == true)
+end
+
+function M:set_addition(show)
+  if is_null(self._text_addtion) then
+    return
+  end
+  safe_set_active(self._text_addtion, show == true)
+end
+
 function M:_refresh_buff_ui(server_data)
   if not self._player_buff_item then
     return
@@ -216,37 +254,30 @@ function M:refresh_icon_type(cfg_id, server_data)
   local is_recipe = item_module:item_is_recipe(cfg_id)
   local is_cooking = item_module:item_is_cooking_recipe(cfg_id)
   local is_unlock_card = item_module:is_appearance_color_unlock_card(cfg_id)
-  UIUtil.set_active(self._img_bg_recipe, is_recipe)
-  UIUtil.set_active(self._img_icon_recipe, is_recipe)
-  UIUtil.set_active(self._img_bg_cooking, is_cooking)
-  UIUtil.set_active(self._img_icon_cooking, is_cooking)
-  UIUtil.set_active(self._img_bg_unlock_card, is_unlock_card)
-  UIUtil.set_active(self._img_icon_unlock_card, is_unlock_card)
-  UIUtil.set_active(self._img_icon, not is_recipe and not is_cooking and not is_unlock_card)
+  safe_set_active(self._img_bg_recipe, is_recipe)
+  safe_set_active(self._img_icon_recipe, is_recipe)
+  safe_set_active(self._img_bg_cooking, is_cooking)
+  safe_set_active(self._img_icon_cooking, is_cooking)
+  safe_set_active(self._img_bg_unlock_card, is_unlock_card)
+  safe_set_active(self._img_icon_unlock_card, is_unlock_card)
+  safe_set_active(self._img_icon, not is_recipe and not is_cooking and not is_unlock_card)
   if is_recipe then
-    if not is_null(self._img_icon_prismatic) then
-      self._img_icon_prismatic.sprite = nil
-    end
     item_module:set_item_icon(self._img_icon_recipe, cfg_id, nil, server_data, self:get_load_proxy())
     item_module:set_recipe_card(self._img_bg_recipe, cfg_id, self:get_load_proxy())
   elseif is_cooking then
-    if not is_null(self._img_icon_prismatic) then
-      self._img_icon_prismatic.sprite = nil
-    end
     item_module:set_item_icon(self._img_icon_cooking, cfg_id, nil, server_data, self:get_load_proxy())
     item_module:set_cooking_recipe_card(self._img_bg_cooking, cfg_id, self:get_load_proxy())
   elseif is_unlock_card then
-    if not is_null(self._img_icon_prismatic) then
-      self._img_icon_prismatic.sprite = nil
-    end
     item_module:set_appearance_unlock_card(self._img_bg_unlock_card, cfg_id, self:get_load_proxy())
     item_module:set_appearance_unlock_icon(self._img_icon_unlock_card, cfg_id, self:get_load_proxy())
+  elseif self._use_big_icon and not item_module:is_npc_photo_by_server_data(server_data) then
+    item_module:set_item_big_icon(self._img_icon, cfg_id, nil, self:get_load_proxy())
   else
-    item_module:set_item_icon_with_prismatic(self._img_icon, cfg_id, nil, server_data, self:get_load_proxy(), self._img_icon_prismatic)
+    item_module:set_item_icon(self._img_icon, cfg_id, nil, server_data, self:get_load_proxy())
   end
 end
 
-function M:bind_item_info_btn(cfg_id, show_bag_num)
+function M:bind_item_info_btn(cfg_id, show_bag_num, open_gift_detail, server_data)
   if self._btn == nil then
     return
   end
@@ -255,7 +286,11 @@ function M:bind_item_info_btn(cfg_id, show_bag_num)
   end
   self:bind_callback(self._btn, function()
     local num = show_bag_num and back_bag_module:get_coin_or_item_num(cfg_id) or 0
-    item_module:open_item_info_dialog(cfg_id, num)
+    if open_gift_detail then
+      item_module:open_item_or_gift_info_dialog(cfg_id, num, server_data)
+    else
+      item_module:open_item_info_dialog(cfg_id, num, server_data)
+    end
   end)
 end
 
@@ -274,13 +309,13 @@ function M:_on_star_item_update(go, index)
 end
 
 function M:_set_all_icon_active(active)
-  UIUtil.set_active(self._img_icon, active)
-  UIUtil.set_active(self._img_bg_recipe, active)
-  UIUtil.set_active(self._img_icon_recipe, active)
-  UIUtil.set_active(self._img_bg_cooking, active)
-  UIUtil.set_active(self._img_icon_cooking, active)
-  UIUtil.set_active(self._img_bg_unlock_card, active)
-  UIUtil.set_active(self._img_icon_unlock_card, active)
+  safe_set_active(self._img_icon, active)
+  safe_set_active(self._img_bg_recipe, active)
+  safe_set_active(self._img_icon_recipe, active)
+  safe_set_active(self._img_bg_cooking, active)
+  safe_set_active(self._img_icon_cooking, active)
+  safe_set_active(self._img_bg_unlock_card, active)
+  safe_set_active(self._img_icon_unlock_card, active)
 end
 
 return M

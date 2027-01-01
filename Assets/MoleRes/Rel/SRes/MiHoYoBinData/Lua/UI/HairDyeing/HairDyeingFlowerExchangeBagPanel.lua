@@ -2,11 +2,19 @@ local M = G.Class("HairDyeingFlowerExchangeBagPanel", "UI/HairDyeing/HairDyeingF
 local base = G.HairDyeingFlowerBagPanel
 local title_text_id = "HairDyeing_FlowerExchange_SelectCount"
 
-function M:refresh_ui(tog_sort_type)
-  base.refresh_ui(self, tog_sort_type)
-  if not is_null(self._ui_state_group_filter) then
-    self._ui_state_group_filter:SetState(0)
-  end
+function M:init()
+  base.init(self)
+  self._is_selecting_by_click = false
+end
+
+function M:_select_item(index, by_click, is_force_refresh)
+  self._is_selecting_by_click = by_click == true
+  base._select_item(self, index, by_click, is_force_refresh)
+  self._is_selecting_by_click = false
+end
+
+function M:is_selecting_by_click()
+  return self._is_selecting_by_click == true
 end
 
 function M:refresh_title()

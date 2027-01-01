@@ -164,7 +164,7 @@ function M:_rebuild_cells()
       if not_null(obj) then
         cell = self:add_panel(cell_cls, obj)
         if cell ~= nil then
-          cell:set_data(fukubag_id, pack(self, M._on_btn_add), pack(self, M._on_btn_minus))
+          cell:set_data(fukubag_id, pack(self, M._on_consume_changed))
           self._cell_panels[fukubag_id] = cell
         end
       end
@@ -173,6 +173,9 @@ function M:_rebuild_cells()
       UIUtil.set_active(cell.trans, true)
       cell.trans:SetAsLastSibling()
     end
+  end
+  if not is_null(self._scroll_list) then
+    self._scroll_list:BuildNaviListDeferred()
   end
 end
 
@@ -221,7 +224,7 @@ function M:_refresh_summary()
   for _, fukubag_id in ipairs(self._other_ids) do
     sum = sum + (self._consume[fukubag_id] or 0)
   end
-  local target_count = math.floor(sum / per)
+  local target_count = 0 < per and math.floor(sum / per) or 0
   if not is_null(self._text_resultname) then
     if target_count == 0 then
       UIUtil.set_text_by_id(self._text_resultname, "SpringFestival_ExChangeCraft_NoCount")
@@ -237,29 +240,12 @@ function M:_refresh_summary()
   end
 end
 
-function M:_on_btn_add(fukubag_id)
+function M:_on_consume_changed(fukubag_id, value)
   if self:_is_interaction_locked() then
     return
   end
   local stock = self:_get_effective_stock(fukubag_id)
-  local cur = self._consume[fukubag_id] or 0
-  if stock <= cur then
-    return
-  end
-  self._consume[fukubag_id] = cur + 1
-  self:_refresh_cell(fukubag_id)
-  self:_refresh_summary()
-end
-
-function M:_on_btn_minus(fukubag_id)
-  if self:_is_interaction_locked() then
-    return
-  end
-  local cur = self._consume[fukubag_id] or 0
-  if cur <= 0 then
-    return
-  end
-  self._consume[fukubag_id] = cur - 1
+  self._consume[fukubag_id] = math.max(0, math.min(stock, math.floor(tonumber(value) or 0)))
   self:_refresh_cell(fukubag_id)
   self:_refresh_summary()
 end
@@ -272,6 +258,9 @@ function M:_on_click_confirm()
     return
   end
   local per = spring_festival_exchange_module:get_fukubag_per_combine()
+  if per <= 0 then
+    return
+  end
   local sum = 0
   for _, fukubag_id in ipairs(self._other_ids) do
     sum = sum + (self._consume[fukubag_id] or 0)

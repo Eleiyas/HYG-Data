@@ -8,7 +8,6 @@ end
 function M:on_create()
   base.on_create(self)
   self:_add_ui_listener()
-  self._ui_state = UIUtil.find_cmpt(self.trans, nil, typeof(UITransitionGroup))
 end
 
 function M:on_enable()
@@ -36,22 +35,22 @@ function M:_add_ui_listener()
 end
 
 function M:show()
-  if self._ui_state then
-    self._ui_state:SetState(0)
+  if self._state then
+    self._state:SetState(0)
     lua_event_module:send_event(lua_event_module.event_type.on_special_tool_tip_changed, true)
   end
 end
 
 function M:hide()
-  if self._ui_state then
-    self._ui_state:SetState(1)
+  if self._state then
+    self._state:SetState(1)
     lua_event_module:send_event(lua_event_module.event_type.on_special_tool_tip_changed, false)
   end
 end
 
 function M:disable()
-  if self._ui_state then
-    self._ui_state:SetState(1)
+  if self._state then
+    self._state:SetState(1)
   end
 end
 

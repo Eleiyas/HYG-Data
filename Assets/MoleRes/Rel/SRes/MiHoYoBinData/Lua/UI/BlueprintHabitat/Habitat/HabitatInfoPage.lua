@@ -3,6 +3,7 @@ local info_item_cls = "UI/BlueprintHabitat/Habitat/HabitatInfoItem"
 local info_tip_panel_cls = "UI/BlueprintHabitat/Habitat/HabitatInfoTipPanel"
 local M = G.Class("HabitatInfoPage", G.UIWindow)
 local base = G.UIWindow
+local NPC_FAVOR_ITEM_ID = 10347
 
 function M:init()
   base.init(self)
@@ -41,21 +42,23 @@ end
 
 function M:on_open()
   base.on_open(self)
+end
+
+function M:on_enable()
+  base.on_enable(self)
   self._habitat_id = self._extra_data and self._extra_data.habitat_id or 0
+  self._return_main_page = self._extra_data and self._extra_data.open_by_main_page or false
   self._habitat_id_list = list_to_table(CsHabitatModuleUtil.GetAllDiscoveredHabitatId()) or {}
   if self._habitat_id > 0 and not blueprint_habitat_module:is_habitat_unlock_recorded(self._habitat_id) then
     blueprint_habitat_module:record_habitat_unlock(self._habitat_id)
   end
   self:_refresh()
-end
-
-function M:on_enable()
-  base.on_enable(self)
-  self._return_main_page = self._extra_data and self._extra_data.open_by_main_page or false
+  self:_reset_scroll_to_top()
 end
 
 function M:on_disable()
   base.on_disable(self)
+  self:_destroy_preview()
 end
 
 function M:on_close()
@@ -74,15 +77,16 @@ function M:register_events()
     self:_show_reward_dialog(reward_list)
     self:_refresh_npc_reward_panels()
   end)
+  self:add_evt_listener(EventID.OnHabitatRestored, function(habitat_id)
+    if self._habitat_id > 0 and habitat_id == self._habitat_id then
+      self:_refresh()
+    end
+  end)
 end
 
 function M:play_exit_anim()
   UIUtil.set_active(self.ui_scene_obj, false)
-  CsUISceneManagerUtil.ExitUIScene()
   base.play_exit_anim(self)
-end
-
-function M:_exit_ui_scene()
 end
 
 function M:_show_reward_dialog(reward_list)
@@ -113,6 +117,9 @@ function M:bind_callbacks()
   self:bind_callback(self._tog_track, pack(self, M._on_tog_track))
   self:bind_callback(self._btn_last, pack(self, M._on_btn_last_click))
   self:bind_callback(self._btn_next, pack(self, M._on_btn_next_click))
+  self:bind_callback(self._btn_npc_favor, function()
+    item_module:open_item_info_dialog(NPC_FAVOR_ITEM_ID, 0)
+  end)
 end
 
 function M:_get_current_index()
@@ -145,6 +152,14 @@ function M:_refresh()
   self:_refresh_tracking_tog()
   self:_refresh_preview()
   self:_refresh_restored_time()
+end
+
+function M:_reset_scroll_to_top()
+  if is_null(self._scroll_right) then
+    return
+  end
+  self._scroll_right:StopMovement()
+  self._scroll_right.verticalNormalizedPosition = 1
 end
 
 function M:_refresh_name()
@@ -463,7 +478,7 @@ function M:_refresh_tracking()
   local has_data = CsHabitatModuleUtil.HasHabitatSiteDataFromSceneData(self._habitat_id)
   UIUtil.set_active(self._tog_track, has_data)
   UIUtil.set_active(self._btn_start_site, true)
-  if has_data then
+  if has_data and player_module:is_local_player_scene_owner() then
     UIUtil.set_text_by_id(self._txt_btn_site, "Habitat_Button_SiteReselect")
   else
     UIUtil.set_text_by_id(self._txt_btn_site, "Habitat_Button_SiteSelect")
@@ -521,16 +536,23 @@ function M:_on_drag(event)
 end
 
 function M:_on_btn_back_click()
-  self:close_self()
   if self._return_main_page then
     blueprint_habitat_module:open_main_page(blueprint_habitat_module.tab.habitat)
   end
+  self:close_self()
 end
 
 function M:_on_btn_start_site_click()
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
+    return
+  end
   local in_self_mainland = GameSceneUtility.GetCurrentSceneId() == 2 and player_module:is_local_player_scene_owner()
   if not in_self_mainland then
     UIUtil.show_tips_by_text_id("Habitat_ForbidSiteTips")
+    return
+  end
+  if not player_module:ui_default_validate_player_states() then
+    UIUtil.show_tips_by_text_id("Habitat_NoIdle_tips")
     return
   end
   self._return_main_page = false
@@ -576,6 +598,7 @@ function M:_switch_to(habitat_id)
     blueprint_habitat_module:record_habitat_unlock(self._habitat_id)
   end
   self:_refresh()
+  self:_reset_scroll_to_top()
 end
 
 return M

@@ -39,6 +39,8 @@ end
 
 function mails_module:reset_server_data()
   self._mail_datas = {}
+  self:_bump_data_version()
+  self:_reset_batch_state()
 end
 
 function mails_module:clear_on_disconnect()

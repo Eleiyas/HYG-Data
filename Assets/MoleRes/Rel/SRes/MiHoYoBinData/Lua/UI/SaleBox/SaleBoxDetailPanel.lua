@@ -103,12 +103,13 @@ end
 function M:_refresh_good_items()
   local current_scale_size = self._sale_box_cfg.salesize
   local max_scale_size = sale_box_module:get_sale_box_max_scale_size()
+  local buy_limit_reached = self:_is_buy_limit_reached()
   for i = 1, max_scale_size do
-    self:_refresh_good_item_at(i, i > current_scale_size)
+    self:_refresh_good_item_at(i, i > current_scale_size, buy_limit_reached)
   end
 end
 
-function M:_refresh_good_item_at(index, is_lock)
+function M:_refresh_good_item_at(index, is_lock, buy_limit_reached)
   local cls = self._item_cls[index]
   if not cls then
     local obj = index == 1 and self._trans_item or UIUtil.load_prefab_set_parent(self._trans_item, self._trans_list)
@@ -122,6 +123,14 @@ function M:_refresh_good_item_at(index, is_lock)
   else
     cls:refresh(self._stall_slots_data[index])
   end
+  if cls.set_buy_limit_reached ~= nil then
+    cls:set_buy_limit_reached(buy_limit_reached)
+  end
+end
+
+function M:_is_buy_limit_reached()
+  local count = CsCounterModuleUtil.GetCounterValue(CounterID.StallBoughtToday)
+  return count >= self._sale_box_constant_cfg.playerpurchasenum
 end
 
 function M:_refresh_count()

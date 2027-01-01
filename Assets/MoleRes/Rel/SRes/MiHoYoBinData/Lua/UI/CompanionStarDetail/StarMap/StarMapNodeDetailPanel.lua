@@ -23,6 +23,7 @@ function M:on_disable()
   base.on_disable(self)
   self.node_item = nil
   self.node_data = nil
+  self._reward_guard:cancel()
 end
 
 function M:register_events()
@@ -38,6 +39,7 @@ function M:bind_input_action()
 end
 
 function M:_add_btn_listener()
+  self._reward_guard = G.New("UI/CompanionStarDetail/RequestTimeoutGuard")
   self:bind_callback(self._btn_back, pack(self, M.close_popup))
   self:bind_callback(self._btn_get_reward, pack(self, M.get_reward))
   self:bind_callback(self._btn_mask, pack(self, M.close_popup))
@@ -47,11 +49,19 @@ function M:get_reward()
   if not self.node_item then
     return
   end
+  if companion_star_module:try_block_stellar_bay_with_tip() then
+    return
+  end
   if not CsGameplayUtilitiesWorldUtil.IsSelfWorld() then
     UIUtil.show_tips_by_text_id("NpcStar_Online_ProhibitedReceive")
     return
   end
+  if not self._reward_guard:handle_click("NpcStar_Online_WaitResponse") then
+    return
+  end
+  local gen = self._reward_guard:begin()
   CsCompanionStarModuleUtil.TakeStarMapReward(self.node_item.npc_id, self.node_item.node_id, function(rsp)
+    self._reward_guard:finish(gen)
     if rsp and rsp.Retcode == 0 then
       self.holder:refresh_node(self.node_item)
       self.holder.holder:refresh_handicon_red_point()
@@ -98,7 +108,7 @@ function M:refresh(data, npc_id)
   if is_completed then
     local timestamp = CsCompanionStarModuleUtil.GetStarMapDataUnlockTime(npc_id, data.node_id)
     if timestamp and 0 < timestamp then
-      local time_str = os.date(UIUtil.get_text_by_id("CompanionStarNpc_StarMap_Date_Str"), timestamp)
+      local time_str = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime())
       UIUtil.set_text(self._txt_complete_date, time_str)
       UIUtil.set_active(self._txt_complete_date, true)
     else
@@ -110,7 +120,7 @@ function M:refresh(data, npc_id)
   if not is_completed and is_achieved then
     local timestamp = CsCompanionStarModuleUtil.GetStarMapDataUnlockTime(npc_id, data.node_id)
     if timestamp and 0 < timestamp then
-      local time_str = os.date(UIUtil.get_text_by_id("CompanionStarNpc_StarMap_Date_Str"), timestamp)
+      local time_str = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime())
       UIUtil.set_text(self._txt_get_reward_date, time_str)
       UIUtil.set_active(self._txt_get_reward_date, true)
     else

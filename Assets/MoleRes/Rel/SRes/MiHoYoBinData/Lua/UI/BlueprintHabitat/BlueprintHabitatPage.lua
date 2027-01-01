@@ -11,6 +11,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:bind_callbacks()
   self._habitat_panel = self:add_panel_async(habitat_panel_cls, nil, self._trans_sub_panels)
 end
@@ -56,8 +57,11 @@ function M:_refresh_habitat_red_point()
   if CsHabitatModuleUtil.HasAnyHabitatRestoredRewardNotClaimed() then
     red_state = RedPointType.GiftRP
   end
-  if red_state == RedPointType.None and blueprint_habitat_module:has_any_habitat_unlock_not_recorded() then
-    red_state = RedPointType.NewRp
+  if red_state == RedPointType.None then
+    local has_session_new = self._habitat_panel and self._habitat_panel:has_session_new_habitat()
+    if has_session_new or blueprint_habitat_module:has_any_habitat_unlock_not_recorded() then
+      red_state = RedPointType.NewRp
+    end
   end
   self._red_point_habitat:ShowRedPoint(red_state)
 end
@@ -126,6 +130,9 @@ end
 
 function M:register_events()
   base.register_events(self)
+  self:add_evt_listener(EventID.OnArchitectDataChanged, function()
+    self:_refresh_architect_info()
+  end)
 end
 
 function M:bind_input_action()

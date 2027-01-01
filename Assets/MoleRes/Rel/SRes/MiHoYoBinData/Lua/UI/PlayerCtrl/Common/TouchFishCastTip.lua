@@ -117,7 +117,6 @@ function M:_struggle_state_update(delta_time)
   end
   local has_fishing_input = player_controller.values.fish_tap_ing or player_controller.values.fish_hold_ing
   local angle_delta = (has_fishing_input and -1 or 1) * self._rotation_speed * delta_time
-  Logger.Log(tostring(angle_delta))
   self._rotate_angle = self._rotate_angle + Vector3(0, 0, angle_delta)
   local target_quat = Quaternion.Euler(self._rotate_angle.x, self._rotate_angle.y, self._rotate_angle.z)
   self._icon_rotate.localRotation = target_quat

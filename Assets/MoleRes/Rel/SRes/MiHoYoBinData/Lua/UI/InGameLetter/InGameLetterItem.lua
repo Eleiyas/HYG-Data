@@ -9,15 +9,15 @@ function M:bind_input_action()
   self:bind_callback(self._btn, pack(self, M._on_click))
 end
 
-function M:refresh(letter, click_callback)
-  if is_null(letter) then
+function M:refresh(letter_vm, click_callback)
+  if is_null(letter_vm) then
     return
   end
-  self._letter_data = letter
+  self._letter_vm = letter_vm
   self._click_callback = click_callback
-  local title = self._letter_data:get_letter_from_str()
-  local is_readed = self._letter_data.IsRead
-  local have_attachment = not self._letter_data.IsRewardTaken and #self._letter_data.Rewards > 0
+  local title = letter_vm.raw:get_letter_from_str()
+  local is_readed = letter_vm.is_read
+  local have_attachment = mail_full_module:vm_has_reward_not_taken(letter_vm)
   UIUtil.set_text(self._read_title_text, title)
   UIUtil.set_text(self._unread_title_text, title)
   UIUtil.set_active(self._read_trans, is_readed)
@@ -26,7 +26,7 @@ function M:refresh(letter, click_callback)
 end
 
 function M:_on_click()
-  self._click_callback(self._letter_data)
+  self._click_callback(self._letter_vm)
 end
 
 return M

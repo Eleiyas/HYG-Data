@@ -121,7 +121,7 @@ function M:_show_travel_confirmation()
   end
   popup:set_texts(UIUtil.get_text_by_id("Npc_HouseOrder_Jump_To_Npc_House_Content", npc_name), UIUtil.get_text_by_id("Npc_HouseOrder_Jump_To_Npc_House_Yes"), UIUtil.get_text_by_id("Npc_HouseOrder_Jump_To_Npc_House_No"), nil)
   popup:set_callbacks(function()
-    GameSceneUtility.JumpToNpcHouse(self.quest_cfg.npcid)
+    CsGameplayUtilitiesSceneUtil.JumpToNpcHouseByPlayerRequest(self.quest_cfg.npcid)
     self:close_self()
   end)
   popup:show()

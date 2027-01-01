@@ -43,6 +43,7 @@ function M:init()
   end
   self._local_photo_data = {}
   self._liked_photo_data = {}
+  self._liked_photo_ids = {}
   self._share_photo_data = {}
   self._task_photo_data = {}
   self._all_photo_data_map = {}
@@ -61,6 +62,56 @@ end
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.OnXhsCreatorLevelUpdated, pack(self, M._on_creator_level_updated))
+  self:add_evt_listener(EventID.LuaPhotoClientLocalDeleteByPhotoId, pack(self, M._on_photo_client_local_delete))
+  self:add_evt_listener(EventID.LuaPhotoClientLocalDeleteByFileKeys, pack(self, M._on_photo_client_local_delete))
+  self:add_evt_listener(EventID.LuaPhotoFavoriteStateChanged, pack(self, M._on_photo_favorite_state_changed))
+end
+
+function M:_on_photo_favorite_state_changed(photo_id)
+  if self._cur_select_tab == album_tab_type.album_like then
+    local photo = self._all_photo_data_map[photo_id]
+    if not_null(photo) and photo.photoId ~= photo_id then
+      self:_rebuild_all_data_map()
+      self:refresh_album()
+      return
+    end
+    local in_list = false
+    for _, liked_photo in ipairs(self._liked_photo_data) do
+      if not_null(liked_photo) and liked_photo.photoId == photo_id then
+        in_list = true
+        break
+      end
+    end
+    local is_liked = not_null(photo) and photo.isFavorite or false
+    if in_list ~= is_liked then
+      self:refresh_album()
+      return
+    end
+  end
+  for _, item in pairs(self._all_photo_items) do
+    if item:get_photo_id() == photo_id then
+      item:refresh_like_state()
+      break
+    end
+  end
+end
+
+function M:_on_photo_client_local_delete()
+  self:_refresh()
+  if self._is_multiple_state then
+    for photo_id, _ in pairs(self._multiple_selected_photos) do
+      if not self._all_photo_data_map[photo_id] then
+        self._multiple_selected_photos[photo_id] = nil
+        self._multiple_selected_count = math.max(0, self._multiple_selected_count - 1)
+        if self._last_selected_photo_id == photo_id then
+          self._last_selected_photo_id = nil
+        end
+      end
+    end
+    UIUtil.set_text_by_id(self._txt_select, "PhotoAlbumPage_txt_select_9", self._multiple_selected_count)
+    self:_set_multi_mode_confirm_btn_txt()
+    self:_refresh_confirm_btn_state()
+  end
 end
 
 function M:_on_creator_level_updated()
@@ -118,6 +169,8 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+  self._album_save_operation_id = (self._album_save_operation_id or 0) + 1
+  self:_unlock_album_save_input()
   self._is_single_select_mode = false
   self._single_select_callback = nil
   self._multiselect_tip_text_id = nil
@@ -156,6 +209,9 @@ function M:_add_ui_listener()
 end
 
 function M:_on_btn_confirm_select()
+  if photo_module:try_block_album_with_tip() then
+    return
+  end
   if not self._is_single_select_mode then
     return
   end
@@ -175,6 +231,9 @@ function M:_on_btn_confirm_select()
 end
 
 function M:_on_btn_preview()
+  if photo_module:try_block_album_with_tip() then
+    return
+  end
   if not self._is_single_select_mode then
     return
   end
@@ -187,6 +246,9 @@ function M:_on_btn_preview()
 end
 
 function M:_on_btn_share()
+  if photo_module:try_block_album_with_tip() then
+    return
+  end
   local max_share_count = 9
   if self._multiple_selected_count == 0 then
     UIUtil.show_tips_by_text_id("UI_PhotoAlbum_Multiple_Select_Tips_No_Selected")
@@ -202,6 +264,9 @@ function M:_on_btn_share()
 end
 
 function M:_on_btn_confirm_multi_select()
+  if photo_module:try_block_album_with_tip() then
+    return
+  end
   if not self._is_multiple_select_mode then
     return
   end
@@ -236,7 +301,10 @@ function M:_to_normal_state()
 end
 
 function M:_to_multiple_state()
-  UIUtil.set_text_by_id(self._txt_select, "PhotoAlbumPage_txt_select_9", 0)
+  if photo_module:try_block_album_with_tip() then
+    return
+  end
+  UIUtil.set_text_by_id(self._txt_select, "PhotoAlbumPage_txt_select_9", self._multiple_selected_count)
   UIUtil.set_active(self._btn_multi_open, false)
   if self._is_single_select_mode then
     UIUtil.set_active(self._bottom_panel, false)
@@ -345,6 +413,9 @@ function M:_build_photo_data(index)
 end
 
 function M:_on_btn_down()
+  if photo_module:try_block_album_with_tip() then
+    return
+  end
   if self._multiple_selected_count == 0 then
     UIUtil.show_tips_by_text_id("UI_PhotoAlbum_Multiple_Select_Tips_No_Selected")
   else
@@ -353,6 +424,9 @@ function M:_on_btn_down()
 end
 
 function M:_on_btn_delete()
+  if photo_module:try_block_album_with_tip() then
+    return
+  end
   if self._multiple_selected_count == 0 then
     UIUtil.show_tips_by_text_id("UI_PhotoAlbum_Multiple_Select_Tips_No_Selected")
   else
@@ -380,6 +454,7 @@ function M:_refresh(photoId)
     self._grid_scroller_photo:Init(pack(self, M._refresh_photo_item), grid_count)
   elseif self._cur_select_tab == album_tab_type.album_like then
     self._liked_photo_data = self:_get_liked_photos_data()
+    self._liked_photo_ids = self:_get_favorite_ids()
     data_count = #self._liked_photo_data
     local grid_count = math.ceil(data_count / self._item_per_row) * self._item_per_row
     grid_count = math.max(grid_count, self._min_item_num)
@@ -397,18 +472,69 @@ function M:_refresh(photoId)
     grid_count = math.max(grid_count, self._min_item_num)
     self._grid_scroller_photo:Init(pack(self, M._refresh_photo_item), grid_count)
   end
+  self:_fit_photo_grid_height(data_count)
   self._ui_state_group_empty:SetState(0 < data_count and 0 or 1)
   self:_refresh_multiple_btn_state()
   self:refresh_album_photo_num()
 end
 
+function M:_get_favorite_ids()
+  local photo_ids = {}
+  for _, photo in ipairs(self._liked_photo_data) do
+    if not_null(photo) and photo.photoId ~= 0 then
+      photo_ids[photo.photoId] = true
+    end
+  end
+  return photo_ids
+end
+
+function M:_sync_favorite_selection(previous_favorite_ids)
+  if not self._is_multiple_state then
+    return
+  end
+  local visible_photos = {}
+  for _, photo in ipairs(self._liked_photo_data) do
+    if not_null(photo) and photo.photoId ~= 0 then
+      visible_photos[photo.photoId] = photo
+    end
+  end
+  local selected_count = 0
+  for photo_id, _ in pairs(self._multiple_selected_photos) do
+    local photo = visible_photos[photo_id]
+    if not photo and not previous_favorite_ids[photo_id] then
+      local current_photo = self._all_photo_data_map[photo_id]
+      if not_null(current_photo) and current_photo.photoId == photo_id then
+        photo = current_photo
+      end
+    end
+    if photo then
+      self._multiple_selected_photos[photo_id] = photo
+      selected_count = selected_count + 1
+    else
+      self._multiple_selected_photos[photo_id] = nil
+    end
+  end
+  self._multiple_selected_count = selected_count
+  if self._last_selected_photo_id and not self._multiple_selected_photos[self._last_selected_photo_id] then
+    self._last_selected_photo_id = nil
+  end
+  UIUtil.set_text_by_id(self._txt_select, "PhotoAlbumPage_txt_select_9", selected_count)
+  self:_set_multi_mode_confirm_btn_txt()
+  self:_refresh_confirm_btn_state()
+end
+
 function M:refresh_album()
   if self._cur_select_tab == album_tab_type.album_like then
+    local previous_favorite_ids = self._liked_photo_ids
     self._liked_photo_data = self:_get_liked_photos_data()
+    self._liked_photo_ids = self:_get_favorite_ids()
+    self:_sync_favorite_selection(previous_favorite_ids)
     local data_count = #self._liked_photo_data
     local grid_count = math.ceil(data_count / self._item_per_row) * self._item_per_row
     grid_count = math.max(grid_count, self._min_item_num)
     self._grid_scroller_photo:Init(pack(self, M._refresh_photo_item), grid_count)
+    self:_fit_photo_grid_height(data_count)
+    self._ui_state_group_empty:SetState(0 < data_count and 0 or 1)
     LayoutRebuilder.ForceRebuildLayoutImmediate(self._lst_photo)
     self:_refresh_multiple_btn_state()
   end
@@ -437,6 +563,10 @@ end
 
 function M:_prepare_all_data_map()
   CsAlbumManagerUtil.SyncPhotoDataWithFolder()
+  self:_rebuild_all_data_map()
+end
+
+function M:_rebuild_all_data_map()
   table.clear(self._all_photo_data_map)
   self._all_photo_data = self:_get_all_photo_data()
   for i, photo in pairs(self._all_photo_data) do
@@ -574,6 +704,9 @@ function M:_get_index_by_photo_guid(photoId)
 end
 
 function M:_on_item_btn(item_data, is_selected)
+  if photo_module:try_block_album_with_tip() then
+    return
+  end
   local photo_data = item_data.info
   if self._is_multiple_state then
     if self._is_multiple_select_mode then
@@ -657,6 +790,9 @@ function M:_clear_useless_photo()
 end
 
 function M:_on_item_tog_like(is_on, photo_data)
+  if photo_module:try_block_album_with_tip() then
+    return
+  end
   if is_on then
     CsAlbumModuleUtil.LikePhoto(photo_data.photoId)
   else
@@ -698,8 +834,18 @@ function M:_inter_save_to_album()
   for _, photo_data in pairs(self._multiple_selected_photos) do
     table.insert(selected_photos, photo_data)
   end
-  local is_success = CsAlbumManagerUtil.SaveToPhotoAlbumList(selected_photos)
-  if is_success then
+  self._album_save_operation_id = (self._album_save_operation_id or 0) + 1
+  local operation_id = self._album_save_operation_id
+  self:_lock_album_save_input()
+  local is_started = CsAlbumManagerUtil.SaveToPhotoAlbumList(selected_photos, function(succeed, failed)
+    self:_unlock_album_save_input()
+    if operation_id ~= self._album_save_operation_id then
+      return
+    end
+    if 0 < failed then
+      UIUtil.show_tips_by_text_id("UI_PhotoAlbum_Save_Error_Tip")
+      return
+    end
     self:_to_normal_state()
     local save_path = UIUtil.get_text_by_id("UI_PhotoAlbum_Multiple_Select_Save_Path")
     local runtime_platform = ApplicationUtil.GetTargetPlatform()
@@ -710,9 +856,27 @@ function M:_inter_save_to_album()
       save_path = UIUtil.get_text_by_id("UI_PhotoAlbum_Multiple_Select_Save_Path_Other")
     end
     UIUtil.show_tips_by_text_id("UI_PhotoAlbum_Multiple_Select_Tips_Save_Success", save_path)
-  else
+  end)
+  if not is_started then
+    self:_unlock_album_save_input()
     UIUtil.show_tips_by_text_id("UI_PhotoAlbum_Save_Error_Tip")
   end
+end
+
+function M:_lock_album_save_input()
+  if self._is_album_save_input_locked then
+    return
+  end
+  self._is_album_save_input_locked = true
+  InputManagerIns:lock_input(input_lock_from.Common)
+end
+
+function M:_unlock_album_save_input()
+  if not self._is_album_save_input_locked then
+    return
+  end
+  self._is_album_save_input_locked = false
+  InputManagerIns:unlock_input(input_lock_from.Common)
 end
 
 function M:_delete_selected_photos()
@@ -742,18 +906,32 @@ function M:_calculate_min_item_num()
     return
   end
   local scroller_rt = self._grid_scroller_photo.transform
-  if scroller_rt.rect.width <= 0 then
+  if scroller_rt.rect.width <= 0 or 0 >= scroller_rt.rect.height then
     LayoutRebuilder.ForceRebuildLayoutImmediate(scroller_rt)
   end
   local item_width = self._grid_scroller_photo.ItemSize.x
-  if item_width <= 0 then
+  local item_height = self._grid_scroller_photo.ItemSize.y
+  if item_width <= 0 or item_height <= 0 then
     self._item_per_row = 1
     self._min_item_num = self._min_row_num
     return
   end
   local grid_width = scroller_rt.rect.width + self._grid_scroller_photo._spacing.x
   self._item_per_row = math.max(1, math.floor(grid_width / item_width))
+  local grid_height = scroller_rt.rect.height - self._grid_scroller_photo.Padding.top
+  self._min_row_num = math.max(1, math.ceil(grid_height / item_height))
   self._min_item_num = self._item_per_row * self._min_row_num
+end
+
+function M:_fit_photo_grid_height(data_count)
+  if is_null(self._lst_photo) or is_null(self._grid_scroller_photo) then
+    return
+  end
+  local scroller_rt = self._grid_scroller_photo.transform
+  local row_num = math.ceil(data_count / math.max(1, self._item_per_row))
+  local padding = self._grid_scroller_photo.Padding
+  local content_height = row_num * self._grid_scroller_photo.ItemSize.y + padding.top + padding.bottom
+  self._lst_photo:SetSizeWithCurrentAnchors(CS.UnityEngine.RectTransform.Axis.Vertical, math.max(scroller_rt.rect.height, content_height))
 end
 
 function M:refresh_tab_ui()
@@ -797,15 +975,24 @@ function M:refresh_by_tab(type)
 end
 
 function M:_set_initial_selected_photos()
-  if (self._is_multiple_select_mode or self._is_single_select_mode) and next(self._multiple_mode_initial_selected_photos) then
-    for _, item in pairs(self._all_photo_items) do
-      local photo_id = item:get_photo_id()
-      if self._multiple_mode_initial_selected_photos[photo_id] then
-        item:set_selected(true)
-        self._multiple_selected_photos[photo_id] = self._all_photo_data_map[photo_id]
-        self._multiple_selected_count = self._multiple_selected_count + 1
-        self._last_selected_photo_id = photo_id
-      end
+  if not self._is_multiple_select_mode and not self._is_single_select_mode then
+    return
+  end
+  if not next(self._multiple_mode_initial_selected_photos) then
+    return
+  end
+  for photo_id, _ in pairs(self._multiple_mode_initial_selected_photos) do
+    local photo = self._all_photo_data_map[photo_id]
+    if not_null(photo) and not self._multiple_selected_photos[photo_id] then
+      self._multiple_selected_photos[photo_id] = photo
+      self._multiple_selected_count = self._multiple_selected_count + 1
+      self._last_selected_photo_id = photo_id
+    end
+  end
+  for _, item in pairs(self._all_photo_items) do
+    local photo_id = item:get_photo_id()
+    if photo_id and self._multiple_selected_photos[photo_id] then
+      item:set_selected(true)
     end
   end
 end

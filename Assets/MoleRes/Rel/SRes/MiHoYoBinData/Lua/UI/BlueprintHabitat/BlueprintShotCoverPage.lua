@@ -26,6 +26,13 @@ function M:on_enable()
   base.on_enable(self)
   self._blueprint_name = self._extra_data and self._extra_data.name or ""
   self._cover_photo_guid = self._extra_data and self._extra_data.cover_guid or 0
+  self._image_key = self._extra_data and self._extra_data.image_key or nil
+  self:_ensure_camera_input_resumed()
+end
+
+function M:update(deltaTime)
+  base.update(self, deltaTime)
+  self:_ensure_camera_input_resumed()
 end
 
 function M:bind_input_action()
@@ -46,25 +53,52 @@ function M:_on_btn_shot()
     if self._cover_photo_guid and self._cover_photo_guid > 0 and self._cover_photo_guid ~= guid then
       CsCameraManagerUtil.DiscardPhotoTexture(self._cover_photo_guid)
     end
-    self:_back_to_save_dialog(guid)
+    self:_back_to_save_dialog(guid, nil)
   end)
 end
 
 function M:_on_btn_close()
-  self:_back_to_save_dialog(self._cover_photo_guid)
+  self:_back_to_save_dialog(self._cover_photo_guid, self._image_key)
 end
 
-function M:_back_to_save_dialog(cover_guid)
+function M:_back_to_save_dialog(cover_guid, image_key)
+  self:_suspend_camera_input()
   self:close_self()
   UIManagerInstance:open("UI/BlueprintHabitat/BlueprintSaveDataDialog", {
     name = self._blueprint_name,
-    cover_guid = cover_guid
+    cover_guid = cover_guid,
+    image_key = image_key
   })
 end
 
 function M:handle_back(action)
   action.handled = true
   self:_on_btn_close()
+end
+
+function M:_ensure_camera_input_resumed()
+  local editor = RuntimeWorldEditor.Current
+  if is_null(editor) or is_null(editor.cameraEditHandler) then
+    return
+  end
+  if editor.cameraEditHandler.enabled then
+    return
+  end
+  if not UIManagerInstance:is_top(self.guid) then
+    return
+  end
+  if not editor.IsInEditMode then
+    return
+  end
+  editor:SetCameraInputSuspended(false)
+end
+
+function M:_suspend_camera_input()
+  local editor = RuntimeWorldEditor.Current
+  if is_null(editor) then
+    return
+  end
+  editor:SetCameraInputSuspended(true)
 end
 
 return M

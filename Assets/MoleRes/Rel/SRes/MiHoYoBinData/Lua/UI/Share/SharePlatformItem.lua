@@ -52,9 +52,8 @@ end
 
 local function handle_share_notification(result)
   if result == -1 then
-    return
-  end
-  if result == -3 then
+    UIUtil.show_tips_by_text_id("BPhotoShareFailed")
+  elseif result == -3 then
     UIUtil.show_tips_by_text_id("BPhotoShareCfgNotInstalled")
   end
 end

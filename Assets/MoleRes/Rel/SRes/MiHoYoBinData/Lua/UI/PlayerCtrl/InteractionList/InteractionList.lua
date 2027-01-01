@@ -24,6 +24,7 @@ function M:init()
   self.select_index = 0
   self._available_index = 0
   self._player_move_delay = 0
+  self._is_long_pick_sink_pending = false
   self._interaction_list_state = false
 end
 
@@ -341,7 +342,7 @@ function M:inner_refresh()
   if all_interaction then
     local sort_interaction = {}
     for i, interact in ipairs(all_interaction) do
-      if interact and (interact.ui_style == player_controller_module.special_ui_style.gelian or interact.ui_style == player_controller_module.special_ui_style.bp or interact.ui_style == player_controller_module.special_ui_style.gallery_exchange) then
+      if interact and (interact.ui_style == player_controller_module.special_ui_style.gelian or interact.ui_style == player_controller_module.special_ui_style.gallery_exchange) then
         table.insert(sort_interaction, 1, interact)
       else
         table.insert(sort_interaction, interact)
@@ -383,11 +384,15 @@ function M:inner_refresh()
   if new_item and self.use_prop_tip and not is_null(self.use_prop_tip.game_obj) then
     self.use_prop_tip:set_last_index()
   end
+  if new_item then
+    self._is_long_pick_sink_pending = true
+  end
   local long_pick_data = player_controller_module:get_long_pick_data()
   if long_pick_data then
     self.long_pick_up:set_active(true)
     self.long_pick_up:refresh(long_pick_data)
-    if new_item then
+    if self._is_long_pick_sink_pending then
+      self._is_long_pick_sink_pending = false
       self.long_pick_up:set_last_index()
       if self.use_prop_tip and not is_null(self.use_prop_tip.game_obj) then
         self.use_prop_tip:set_last_index()

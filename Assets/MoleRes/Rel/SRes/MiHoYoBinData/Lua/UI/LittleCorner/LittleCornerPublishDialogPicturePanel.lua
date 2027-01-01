@@ -58,6 +58,7 @@ function M:on_create()
   base.on_create(self)
   self:_add_ui_listener()
   UIUtil.set_active(self._loading, false)
+  UIUtil.set_active(self._txt_input_num, false)
   self:_set_on_create()
 end
 
@@ -383,9 +384,6 @@ end
 
 function M:_refresh_content_indicators(content)
   UIUtil.set_active(self._icon, content == "")
-  local cur_txt_char_count = CsUIUtil.GetStringCount(content)
-  local max_char_count = little_corner_module:get_content_chars_limit()
-  UIUtil.set_text(self._txt_input_num, string.format("%d/%d", cur_txt_char_count, max_char_count))
 end
 
 function M:_on_btn_ootd()

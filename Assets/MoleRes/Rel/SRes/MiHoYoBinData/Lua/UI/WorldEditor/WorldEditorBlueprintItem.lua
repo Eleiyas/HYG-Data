@@ -115,24 +115,6 @@ function M:_get_owned_item_percent_text(entity_list)
   return TextMapFormatUtil.FormatPercentFloor(owned_count / total_count, 0)
 end
 
-function M:_has_invalid_config(entity_list)
-  if not entity_list then
-    return false
-  end
-  local checked = {}
-  for i = 0, entity_list.Count - 1 do
-    local entity_data = entity_list[i]
-    local config_id = entity_data and entity_data.ConfigId or 0
-    if config_id and 0 < config_id and not checked[config_id] then
-      checked[config_id] = true
-      if not self.holder:check_config_id_valid(config_id) then
-        return true
-      end
-    end
-  end
-  return false
-end
-
 function M:_refresh_stars(star_count)
   if is_null(self._trans_star_group) then
     return
@@ -172,9 +154,8 @@ function M:_on_drag(evt)
     local check_area = self.holder:get_check_blueprint_drag_area_trans()
     if not RectTransformUtility.RectangleContainsScreenPoint(check_area, evt.position, UIManagerInstance.ui_camera) then
       self._create_new_entity = true
-      self:_begin_batch_hold(nil)
-      AudioManagerIns:post_event_by_cfg(UEvent.Furniture_PickUp)
       self.holder:on_blueprint_item_end_drag(evt)
+      self:_begin_place_session(true)
     end
   end
 end
@@ -185,54 +166,44 @@ function M:_on_pointer_up(evt)
   end
   self._is_pointer_down = false
   if not self._create_new_entity and evt.button == 0 and not self._is_dragging then
-    local cam = CsGameplayUtilitiesCameraUtil.GetMainCamera()
-    local ray = cam:ViewportPointToRay(Vector3(0.5, 0.5, 0))
-    if self:_begin_batch_hold(ray) then
-      local handler = RuntimeWorldEditor.Current.eicEntityEditHandler
-      handler.editCtrl:EndMultiHold(cam, ray)
-      if handler.editCtrl:CanApplyMultiHold() then
-        handler.editCtrl:ApplyMultiHold()
-      end
-    end
+    self:_begin_place_session(false)
   end
 end
 
-function M:_begin_batch_hold(ray)
+function M:_begin_place_session(follow_pointer)
   local data = self._extra_data
   if not data then
-    return false
+    return
   end
-  if self:_has_invalid_config(data.entity_list) then
-    UIUtil.show_tips(UIUtil.get_text_by_id("WorldEditor_Blueprint_HasInvalidEntity"))
+  local domain, key = self:_get_place_domain_and_key(data)
+  local scene_type = self.holder:get_edit_scene_type()
+  if new_blueprint_module:try_block_place_with_tip(domain, key, scene_type) then
+    return
   end
-  local handler = RuntimeWorldEditor.Current.eicEntityEditHandler
-  local is_official = data.category == "official"
-  local began = false
-  if is_official then
-    if not data.jsondata or data.jsondata == "" then
-      return false
+  new_blueprint_module:show_place_notice_tips(domain, key, scene_type)
+  new_blueprint_module:request_place_session({
+    domain = domain,
+    key = key,
+    origin = new_blueprint_module.place_origin.world_editor,
+    follow_pointer = follow_pointer,
+    access_method = new_blueprint_module.blueprint_use_access.furnish,
+    entity_list = data.entity_list,
+    on_success = function()
+      AudioManagerIns:post_event_by_cfg(UEvent.Furniture_PickUp)
+      UIManagerInstance:open("UI/BlueprintHabitat/BlueprintPlacePage")
     end
-    began = handler.editCtrl:BeginBatchHoldFromJson(data.jsondata, ray)
-  else
-    local ok, bp_data
-    if data.category == "copied" then
-      ok, bp_data = CsNewBlueprintModuleUtil.TryGetCopiedBlueprintData(data.bp_guid)
-    else
-      ok, bp_data = CsNewBlueprintModuleUtil.TryGetNewBlueprintData(data.bp_guid)
-    end
-    if not ok or not bp_data then
-      UIUtil.show_tips(UIUtil.get_text_by_id("WorldEditor_Blueprint_DataNotReady"))
-      return false
-    end
-    began = handler.editCtrl:BeginBatchHold(bp_data.EntityList, ray)
+  })
+end
+
+function M:_get_place_domain_and_key(data)
+  local domains = new_blueprint_module.BLUEPRINT_DOMAIN
+  if data.category == "official" then
+    return domains.official, data.blueprint_id or 0
   end
-  if began then
-    local key = is_official and (data.blueprint_id or 0) or data.bp_guid or 0
-    local fields = new_blueprint_module:build_blueprint_report_fields_by_entities(is_official, key, data.entity_list)
-    fields.access_method = new_blueprint_module.blueprint_use_access.furnish
-    CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.new_blueprint_use, "NewBlueprintUse", fields)
+  if data.category == "copied" then
+    return domains.copied, data.bp_guid or 0
   end
-  return began
+  return domains.custom, data.bp_guid or 0
 end
 
 function M:_on_end_drag(evt)

@@ -2,13 +2,16 @@ local M = G.Class("FortuneWheelPanel", G.UIPanel)
 local base = G.UIPanel
 local num_count = 6
 local angle_per_num = 60
+local mid_angle_offset = angle_per_num / 2
 local arrow_base_angle = 180
+local cross_mid_sfx = WType.event.Play_ui_fb_fortuneWheelChoose_click
 
 function M:init()
   base.init(self)
   self._wheel_items = {}
   self._cur_number = 1
   self._on_number_changed = nil
+  self._on_before_interact = nil
   self._is_dragging = false
   self._drag_start_angle = 0
   self._drag_start_rotation = 0
@@ -19,6 +22,8 @@ function M:init()
   self._anim_duration = 0
   self._anim_elapsed = 0
   self._anim_target_rotation = 0
+  self._cross_sfx_enabled = false
+  self._last_cross_rotation = nil
 end
 
 function M:on_create()
@@ -36,10 +41,29 @@ end
 function M:on_disable()
   base.on_disable(self)
   self._is_animating = false
+  self._cross_sfx_enabled = false
+  self._last_cross_rotation = nil
 end
 
 function M:set_number_changed_callback(callback)
   self._on_number_changed = callback
+end
+
+function M:set_before_interact_callback(callback)
+  self._on_before_interact = callback
+end
+
+function M:_notify_before_interact()
+  if self._on_before_interact then
+    self._on_before_interact()
+  end
+end
+
+function M:sync_rotation_to_number()
+  if self._is_dragging then
+    return
+  end
+  self:_apply_rotation(true)
 end
 
 function M:set_number(number, anim)
@@ -112,8 +136,12 @@ function M:_on_begin_drag(event_data)
     return
   end
   self._is_dragging = true
+  self:_notify_before_interact()
+  self._is_animating = false
   self._drag_start_angle = self:_get_pointer_angle(event_data)
   self._drag_start_rotation = self:_get_current_rotation()
+  self._cross_sfx_enabled = true
+  self._last_cross_rotation = self._drag_start_rotation
 end
 
 function M:_on_drag(event_data)
@@ -155,7 +183,21 @@ function M:_get_current_rotation()
 end
 
 function M:_set_rotation(wheel_rotation)
+  self:_check_cross_mid_sfx(wheel_rotation)
   self._trans_rotate:SetLocalEulerAnglesZ(wheel_rotation)
+end
+
+function M:_check_cross_mid_sfx(wheel_rotation)
+  local last = self._last_cross_rotation
+  self._last_cross_rotation = wheel_rotation
+  if not self._cross_sfx_enabled or last == nil then
+    return
+  end
+  local last_idx = math.floor((last - mid_angle_offset) / angle_per_num)
+  local cur_idx = math.floor((wheel_rotation - mid_angle_offset) / angle_per_num)
+  if cur_idx ~= last_idx then
+    AudioManagerIns:post_event(cross_mid_sfx)
+  end
 end
 
 function M:_calc_nearest_number(wheel_rotation)
@@ -192,6 +234,7 @@ function M:_apply_rotation(animate)
   if animate then
     self:_animate_to(target_rotation)
   else
+    self._cross_sfx_enabled = false
     self:_set_rotation(target_rotation)
   end
 end
@@ -203,6 +246,7 @@ function M:_animate_to(target_rotation)
     diff = diff - 360
   end
   if math.abs(diff) < 0.1 then
+    self._cross_sfx_enabled = false
     self:_set_rotation(target_rotation)
     return
   end
@@ -213,6 +257,8 @@ function M:_animate_to(target_rotation)
   self._anim_elapsed = 0
   self._anim_target_rotation = target_rotation
   self._is_animating = true
+  self._cross_sfx_enabled = true
+  self._last_cross_rotation = start_rotation
 end
 
 function M:update(dt)
@@ -226,6 +272,7 @@ function M:update(dt)
   if 1 <= t then
     self:_set_rotation(self._anim_target_rotation)
     self._is_animating = false
+    self._cross_sfx_enabled = false
   end
 end
 
@@ -257,6 +304,7 @@ function M:_on_number_btn_click(num)
   if not self._drag_enabled then
     return
   end
+  self:_notify_before_interact()
   self:set_number(num, true)
 end
 

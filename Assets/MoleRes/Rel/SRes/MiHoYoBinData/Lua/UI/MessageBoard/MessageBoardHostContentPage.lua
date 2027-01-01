@@ -10,75 +10,38 @@ end
 function M:on_create()
   base.on_create(self)
   self._msg_limit = ExcelDataUtil.get_value(typeof(BMessageBoardCfg), 4).value
-  self._last_valid_text = ""
-  self._is_checking_input = false
+  self._input_filed.maxCharacters = self._msg_limit
   self._last_empty_visible = nil
 end
 
 function M:on_enable()
   base.on_enable(self)
-  self._input_filed.onValueChanged:AddListener(function(text)
+  
+  function self._input_changed_listener(text)
     self:_on_input_value_changed(text)
-  end)
+  end
+  
+  self._input_filed.onValueChanged:AddListener(self._input_changed_listener)
   self._is_guest = not player_module:is_local_player_scene_owner()
   self._state_host:SetState(self._is_guest and 1 or 0)
-  self._cur_count = 0
-  UIUtil.set_text(self._txt_limit, self._cur_count .. "/" .. self._msg_limit)
   self._input_filed.text = CsPlayerVisitModuleUtil.DisplayHostNote or ""
-  self._last_valid_text = self._input_filed.text
-  UIUtil.set_active(self._trans_empty, true)
+  self:_on_input_value_changed(self._input_filed.text)
   self:_refresh_ui()
 end
 
 function M:on_disable()
   base.on_disable(self)
-  if self._input_filed then
-    self._input_filed.onValueChanged:RemoveAllListeners()
+  if self._input_filed and self._input_changed_listener then
+    self._input_filed.onValueChanged:RemoveListener(self._input_changed_listener)
   end
+  self._input_changed_listener = nil
 end
 
 function M:_on_input_value_changed(text)
-  if self._is_checking_input then
-    return
-  end
-  local current_char_count = self:_get_utf8_char_count(text)
-  if current_char_count ~= self._cur_count then
-    if current_char_count > self._msg_limit then
-      self._is_checking_input = true
-      self._input_filed.text = self._last_valid_text
-      self._input_filed.caretPosition = string.len(self._last_valid_text)
-      self._is_checking_input = false
-    else
-      self._cur_count = current_char_count
-      UIUtil.set_text(self._txt_limit, string.format("%d/%d", self._cur_count, self._msg_limit))
-      self._last_valid_text = text
-    end
-  end
-  local should_show_empty = self._cur_count == 0 and text == ""
-  UIUtil.set_active(self._trans_empty, should_show_empty)
-end
-
-function M:_get_utf8_char_count(str)
-  if not str or str == "" then
-    return 0
-  end
-  local count = 0
-  local i = 1
-  local len = string.len(str)
-  while i <= len do
-    local byte = string.byte(str, i)
-    if byte < 128 then
-      i = i + 1
-    elseif byte < 224 then
-      i = i + 2
-    elseif byte < 240 then
-      i = i + 3
-    else
-      i = i + 4
-    end
-    count = count + 1
-  end
-  return count
+  text = self._input_filed.text
+  UIUtil.set_active(self._trans_empty, text == "")
+  local cur_num = self._input_filed:CalculateTextUnits(text)
+  UIUtil.set_text(self._txt_limit, TextMapFormatUtil.FormatString("{0}/{1}", cur_num, self._msg_limit))
 end
 
 function M:register_events()
@@ -170,7 +133,7 @@ function M:_refresh_ui()
     avatar_id = player_module:get_player_data().playerServerData.AvatarID
   end
   UIUtil.set_text(self._txt_name, name)
-  UIUtil.set_text(self._txt_time, os.date("%Y/%m/%d", os.time()))
+  UIUtil.set_text(self._txt_time, TextMapFormatUtil.FormatDateYMD(DateTime.Now))
   local head_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), avatar_id)
   if head_cfg then
     UIUtil.set_image(self._img_head, head_cfg.respath, self:get_load_proxy())

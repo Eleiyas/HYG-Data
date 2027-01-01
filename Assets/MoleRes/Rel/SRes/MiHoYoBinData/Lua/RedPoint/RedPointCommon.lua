@@ -63,7 +63,12 @@ red_point_module.red_point_type = {
   star_express_daily_open = 68,
   theme_season_main_page_entered = 69,
   theme_season_bp_gift_opened = 70,
-  theme_season_act_open_tip_shown = 71
+  theme_season_act_open_tip_shown = 71,
+  blueprint_compliance_notice_shown = 72,
+  lemi_footprint_planet_tree_upgrade_tip_shown = 73,
+  lemi_footprint_health_step_authorization_requested = 74,
+  activity_preheat_new_year_sprint_seen = 78,
+  activity_preheat_valentine_seen = 79
 }
 red_point_module.point_style_type = {
   unlock_rp = 0,

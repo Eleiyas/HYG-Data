@@ -38,6 +38,10 @@ function M.get_trend_color_key(trend_state, is_dark)
   return _color_key_cache[ts * 2 + lightness]
 end
 
+function M.calc_trend_state(display_multiplier)
+  return CsGeLianMarketModuleUtil.CalcTrendState(display_multiplier, CsGeLianMarketModuleUtil.GetTrendStyle())
+end
+
 function M.get_direction_bg_color_key(is_rise)
   local trend_style = CsGeLianMarketModuleUtil.GetTrendStyle() or 0
   if is_rise then
@@ -48,13 +52,7 @@ function M.get_direction_bg_color_key(is_rise)
 end
 
 function M.get_direction_color_key(is_rise, is_dark)
-  local trend_style = CsGeLianMarketModuleUtil.GetTrendStyle() or 0
-  local trend_state
-  if is_rise then
-    trend_state = trend_style == 0 and M.TREND_STATE.Up or M.TREND_STATE.UpAlt
-  else
-    trend_state = trend_style == 0 and M.TREND_STATE.Down or M.TREND_STATE.DownAlt
-  end
+  local trend_state = M.calc_trend_state(is_rise and 101 or 99)
   return M.get_trend_color_key(trend_state, is_dark)
 end
 

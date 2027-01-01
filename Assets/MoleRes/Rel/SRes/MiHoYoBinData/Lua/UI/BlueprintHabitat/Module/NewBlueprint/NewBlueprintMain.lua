@@ -21,6 +21,7 @@ function new_blueprint_module:add_event()
   self._events[EventID.WorldEdit.LuaUI.NewBlueprintUnlockedChanged] = pack(self, new_blueprint_module._on_official_unlocked_changed)
   self._events[EventID.WorldEdit.LuaUI.SharedBlueprintImported] = pack(self, new_blueprint_module._on_shared_blueprint_imported)
   self._events[EventID.WorldEdit.LuaUI.CopyBlueprintResult] = pack(self, new_blueprint_module._on_copy_blueprint_result)
+  self._events[EventID.WorldEdit.LuaUI.BlueprintBatchHoldResult] = pack(self, new_blueprint_module._on_batch_hold_result)
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
   end
@@ -55,16 +56,6 @@ function new_blueprint_module:_on_official_unlocked_changed(arg)
   for i = 0, count - 1 do
     self:_show_discover_hud(newly[i])
   end
-end
-
-function new_blueprint_module:_show_discover_hud(blueprint_id)
-  local cfg = self:get_official_cfg(blueprint_id)
-  local icon = cfg and cfg.icon or nil
-  hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.blueprint_habitat_discover, {
-    is_habitat = false,
-    id = blueprint_id,
-    icon = icon
-  })
 end
 
 return new_blueprint_module

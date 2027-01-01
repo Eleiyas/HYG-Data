@@ -6,7 +6,6 @@ function M:init()
   base.init(self)
   self.config.prefab_path = "UI/Player/PlayerBuffInfoDialog"
   self.config.type = EUIType.Dialog
-  self._buff = nil
   self._buff_id = 0
   self._buff_cfg = nil
   self._duration = 0
@@ -69,10 +68,9 @@ end
 
 function M:_init_data()
   if self._extra_data then
-    self._buff = self._extra_data.buff
     self._parent_trans = self._extra_data.parent
-    if not_null(self._buff) then
-      self._buff_id = self._buff.Id
+    if self._extra_data.buff_id > 0 then
+      self._buff_id = self._extra_data.buff_id
       self._buff_cfg = CsGameplayUtilitiesBuffUtil.GetBuffConfig(self._buff_id)
     end
   end
@@ -80,34 +78,27 @@ end
 
 function M:_register_buff_events(is_register)
   if is_register then
-    function self._buff_change_action(entity, buff_id, _last_count, _new_count)
-      if entity.Guid ~= EntityUtil.get_player_entity_guid() then
-        return
-      end
+    function self._buff_change_action(buff_id, _new_count)
       if buff_id == self._buff_id then
-        self._buff = CsGameplayUtilitiesBuffUtil.GetPlayerActiveBuffById(buff_id)
         self:_refresh_buff_ui()
       end
     end
     
-    function self._buff_remove_action(entity, buff_id, _reason)
-      if entity.Guid ~= EntityUtil.get_player_entity_guid() then
-        return
-      end
+    function self._buff_remove_action(buff_id, _reason)
       if buff_id == self._buff_id then
         self:close_self()
       end
     end
     
-    CsGameplayUtilitiesBuffUtil.RegisterOnBuffStackCountChanged(true, self._buff_change_action)
-    CsGameplayUtilitiesBuffUtil.RegisterOnBuffRemoved(true, self._buff_remove_action)
+    CsGameplayUtilitiesBuffUtil.RegisterOnPlayerBuffStackCountChanged(true, self._buff_change_action)
+    CsGameplayUtilitiesBuffUtil.RegisterOnPlayerBuffRemoved(true, self._buff_remove_action)
   else
     if self._buff_change_action then
-      CsGameplayUtilitiesBuffUtil.RegisterOnBuffStackCountChanged(false, self._buff_change_action)
+      CsGameplayUtilitiesBuffUtil.RegisterOnPlayerBuffStackCountChanged(false, self._buff_change_action)
       self._buff_change_action = nil
     end
     if self._buff_remove_action then
-      CsGameplayUtilitiesBuffUtil.RegisterOnBuffRemoved(false, self._buff_remove_action)
+      CsGameplayUtilitiesBuffUtil.RegisterOnPlayerBuffRemoved(false, self._buff_remove_action)
       self._buff_remove_action = nil
     end
   end
@@ -133,13 +124,13 @@ function M:_refresh_cfg_ui()
 end
 
 function M:_refresh_buff_ui()
-  local is_show = not_null(self._buff)
+  local is_show = not_null(self._buff_cfg)
   if not is_show then
     self:close_self()
     return
   end
-  self._duration = self._buff.Duration
-  local stack_count = self._buff.StackCount
+  self._duration = self._buff_cfg.Duration
+  local stack_count = CsGameplayUtilitiesBuffUtil.GetPlayerBuffStackCount(self._buff_id)
   UIUtil.set_active(self._txt_count, 1 < stack_count)
   UIUtil.set_active(self._txt_countdown, self._duration > 0)
   if 1 < stack_count and self._duration > 0 then

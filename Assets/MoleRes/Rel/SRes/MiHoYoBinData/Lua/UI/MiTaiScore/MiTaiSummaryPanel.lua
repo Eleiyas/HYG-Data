@@ -26,6 +26,11 @@ function M:on_enable()
   UIUtil.set_text(self._txt_dialog, self._summary_data.total_evaluation or "")
 end
 
+function M:enter_anim_call_back()
+  base.enter_anim_call_back(self)
+  self.holder:on_summary_layout_ready(self)
+end
+
 function M:_refresh_level_progress()
   local evaluate_data = self._summary_data.evaluate_data or {}
   local score = evaluate_data.new_max_score or self._summary_data.total_score or 0

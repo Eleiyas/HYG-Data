@@ -2,6 +2,7 @@ local M = G.Class("HUDSpringFestivalCornerOpenTipUI", "UI/HUDInfo/HUDInfoUI/HUDI
 local base = G.HUDInfoBaseUI
 local DEFAULT_DURATION = 2
 local DEFAULT_TIP_STATE = 0
+local EXIT_ANIMATION_NAME = "anim_springfestival_activitytip_out"
 
 function M:init()
   base.init(self)
@@ -21,7 +22,7 @@ function M:_show_tip()
   end
   self.is_unlock = true
   self:start_close_timer(DEFAULT_DURATION, function(ui)
-    ui:close_self()
+    ui.binder:PlayAnimation(EXIT_ANIMATION_NAME, pack(ui, M.close_self))
   end)
 end
 

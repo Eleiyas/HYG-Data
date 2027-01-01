@@ -56,6 +56,7 @@ function M:on_create()
 end
 
 function M:on_enable()
+  world_editor_module:unlock_enter_input()
   base.on_enable(self)
   if self._load_value_info_panel then
     self._load_value_info_panel:change_state(EUIState.Show)
@@ -72,6 +73,7 @@ end
 function M:on_before_close()
   base.on_before_close(self)
   new_blueprint_module:set_blueprint_place_mode(false)
+  new_blueprint_module:set_blueprint_place_origin(nil)
   new_blueprint_module:clear_place_report_ctx()
 end
 
@@ -104,17 +106,28 @@ function M:_on_click_confirm()
     CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
     return
   end
+  if not CsNewBlueprintModuleUtil.ConfirmBlueprintPlacement() then
+    UIUtil.show_tips_by_text_id("Blueprint_UI_005")
+    return
+  end
   local ctx = new_blueprint_module:get_place_report_ctx()
   if ctx then
     local fields = new_blueprint_module:build_blueprint_report_fields_by_key(ctx.domain, ctx.key)
     CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.new_blueprint_save, "NewBlueprintSave", fields)
   end
-  CsNewBlueprintModuleUtil.ConfirmBlueprintPlacement()
-  self:close_self()
+  self:_return_to_world_editor()
 end
 
 function M:_on_click_cancel()
   CsNewBlueprintModuleUtil.CancelBlueprintPlacement()
+  self:_return_to_world_editor()
+end
+
+function M:_return_to_world_editor()
+  if new_blueprint_module:get_blueprint_place_origin() == new_blueprint_module.place_origin.handbook then
+    new_blueprint_module:set_blueprint_place_mode(false)
+    UIManagerInstance:open("UI/WorldEditor/WorldEditorPage")
+  end
   self:close_self()
 end
 

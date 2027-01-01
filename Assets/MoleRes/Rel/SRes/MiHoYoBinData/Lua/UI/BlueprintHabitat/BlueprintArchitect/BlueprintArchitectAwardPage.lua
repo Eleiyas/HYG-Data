@@ -5,12 +5,13 @@ local level_item_cls = "UI/BlueprintHabitat/BlueprintArchitect/BlueprintArchitec
 function M:init()
   base.init(self)
   self.config.prefab_path = "UI/BlueprintHabitat/BlueprintHabitatAwardPage"
-  self.config.type = EUIType.Page
+  self.config.type = EUIType.Dialog
   self.config.wait_previous_window_hide_until_show = true
 end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self._level_items = {}
   self:bind_callbacks()
   self:_init_level_list()

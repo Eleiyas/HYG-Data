@@ -32,6 +32,9 @@ end
 function M:set_mannequin(npc_id, context)
   self._mannequin_npc_id = npc_id or 0
   self:_refresh_mannequin_entity()
+  if next(self._base_preset_by_slot or {}) ~= nil then
+    CsShopModuleUtil.NpcClothShopEnterPresetEdit()
+  end
   local snapshot = self:revalidate_selection(context)
   self:_refresh_preview_wearables()
   return snapshot
@@ -46,12 +49,14 @@ end
 
 function M:enter_preset_edit_mode()
   self._is_preset_edit_mode = true
+  CsShopModuleUtil.NpcClothShopEnterPresetEdit()
   self:_refresh_preview_wearables()
 end
 
 function M:exit_preset_edit_mode(preset_map)
   self._base_preset_by_slot = self:_copy_preset_map(preset_map)
   self._is_preset_edit_mode = false
+  CsShopModuleUtil.NpcClothShopExitPresetEdit()
   self:_refresh_preview_wearables()
 end
 
@@ -184,17 +189,19 @@ function M:_collect_preview_wearables()
     end
   end
   for _, item_data in pairs(self._base_preset_by_slot or {}) do
-    local item_id = self:_get_wearable_item_id(item_data)
-    if 0 < item_id then
-      local conflict = false
-      for slot_id, _ in pairs(npc_cloth_module.get_outfit_slot_set(item_id)) do
-        if used_slot_set[slot_id] == true then
-          conflict = true
-          break
+    if item_data ~= nil and item_data.taken_off ~= true then
+      local item_id = self:_get_wearable_item_id(item_data)
+      if 0 < item_id then
+        local conflict = false
+        for slot_id, _ in pairs(npc_cloth_module.get_outfit_slot_set(item_id)) do
+          if used_slot_set[slot_id] == true then
+            conflict = true
+            break
+          end
         end
-      end
-      if not conflict then
-        wearables[#wearables + 1] = item_id
+        if not conflict then
+          wearables[#wearables + 1] = item_id
+        end
       end
     end
   end

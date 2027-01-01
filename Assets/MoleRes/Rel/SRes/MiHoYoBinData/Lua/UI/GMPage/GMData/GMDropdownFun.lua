@@ -215,6 +215,23 @@ function GMDropdownFun:get_all_scene_player_and_npc_guid()
   return dropdown_value_list
 end
 
+function GMDropdownFun:get_all_query_config_path()
+  local paths = list_to_table(GM_CSharp.GetAllQueryConfigPaths())
+  if not paths then
+    return nil
+  end
+  local dropdown_value_list = {}
+  for _, path in pairs(paths) do
+    local file_name = string.match(path, "([^/\\]+)$") or path
+    local dropdown_val = {
+      data = path,
+      des = file_name .. "|" .. path
+    }
+    table.insert(dropdown_value_list, dropdown_val)
+  end
+  return dropdown_value_list
+end
+
 function GMDropdownFun:get_all_npc_config_id()
   local npc_list = ExcelDataUtil.get_table(typeof(BNpcCfg))
   if npc_list then
@@ -229,6 +246,37 @@ function GMDropdownFun:get_all_npc_config_id()
     return dropdown_value_list
   end
   return nil
+end
+
+function GMDropdownFun:get_all_activity_cfg_id()
+  local activity_cfgs = ExcelDataUtil.get_table(typeof(BActivityCfg))
+  if not activity_cfgs then
+    return nil
+  end
+  local name_by_id = {}
+  local ui_cfgs = ExcelDataUtil.get_table(typeof(BActivityUICfg))
+  if ui_cfgs then
+    for _, ui_cfg in pairs(ui_cfgs) do
+      name_by_id[ui_cfg.id] = ui_cfg.activityname
+    end
+  end
+  local list = {}
+  for _, cfg in pairs(activity_cfgs) do
+    local id = cfg.id
+    if id and id ~= 0 then
+      local id_str = tostring(id)
+      local name = name_by_id[id]
+      local des = string.is_valid(name) and id_str .. "|" .. name or id_str
+      table.insert(list, {data = id_str, des = des})
+    end
+  end
+  if #list == 0 then
+    return nil
+  end
+  table.sort(list, function(a, b)
+    return tonumber(a.data) < tonumber(b.data)
+  end)
+  return list
 end
 
 function GMDropdownFun:get_all_showoff_creature_config_id()
@@ -619,6 +667,162 @@ function GMDropdownFun:get_llmai_point_id()
         table.insert(dropdown_value_list, {data = v, des = v})
       end
     end
+  end
+  return dropdown_value_list
+end
+
+function GMDropdownFun:get_pay_goods_dropdown()
+  local dropdown_value_list = {}
+  local list = list_to_table(CS.miHoYo.HYG.GM.GM.BuildPayGoodsDropdown())
+  if list then
+    for _, v in ipairs(list) do
+      local sp = lua_str_split(v, "|")
+      if sp and 1 < #sp then
+        table.insert(dropdown_value_list, {
+          data = sp[1],
+          des = sp[2]
+        })
+      else
+        table.insert(dropdown_value_list, {data = v, des = v})
+      end
+    end
+  end
+  return dropdown_value_list
+end
+
+function GMDropdownFun:LookdevBatch_GetOutfitSets()
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevOutfitSetsDropdown()
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:LookdevBatch_GetOutfitClassifyFst()
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevOutfitClassifyDropdown("", false)
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:LookdevBatch_GetOutfitClassifySec()
+  local fst = GMPro.Param2
+  if not string.is_valid(fst) then
+    return nil
+  end
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevOutfitClassifyDropdown(fst, true)
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:LookdevBatch_GetNpcShapes()
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevNpcShapesDropdown()
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:LookdevBatch_GetNpcIds()
+  local shape = GMPro.Param1
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevNpcDropdown(shape)
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:LookdevBatch_GetCreatureFirstTags()
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevTagDropdown("creature", "", false)
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:LookdevBatch_GetCreatureSecondTags()
+  local first = GMPro.Param1
+  if not string.is_valid(first) then
+    return nil
+  end
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevTagDropdown("creature", first, true)
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:LookdevBatch_GetFurnitureFirstTags()
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevTagDropdown("furniture", "", false)
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:LookdevBatch_GetFurnitureSecondTags()
+  local first = GMPro.Param1
+  if not string.is_valid(first) then
+    return nil
+  end
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevTagDropdown("furniture", first, true)
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:LookdevBatch_GetPlantFirstTags()
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevTagDropdown("plant", "", false)
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:LookdevBatch_GetPlantSecondTags()
+  local first = GMPro.Param1
+  if not string.is_valid(first) then
+    return nil
+  end
+  local s = CS.miHoYo.HYG.GM.GM.BuildLookdevTagDropdown("plant", first, true)
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:get_hyg_avatar_scene_config_id()
+  local s = CS.miHoYo.HYG.GM.GM.BuildHYGAvatarSceneConfigIdDropdown()
+  if not string.is_valid(s) then
+    return nil
+  end
+  return GMDropdownFun:_get_value_list_dropdown(s)
+end
+
+function GMDropdownFun:get_bt_graph_dropdown()
+  local list = list_to_table(CS.miHoYo.HYG.GM.GM.BuildBtGraphDropdown())
+  if list == nil or #list == 0 then
+    return nil
+  end
+  local dropdown_value_list = {}
+  for _, name in ipairs(list) do
+    table.insert(dropdown_value_list, {data = name, des = name})
+  end
+  return dropdown_value_list
+end
+
+function GMDropdownFun:get_query_graph_dropdown()
+  local list = list_to_table(CS.miHoYo.HYG.GM.GM.BuildQueryGraphDropdown())
+  if list == nil or #list == 0 then
+    return nil
+  end
+  local dropdown_value_list = {}
+  for _, name in ipairs(list) do
+    table.insert(dropdown_value_list, {data = name, des = name})
   end
   return dropdown_value_list
 end

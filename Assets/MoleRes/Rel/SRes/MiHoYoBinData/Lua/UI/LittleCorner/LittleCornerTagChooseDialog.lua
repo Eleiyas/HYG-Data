@@ -36,7 +36,7 @@ function M:on_open()
   end
   local default_tags = extra_data and extra_data.default_tags
   if default_tags then
-    for _, tag_id in ipairs(default_tags) do
+    for _, tag_id in ipairs(little_corner_module:filter_available_tags(default_tags)) do
       self._selected_tags[tag_id] = true
     end
   end
@@ -80,29 +80,30 @@ function M:_add_ui_listener()
 end
 
 function M:_init_tag_groups()
-  local all_groups = ExcelDataUtil.get_table(typeof(CS.miHoYo.HYG.ExcelData.BXhsTagGroupCfg)) or {}
-  local sorted_groups = {}
-  for _, group_cfg in pairs(all_groups) do
-    table.insert(sorted_groups, group_cfg)
-  end
-  table.sort(sorted_groups, function(a, b)
-    return a.id < b.id
-  end)
+  local sorted_groups = little_corner_module:get_sorted_tag_group_cfgs()
   local index = 0
   for _, group_cfg in ipairs(sorted_groups) do
-    index = index + 1
-    local item = self._group_items[index]
-    if not item then
-      local obj = self._list_item_binder:AddItem(0)
-      if not_null(obj) then
-        item = self:add_panel(group_item_cls, obj, {group_cfg = group_cfg, dialog = self})
-        self._group_items[index] = item
-        UIUtil.set_active(obj, true)
+    local tag_ids = little_corner_module:get_available_tags_in_group(group_cfg)
+    if 0 < #tag_ids then
+      index = index + 1
+      local item = self._group_items[index]
+      local item_data = {
+        group_cfg = group_cfg,
+        dialog = self,
+        tag_ids = tag_ids
+      }
+      if not item then
+        local obj = self._list_item_binder:AddItem(0)
+        if not_null(obj) then
+          item = self:add_panel(group_item_cls, obj, item_data)
+          self._group_items[index] = item
+          UIUtil.set_active(obj, true)
+        end
+      else
+        item:set_extra_data(item_data)
+        item:_refresh_ui()
+        UIUtil.set_active(item.game_obj, true)
       end
-    else
-      item:set_extra_data({group_cfg = group_cfg, dialog = self})
-      item:_refresh_ui()
-      UIUtil.set_active(item.game_obj, true)
     end
   end
   for i = index + 1, #self._group_items do
@@ -125,22 +126,51 @@ function M:is_tag_selected(tag_id)
   return self._selected_tags[tag_id] == true
 end
 
-function M:on_tag_toggled(tag_id, is_on)
+function M:on_tag_toggled(tag_id, is_on, group_cfg)
   if is_on then
-    local count = 0
-    for _, _ in pairs(self._selected_tags) do
-      count = count + 1
-    end
-    local max_count = self._max_tag_count or little_corner_module.max_choose_tag_count
-    if count >= max_count then
-      return false
+    local replaced_tag_id = self:_find_other_selected_tag_in_activity_group(tag_id, group_cfg)
+    if replaced_tag_id then
+      self._selected_tags[replaced_tag_id] = nil
+    else
+      local count = 0
+      for _, _ in pairs(self._selected_tags) do
+        count = count + 1
+      end
+      local max_count = self._max_tag_count or little_corner_module.max_choose_tag_count
+      if count >= max_count then
+        return false
+      end
     end
     self._selected_tags[tag_id] = true
+    if replaced_tag_id then
+      self:_refresh_tag_toggles()
+    end
   else
     self._selected_tags[tag_id] = nil
   end
   self:_refresh_selected_count()
   return true
+end
+
+function M:_find_other_selected_tag_in_activity_group(tag_id, group_cfg)
+  if not little_corner_module:is_activity_tag_group(group_cfg) then
+    return nil
+  end
+  for i = 0, group_cfg.tagsLength - 1 do
+    local other_id = group_cfg:tags(i)
+    if other_id ~= tag_id and self._selected_tags[other_id] then
+      return other_id
+    end
+  end
+  return nil
+end
+
+function M:_refresh_tag_toggles()
+  for _, group_item in ipairs(self._group_items) do
+    if not_null(group_item.game_obj) and group_item.game_obj.activeSelf then
+      group_item:_refresh_ui()
+    end
+  end
 end
 
 function M:_on_btn_confirm_click()
@@ -158,11 +188,7 @@ end
 
 function M:_on_btn_reset_click()
   self._selected_tags = {}
-  for _, group_item in ipairs(self._group_items) do
-    if not_null(group_item.game_obj) and group_item.game_obj.activeSelf then
-      group_item:_refresh_ui()
-    end
-  end
+  self:_refresh_tag_toggles()
   self:_refresh_selected_count()
 end
 

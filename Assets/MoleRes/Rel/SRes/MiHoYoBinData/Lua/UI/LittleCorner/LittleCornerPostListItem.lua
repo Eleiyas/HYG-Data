@@ -4,6 +4,10 @@ local base = G.UIPanel
 function M:init()
   base.init(self)
   self._post_view = nil
+  self._img_icon_select_dynamic = nil
+  self._thumb_select_icon = nil
+  self._festival_mark_icon = nil
+  self._default_activity_icon = nil
 end
 
 function M:on_create()
@@ -13,6 +17,10 @@ function M:on_create()
   
   function self._load_thumbnail_callback(success, file_key)
     self:_on_thumbnail_loaded(success, file_key)
+  end
+  
+  if not_null(self._img_activity_icon) then
+    self._default_activity_icon = self._img_activity_icon.sprite
   end
 end
 
@@ -94,7 +102,39 @@ function M:_refresh_post_info()
   end
   self:_refresh_post_photo()
   UIUtil.set_active(self._img_frame_review, self._post_view.ReviewStatus ~= nil and self._post_view.ReviewStatus == 1)
-  UIUtil.set_active(self._img_frame_activity, false)
+  local tag_id_list = list_to_table(self._post_view.TagIdList)
+  self:_refresh_festival_mark(tag_id_list)
+  self:_refresh_thumb_select_icon(tag_id_list)
+end
+
+function M:_refresh_festival_mark(tag_id_list)
+  local has_mark, icon = little_corner_module:get_post_festival_mark(tag_id_list)
+  UIUtil.set_active(self._img_frame_activity, has_mark)
+  if not has_mark or is_null(self._img_activity_icon) then
+    return
+  end
+  icon = string.is_valid(icon) and icon or ""
+  if icon == self._festival_mark_icon then
+    return
+  end
+  self._festival_mark_icon = icon
+  if icon == "" then
+    UIUtil.set_image(self._img_activity_icon, self._default_activity_icon, self:get_load_proxy())
+    return
+  end
+  UIUtil.set_image(self._img_activity_icon, icon, self:get_load_proxy())
+end
+
+function M:_refresh_thumb_select_icon(tag_id_list)
+  if is_null(self._img_icon_select_dynamic) then
+    return
+  end
+  local icon = little_corner_module:get_post_thumb_select_icon(tag_id_list)
+  if icon == self._thumb_select_icon then
+    return
+  end
+  self._thumb_select_icon = icon
+  UIUtil.set_image(self._img_icon_select_dynamic, icon, self:get_load_proxy())
 end
 
 function M:_refresh_category()

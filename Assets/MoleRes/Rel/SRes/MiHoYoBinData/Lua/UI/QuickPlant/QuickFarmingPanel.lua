@@ -23,7 +23,8 @@ end
 
 function M:on_enable()
   base.on_enable(self)
-  self:refresh_panel(false)
+  local show_tips = quick_plant_module:consume_open_by_equip() and not self.holder:is_back_from_bag()
+  self:refresh_panel(show_tips, true)
 end
 
 function M:bind_callbacks()
@@ -36,7 +37,7 @@ function M:bind_callbacks()
   end)
 end
 
-function M:refresh_panel(show_selected_tips)
+function M:refresh_panel(show_selected_tips, is_from_enable)
   if self._slot_panels == nil then
     return
   end
@@ -62,8 +63,8 @@ function M:refresh_panel(show_selected_tips)
   UIUtil.set_active(self._btn_open_bag, quick_plant_module:get_cur_mode() ~= quick_plant_module.holding_mode.water_pot)
   self._state_group_platform:SetState(InputManagerIns.is_touch() and 1 or 0)
   self:_refresh_slot_tips(self._cur_slots_data.SelectedSlotIndex)
-  if show_selected_tips then
-    self:play_enter_anim()
+  if show_selected_tips and not is_from_enable and self._has_binder then
+    self.binder:PlayEnterAnim(nil)
   end
 end
 

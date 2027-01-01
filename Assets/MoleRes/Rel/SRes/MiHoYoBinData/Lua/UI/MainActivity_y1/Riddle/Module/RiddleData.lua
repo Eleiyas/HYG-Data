@@ -64,6 +64,83 @@ function riddle_module:get_active_value()
   return tonumber(CsRiddleModuleUtil.GetActiveValue()) or 0, tonumber(CsRiddleModuleUtil.GetMaxActiveValue()) or 0
 end
 
+function riddle_module:get_remain_lantern_count()
+  local server_remain = self:get_server_remain_lantern_count()
+  if server_remain ~= nil then
+    return server_remain
+  end
+  return self:get_saved_remain_lantern_count()
+end
+
+function riddle_module:get_server_remain_lantern_count()
+  if not has_activity_info() or CsRiddleModuleUtil.GetRemainLanternCount == nil or CsRiddleModuleUtil.GetTotalLanternCount == nil or CsRiddleModuleUtil.IsActivityInfoToday == nil then
+    return nil
+  end
+  if not CsRiddleModuleUtil.IsActivityInfoToday() then
+    return nil
+  end
+  local total = tonumber(CsRiddleModuleUtil.GetTotalLanternCount()) or 0
+  if total <= 0 then
+    return nil
+  end
+  return tonumber(CsRiddleModuleUtil.GetRemainLanternCount())
+end
+
+function riddle_module:get_total_lantern_count()
+  if not has_activity_info() or CsRiddleModuleUtil.GetTotalLanternCount == nil then
+    return nil
+  end
+  return tonumber(CsRiddleModuleUtil.GetTotalLanternCount())
+end
+
+local BLanternRiddlesGenerateCfgType = typeof(CS.miHoYo.HYG.ExcelData.BLanternRiddlesGenerateCfg)
+local MAX_SAVED_REMAIN = 254
+
+function riddle_module:get_lantern_save_day_code()
+  return TimeUtil.GetGameDayStamp(TimeUtil.ServerLocalTimeSeconds) % 255 + 1
+end
+
+function riddle_module:is_lantern_save_today()
+  if not RemoteSaveUtil.is_ready() then
+    return false
+  end
+  return RemoteSaveUtil.get(RemoteSaveID.riddle_lantern_day, 0) == self:get_lantern_save_day_code()
+end
+
+function riddle_module:get_saved_remain_lantern_count()
+  if not self:is_lantern_save_today() then
+    return nil
+  end
+  local saved = RemoteSaveUtil.get(RemoteSaveID.riddle_lantern_remain, 0)
+  if saved <= 0 then
+    return nil
+  end
+  return saved - 1
+end
+
+function riddle_module:get_max_daily_lantern_count()
+  local cfg_table = ExcelDataUtil.get_table(BLanternRiddlesGenerateCfgType) or {}
+  local count_by_day = {}
+  local max_count = 0
+  for _, row in pairs(cfg_table) do
+    local day = tonumber(row.time) or 0
+    local count = (count_by_day[day] or 0) + 1
+    count_by_day[day] = count
+    if max_count < count then
+      max_count = count
+    end
+  end
+  return math.min(max_count, MAX_SAVED_REMAIN)
+end
+
+function riddle_module:is_activity_running()
+  local activity_id = activity_center_module:get_tracking_activity_id(self.tracking_id)
+  if activity_id == 0 then
+    return false
+  end
+  return activity_center_module:get_activity_time_phase(activity_id) == activity_center_module.activity_time_phase.running
+end
+
 function riddle_module:get_stage_reward_state(data)
   if data == nil then
     return self.stage_reward_state.ongoing

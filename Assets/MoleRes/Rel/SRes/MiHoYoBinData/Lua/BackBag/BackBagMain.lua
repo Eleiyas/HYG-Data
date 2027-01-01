@@ -27,7 +27,7 @@ function back_bag_module:item_is_equip(item_data)
   if item_module:is_clothing(item_data.ConFigID) then
     return back_bag_module:clothe_is_equip(item_data)
   elseif item_module:is_handheld_tool(item_data.ConFigID) then
-    return player_module:get_cur_hand_in_item_guid() == item_data.MakeGUID
+    return CsPacketModuleUtil.IsHeldItemInStack(item_data)
   end
   return false
 end

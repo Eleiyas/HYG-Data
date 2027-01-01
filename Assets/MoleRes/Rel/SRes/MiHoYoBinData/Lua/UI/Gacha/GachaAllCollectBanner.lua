@@ -88,8 +88,10 @@ function M:_refresh_view()
   end
   UIUtil.set_text(self._txt_name, activity_cfg.name)
   UIUtil.set_image(self._img_photo, activity_cfg.allcollectrewardpic, self:get_load_proxy())
-  local is_show_all_collect_reward = gacha_module:is_t0_cloth_pool(activity_cfg)
-  local reward = is_show_all_collect_reward and gacha_module:get_all_collect_reward_list(activity_cfg.allcollectrewardpoolid) or nil
+  local is_show_all_collect_reward = activity_cfg.allcollectunlockeffectid and activity_cfg.allcollectunlockeffectid > 0
+  local reward = is_show_all_collect_reward and {
+    activity_cfg.allcollectunlockeffectid
+  } or nil
   local item_count = reward and #reward or 0
   UIUtil.set_active(self._set_effects_panel, 0 < item_count)
   if item_count <= 0 then
@@ -108,12 +110,12 @@ function M:_refresh_view()
   end
 end
 
-function M:_refresh_all_collect_reward_item(cls, collect_cfg)
+function M:_refresh_all_collect_reward_item(cls, unlock_effect_id)
   if cls == nil then
     local obj = self._obj_cloth_reward:AddItem(0)
     cls = self:add_panel(GachaConst.item_path.all_collect_reward, obj)
   end
-  cls:refresh(collect_cfg, true)
+  cls:refresh(unlock_effect_id, true)
   return cls
 end
 

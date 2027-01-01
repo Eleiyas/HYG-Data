@@ -59,51 +59,16 @@ function M:register_events()
 end
 
 function M:on_check_result_changed(check_result)
-  if check_result == CheckResult.Succeed or self._force_show_btn then
+  self._last_check_result = check_result
+  if CsGameplayUtilitiesBuildingUtil.IsRoomBuilding() then
     UIUtil.set_active(self._trans_tips_error, false)
     self._btn_ok.interactable = true
-    self._btn_preview.interactable = true
+    self._btn_preview.interactable = check_result == CheckResult.Succeed or self._force_show_btn
   else
-    self._btn_ok.interactable = false
-    self._btn_preview.interactable = false
-    UIUtil.set_active(self._trans_tips_error, true)
-    if check_result == CheckResult.TooCloseToSquare then
-      UIUtil.set_text_by_id(self._txt_tips_error, "AreaSelect_TooCloseToSquare")
-    elseif check_result == CheckResult.TooCloseToInfrastructure then
-      UIUtil.set_text_by_id(self._txt_tips_error, "AreaSelect_TooCloseToInfrastructure")
-    elseif check_result == CheckResult.Occupied then
-      UIUtil.set_text_by_id(self._txt_tips_error, "AreaSelect_Occupied")
-    elseif check_result == CheckResult.TerrainCheckFailed then
-      UIUtil.set_text_by_id(self._txt_tips_error, "AreaSelect_TerrainCheckFailed")
-    elseif check_result == CheckResult.TerrainHeightInconsistent then
-      UIUtil.set_text_by_id(self._txt_tips_error, "AreaSelect_TerrainCheckFailed")
-    elseif check_result == CheckResult.OutOfBorder then
-      UIUtil.set_text_by_id(self._txt_tips_error, "AreaSelect_OutOfBorder")
-    elseif check_result == CheckResult.ExtraRuleCheckFailed then
-      UIUtil.set_text_by_id(self._txt_tips_error, "AreaSelect_ExtraRuleCheckFailed")
-    elseif check_result == CheckResult.PlayerEnteredNonBuildableZone then
-      UIUtil.set_text_by_id(self._txt_tips_error, "no_place_area")
-    elseif check_result == CheckResult.ZoneForbidden then
-      UIUtil.set_text_by_id(self._txt_tips_error, "AreaSelect_ZoneForbidden")
-    elseif check_result == CheckResult.OtherPlayerInArea then
-      UIUtil.set_text_by_id(self._txt_tips_error, "AreaSelect_OtherPlayerInArea")
-    elseif check_result == CheckResult.InvalidSeaStationPos then
-      UIUtil.set_text_by_id(self._txt_tips_error, "Station_Place_Tips1")
-    elseif check_result == CheckResult.HabitatSiteSelectionNoFreshWater then
-      UIUtil.set_text_by_id(self._txt_tips_error, "Habitat_SiteSelectionFail_NoWater")
-    elseif check_result == CheckResult.HabitatSiteSelectionNeedFreshWater then
-      UIUtil.set_text_by_id(self._txt_tips_error, "Habitat_SiteSelectionFail_NeedWater")
-    elseif check_result == CheckResult.HabitatSiteSelectionNeedFreshWaterEdge then
-      UIUtil.set_text_by_id(self._txt_tips_error, "Habitat_SiteSelectionFail_NeedWaterSpecial")
-    elseif check_result == CheckResult.HabitatSiteSelectionNeedFallWater then
-      UIUtil.set_text_by_id(self._txt_tips_error, "Habitat_SiteSelectionFail_NeedWaterfall")
-    elseif check_result == CheckResult.HabitatSiteSelectionAllBeach then
-      UIUtil.set_text_by_id(self._txt_tips_error, "Habitat_SiteSelectionFail_AllSand")
-    elseif check_result == CheckResult.HabitatSiteSelectionCommon then
-      UIUtil.set_text_by_id(self._txt_tips_error, "Habitat_SiteSelectionFail_Common")
-    else
-      UIUtil.set_active(self._trans_tips_error, false)
-    end
+    self._btn_ok.interactable = true
+    self._btn_preview.interactable = true
+    self._last_check_result = CheckResult.Succeed
+    UIUtil.set_active(self._trans_tips_error, false)
   end
 end
 
@@ -116,23 +81,34 @@ end
 
 function M:_on_click_ok()
   local check_result = CsGameplayUtilitiesBuildingUtil.CheckBuildingResult()
+  local is_house = CsGameplayUtilitiesBuildingUtil.IsRoomBuilding()
+  
+  local function select_tip(fur_id, house_id)
+    if is_house and house_id then
+      return UIUtil.get_text_by_id(house_id)
+    end
+    return UIUtil.get_text_by_id(fur_id)
+  end
+  
   if check_result ~= CheckResult.Succeed then
     if check_result == CheckResult.NoPlane then
-      EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("FurnitureAreaSelect_NoPlane"))
+      EventCenter.Broadcast(EventID.LuaShowTips, select_tip("FurnitureAreaSelect_NoPlane", nil))
     elseif check_result == CheckResult.Occupied then
-      EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("FurnitureAreaSelect_Occupied"))
+      EventCenter.Broadcast(EventID.LuaShowTips, select_tip("FurnitureAreaSelect_Occupied", "AreaSelect_Occupied"))
     elseif check_result == CheckResult.OtherPlayerInArea then
-      EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("FurnitureAreaSelect_Avatar"))
+      EventCenter.Broadcast(EventID.LuaShowTips, select_tip("FurnitureAreaSelect_Avatar", "AreaSelect_OtherPlayerInArea"))
     elseif check_result == CheckResult.ZoneForbidden then
-      EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("FurnitureAreaSelect_Zone"))
+      EventCenter.Broadcast(EventID.LuaShowTips, select_tip("FurnitureAreaSelect_Zone", "AreaSelect_ZoneForbidden"))
     elseif check_result == CheckResult.OutOfBorder then
-      EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("FurnitureAreaSelect_OutOfBorder"))
+      EventCenter.Broadcast(EventID.LuaShowTips, select_tip("FurnitureAreaSelect_OutOfBorder", "AreaSelect_OutOfBorder"))
     elseif check_result == CheckResult.Overload then
-      EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("FurnitureAreaSelect_OverLoad"))
+      EventCenter.Broadcast(EventID.LuaShowTips, select_tip("FurnitureAreaSelect_OverLoad", nil))
     elseif check_result == CheckResult.PlayerEnteredNonBuildableZone then
       EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("no_place_area"))
     elseif check_result == CheckResult.TerrainCheckFailed or check_result == CheckResult.TerrainHeightInconsistent then
       EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("AreaSelect_TerrainCheckFailed"))
+    elseif check_result == CheckResult.FrontDoorTerrainInvalid then
+      EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("AreaSelect_FrontDoorTerrainInvalid"))
     elseif check_result == CheckResult.TooCloseToInfrastructure then
       EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("AreaSelect_TooCloseToInfrastructure"))
     elseif check_result == CheckResult.TooCloseToSquare then
@@ -211,8 +187,10 @@ function M:_on_click_ok()
 end
 
 function M:_on_btn_preview_clicked()
-  self._state_change_group_mode:SetState(1)
   CsGameplayUtilitiesBuildingUtil.EnterPreviewMode()
+  if CsGameplayUtilitiesBuildingUtil.InPreviewMode() then
+    self._state_change_group_mode:SetState(1)
+  end
 end
 
 function M:_on_btn_cancel_preview_clicked()
@@ -292,12 +270,9 @@ function M:on_enable()
     self._load_value_info_panel:change_state(EUIState.Show)
   end
   self._habitat_item_cls:refresh()
-end
-
-function M:update_button_state(check_result)
-  local is_placeable = check_result == CheckResult.Succeed
-  self._btn_ok.interactable = is_placeable
-  self._btn_preview.interactable = is_placeable
+  if self._last_check_result ~= nil then
+    self:on_check_result_changed(self._last_check_result)
+  end
 end
 
 function M:set_active(active)

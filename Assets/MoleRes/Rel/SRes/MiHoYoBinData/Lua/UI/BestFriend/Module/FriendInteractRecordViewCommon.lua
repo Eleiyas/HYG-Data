@@ -350,6 +350,26 @@ function view.ensure_summary_page(panel)
   end
 end
 
+local DEFAULT_PHOTO_ASPECT_RATIO = 2
+
+function view.get_default_photo_aspect_ratio(fitter)
+  if not_null(fitter) and fitter.aspectRatio > 0 then
+    return fitter.aspectRatio
+  end
+  return DEFAULT_PHOTO_ASPECT_RATIO
+end
+
+function view.set_photo_aspect_ratio(fitter, sprite, fallback_ratio)
+  if is_null(fitter) then
+    return
+  end
+  if not_null(sprite) and sprite.rect.height > 0 then
+    fitter.aspectRatio = sprite.rect.width / sprite.rect.height
+  elseif fallback_ratio ~= nil and 0 < fallback_ratio then
+    fitter.aspectRatio = fallback_ratio
+  end
+end
+
 friend_level_module.interact_record_view = view
 friend_interact_record_view = view
 return friend_level_module or {}

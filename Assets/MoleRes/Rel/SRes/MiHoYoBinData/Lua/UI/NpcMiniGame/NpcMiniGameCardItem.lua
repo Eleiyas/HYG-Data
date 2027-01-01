@@ -252,6 +252,9 @@ function M:_need_show_back(data)
 end
 
 function M:_play_vx(trigger, callback)
+  if is_null(self._animator_helper) then
+    return
+  end
   self._animator_helper:SetTriggerWithCallback(trigger, callback)
 end
 

@@ -23,6 +23,9 @@ function M:refresh()
 end
 
 function M:_on_click()
+  if theme_season_module:try_block_theme_season_with_tip() then
+    return
+  end
   UIManagerInstance:open("UI/StarExplore/StarExploreTeleportationPage", {is_outside_star_sea = true})
 end
 

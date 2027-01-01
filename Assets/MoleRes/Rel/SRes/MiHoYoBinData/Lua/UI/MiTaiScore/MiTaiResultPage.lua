@@ -78,7 +78,7 @@ function M:_press_save()
 end
 
 function M:_refresh_result()
-  local date_str = os.date("%Y-%m-%d")
+  local date_str = TextMapFormatUtil.FormatDateYMD(DateTime.Now)
   if date_str then
     UIUtil.set_text(self._txt_date, date_str)
   end

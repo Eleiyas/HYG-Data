@@ -1,10 +1,16 @@
 chat_module = chat_module or {}
+local ROOM_NPC_LANGUAGE_EVENT = 9552
 
 function chat_module:add_event()
   chat_module:remove_event()
   self._events = {}
   self._events[EventID.OnChatRecordChanged] = pack(self, chat_module._on_chat_record_changed)
   self._events[EventID.OnChannelChatNotify] = pack(self, chat_module._on_channel_chat_notify)
+  self._events[ROOM_NPC_LANGUAGE_EVENT] = function(language)
+    self._room_npc_language = language
+  end
+  self._events[EventID.LuaPlayerEnterWorld] = pack(self, chat_module._on_player_enter_world)
+  self._events[EventID.LuaPlayerLeaveWorld] = pack(self, chat_module._on_player_leave_world)
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
   end
@@ -24,13 +30,78 @@ function chat_module:_on_chat_record_changed(record)
   self._latest_channel_chat_record = record
 end
 
-function chat_module:_is_sys_hint_for_my_world(notify)
-  local channel = notify and notify.Channel or nil
-  local world = not is_null(channel) and channel.World or nil
-  if not is_null(world) then
-    return player_module:get_player_uid() == world.OwnerUid
-  end
+function chat_module:_on_player_enter_world(data)
+  chat_module:_enqueue_player_world_hint(chat_module.chat_type.player_enter_world, data)
+end
+
+function chat_module:_on_player_leave_world(data)
+  chat_module:_enqueue_player_world_hint(chat_module.chat_type.player_leave_world, data)
+end
+
+function chat_module:_should_show_player_world_hint()
   return CsGameplayUtilitiesPlayerUtil.IsLocalPlayerWorldOwner()
+end
+
+function chat_module:_enqueue_player_world_hint(chat_type, data)
+  if is_null(data) then
+    return
+  end
+  local uid = data.value1 or 0
+  if uid == 0 or uid == player_module:get_player_uid() then
+    return
+  end
+  if not chat_module:_should_show_player_world_hint() then
+    return
+  end
+  local name = data.value2
+  if not string.is_valid(name) then
+    name = CsUIUtil.GetPlayerNameByPlayerUid(uid)
+  end
+  if not string.is_valid(name) then
+    return
+  end
+  local avatar_id = chat_module:_resolve_sys_hint_avatar_id(uid, data.value3)
+  if self._sys_hint_queue == nil then
+    self._sys_hint_queue = {}
+  end
+  table.insert(self._sys_hint_queue, {
+    chat_type = chat_type,
+    name = name,
+    uid = uid,
+    avatar_id = avatar_id
+  })
+  chat_module:check_sys_hint_queue()
+end
+
+function chat_module:_resolve_sys_hint_avatar_id(uid, notify_avatar_id)
+  if (uid or 0) == 0 then
+    return notify_avatar_id or 0
+  end
+  local avatar_id = notify_avatar_id or 0
+  if avatar_id == 0 then
+    local friend_info = social_module:get_friend_info_by_uid(uid)
+    if friend_info ~= nil and 0 < (friend_info.avatar_id or 0) then
+      avatar_id = friend_info.avatar_id
+    elseif CsSocialModuleUtil.IsPasserbyFriend(uid) then
+      local passerby_info = CsSocialModuleUtil.GetPasserByBriefInfoByUid(uid)
+      if not is_null(passerby_info) then
+        avatar_id = passerby_info.AvatarId or 0
+      end
+    end
+  end
+  if avatar_id == 0 then
+    local sync_data = CsSocialModuleUtil.GetPlayerSyncDataByUid(uid)
+    if not is_null(sync_data) and not is_null(sync_data.AvatarInfo) then
+      avatar_id = sync_data.AvatarInfo.AvatarId or 0
+    end
+  end
+  self._sys_hint_avatar_cache = self._sys_hint_avatar_cache or {}
+  if 0 < avatar_id then
+    self._sys_hint_avatar_cache[uid] = avatar_id
+  else
+    avatar_id = self._sys_hint_avatar_cache[uid] or 0
+  end
+  return avatar_id
 end
 
 function chat_module:_on_channel_chat_notify(notify)
@@ -40,25 +111,6 @@ function chat_module:_on_channel_chat_notify(notify)
     return
   end
   if not is_null(notify.ChatUnit.SystemHint) then
-    if not chat_module:_is_sys_hint_for_my_world(notify) then
-      return
-    end
-    if self._sys_hint_queue == nil then
-      self._sys_hint_queue = {}
-    end
-    local sys_hint = notify.ChatUnit.SystemHint
-    if string.is_valid(sys_hint.PlayerEnterWorld) then
-      table.insert(self._sys_hint_queue, {
-        chat_type = chat_module.chat_type.player_enter_world,
-        name = sys_hint.PlayerEnterWorld
-      })
-    elseif string.is_valid(sys_hint.PlayerLeaveWorld) then
-      table.insert(self._sys_hint_queue, {
-        chat_type = chat_module.chat_type.player_leave_world,
-        name = sys_hint.PlayerLeaveWorld
-      })
-    end
-    chat_module:check_sys_hint_queue()
     return
   end
   local uid = 0
@@ -183,9 +235,9 @@ function chat_module:check_sys_hint_queue()
   local sys_hint = self._sys_hint_queue[#self._sys_hint_queue]
   table.remove(self._sys_hint_queue, #self._sys_hint_queue)
   if chat_module:chat_is_enter_world(sys_hint) then
-    chat_module:show_player_arrived_tips(sys_hint.name)
+    chat_module:show_player_arrived_tips(sys_hint)
   elseif chat_module:chat_is_exit_world(sys_hint) then
-    chat_module:show_player_leave_tips(sys_hint.name)
+    chat_module:show_player_leave_tips(sys_hint)
   end
 end
 
@@ -194,6 +246,13 @@ function chat_module:chat_is_emoji(chat)
     return chat.chat_type == chat_module.chat_type.emoji_id
   end
   return false
+end
+
+function chat_module:record_is_emoji(record)
+  if is_null(record) then
+    return false
+  end
+  return 0 < (record.emojiId or 0)
 end
 
 function chat_module:chat_is_input_txt(chat)

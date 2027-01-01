@@ -25,11 +25,10 @@ function M:refresh(order_data, color_idx)
   local _, condition_satisfaction = npc_house_order_module:check_order_condition_by_runtime_furniture_list(order_data)
   local base_list, extra_list = {}, {}
   for i, req_cfg in ipairs(req_list) do
-    local index = req_cfg.index
     local data = {
       order_data = order_data,
       req_cfg = req_cfg,
-      satisfied_count = condition_satisfaction[index] and condition_satisfaction[index].satisfied_count or 0,
+      satisfied_count = condition_satisfaction[i] and condition_satisfaction[i].satisfied_count or 0,
       color_idx = color_idx
     }
     if req_cfg.ordertype == 1 then

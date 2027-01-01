@@ -102,22 +102,40 @@ function M:close_self()
     return
   end
   self._is_closing = true
-  UIManagerInstance:open(star_friend_info_transition_path, {
-    trigger = "in",
-    on_complete = function()
-      base.close_self(self)
-      local tp = UIManagerInstance:is_show(star_friend_info_transition_path)
-      if tp then
-        tp:play("out")
-      end
+  local tp_already_show = UIManagerInstance:is_show(star_friend_info_transition_path) ~= nil
+  
+  local function on_transition_in()
+    base.close_self(self)
+    local tp = UIManagerInstance:is_show(star_friend_info_transition_path)
+    if tp then
+      tp:play("out")
     end
-  })
+  end
+  
+  UIManagerInstance:open(star_friend_info_transition_path, {trigger = "in", on_complete = on_transition_in})
+  if tp_already_show then
+    local tp = UIManagerInstance:is_show(star_friend_info_transition_path)
+    if tp then
+      tp:play("in", on_transition_in)
+    end
+  end
+end
+
+function M:force_finish_pending_close()
+  if not self._is_closing then
+    return
+  end
+  base.close_self(self)
 end
 
 function M:on_before_close()
   base.on_before_close(self)
   self:_clear()
   self:_hide_bubble()
+  star_friend_module:exit_star_friend_info_page(true)
+end
+
+function M:clear_on_relogin()
   star_friend_module:exit_star_friend_info_page(true)
 end
 
@@ -182,7 +200,7 @@ function M:_on_view_sale_info()
 end
 
 function M:_is_sale_info_entry_valid()
-  return CsGeLianMarketModuleUtil.IsSelfUnlock() == true and SaleBoxSocialInfoView.is_self_stall_unlocked()
+  return CsGeLianMarketModuleUtil.QueryPlayerData(CS.miHoYo.HYG.GeLianMarketScope.Self).State.IsUnlock == true and SaleBoxSocialInfoView.is_self_stall_unlocked()
 end
 
 function M:_query_sale_info()

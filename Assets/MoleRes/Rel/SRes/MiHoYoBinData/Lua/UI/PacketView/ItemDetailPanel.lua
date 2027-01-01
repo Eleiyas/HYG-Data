@@ -2,7 +2,7 @@ local M = G.Class("ItemDetailPanel", G.UIPanel)
 local base = G.UIPanel
 local xiwei_gift_details_dialog = require("UI/ConfirmView/XiweiGiftDetailsDialog")
 local NPC_CLOTH_SIZE_ITEM_CLS = "UI/NpcCloth/NpcClothSizeItem"
-local up_helper = gelian_market_module.up_helper
+local season_up_util = gelian_market_module.season_up_util
 local color_util = gelian_market_module.color_util
 local crop_state_item_cls = "UI/GeLianMarket/GeLianFoodMarketCropStateItem"
 local MAX_COLOR_TAG_COUNT = 3
@@ -24,6 +24,7 @@ function M:init()
   self._all_tag_group_items = nil
   self._countdown = 0
   self._countdown_update_time = 0
+  self._is_activity_only = false
   self._is_show = false
   self._npc_cloth_size_item = nil
   self._crop_state_item = nil
@@ -36,6 +37,9 @@ function M:on_create()
     self:bind_callback(self._scroll_rect_content, function(v2)
       self:_refresh_arrow_show_state()
     end)
+  end
+  if not is_null(self._trans_already_dyed_tag) then
+    UIUtil.set_active(self._trans_already_dyed_tag, false)
   end
   self:_add_ui_listener()
 end
@@ -107,24 +111,23 @@ function M:show(server_data, show_data)
     self:set_active(false)
     return
   end
-  if self:is_play_anim() then
-    self:stop_playing_anim()
-  end
   self._countdown = -1
   self._stack = server_data
   self._first_item = server_data.firstItem
   self._countdown_update_time = max_countdown_update_time
+  local cfg_id = not_null(self._first_item) and self._first_item.ConFigID or 0
+  self._is_activity_only = item_module:get_activity_only_item_info(cfg_id)
   local activity_id = 0
   if not_null(self._first_item) and self._first_item.ActivityId ~= nil then
     activity_id = tonumber(self._first_item.ActivityId) or 0
   end
-  if 0 < activity_id then
+  if not self._is_activity_only and 0 < activity_id then
     local end_time_utc = activity_center_module:get_activity_end_time_utc(activity_id)
     if end_time_utc <= 0 then
       end_time_utc = self._first_item.ExpireTime
     end
     self._countdown = end_time_utc - TimeUtil.ServerUtcTimeSeconds
-  elseif not_null(self._first_item) and 0 < self._first_item.ExpireTime and item_module:is_show_time_limit_ui(self._first_item.ConFigID) then
+  elseif not self._is_activity_only and not_null(self._first_item) and 0 < self._first_item.ExpireTime and item_module:is_time_limit_item(self._first_item.ConFigID) then
     self._countdown = self._first_item.ExpireTime - TimeUtil.ServerUtcTimeSeconds
   end
   self:_refresh_ui(server_data, show_data)
@@ -144,7 +147,6 @@ function M:_refresh_ui(stack, show_data)
   local cfg_id = self._first_item.ConFigID
   local is_recipe = item_module:item_is_recipe(cfg_id)
   local is_cooking = item_module:item_is_cooking_recipe(cfg_id)
-  local is_unlock_card = item_module:is_unlock_appearance_card(cfg_id)
   if not is_null(self._ui_state_group_item_bg) then
     if is_recipe then
       item_module:set_recipe_card(self._img_recipe_bg, cfg_id, self:get_load_proxy())
@@ -157,21 +159,15 @@ function M:_refresh_ui(stack, show_data)
     end
     self._ui_state_group_item_bg:SetState(ui_state)
   end
-  if is_recipe or is_cooking or is_unlock_card then
-    item_module:set_item_big_icon(self._img_icon, 0, self._first_item.cfg, self:get_load_proxy())
-    if not is_null(self._img_icon_prismatic) then
-      self._img_icon_prismatic.sprite = nil
-    end
-  else
-    item_module:set_item_big_icon_with_prismatic(self._img_icon, 0, self._first_item.cfg, self:get_load_proxy(), self._img_icon_prismatic)
-  end
+  item_module:set_item_big_icon(self._img_icon, 0, self._first_item.cfg, self:get_load_proxy())
   UIUtil.set_text(self._txt_name, item_module:get_item_name_by_id(cfg_id, self._first_item))
   if not_null(self._txt_num) then
     UIUtil.set_text(self._txt_num, TextMapFormatUtil.FormatInteger(stack.Count))
   end
   self._ui_state_group_quality:SetState(self._first_item.cfg.rank)
-  self:_refresh_donated_ui(self._first_item)
+  self:_refresh_corner_tag_ui(self._first_item, is_recipe)
   self:_refresh_food_perfect_ui(self._first_item)
+  self:_refresh_lustrous_ui(self._first_item)
   self:_refresh_des_ui(self._first_item)
   self:_refresh_luka_ui(cfg_id, self._first_item)
   self:_refresh_additional_effects_ui(cfg_id, self._first_item)
@@ -205,16 +201,30 @@ function M:_refresh_ui(stack, show_data)
   end
 end
 
-function M:_refresh_donated_ui(item)
-  if is_null(self._obj_recorded) then
+function M:_refresh_corner_tag_ui(item, is_recipe)
+  if is_null(self._state_group_corner_tag_type) then
     return
   end
+  local state = item_module.corner_tag_type.none
   if is_null(item) then
-    UIUtil.set_active(self._obj_recorded, false)
+    self._state_group_corner_tag_type:SetState(state)
     return
   end
-  local is_animal = item_module:is_animal(item.ConFigID, item.idCfg)
-  UIUtil.set_active(self._obj_recorded, is_animal and not CsGalleryModuleUtil.HasDonated(item.ConFigID))
+  if item_module:is_furniture(item.ConFigID) and furniture_dyeing_module:has_already_dyeing_by_guid(item.GUID) then
+    state = item_module.corner_tag_type.dyed
+  elseif item_module:is_animal(item.ConFigID, item.idCfg) and not CsGalleryModuleUtil.HasDonated(item.ConFigID) then
+    state = item_module.corner_tag_type.not_donated
+  elseif is_recipe and CsPacketModuleUtil.CardItemIsLearned(item.ConFigID, false) then
+    state = item_module.corner_tag_type.learned
+  end
+  self._state_group_corner_tag_type:SetState(state)
+end
+
+function M:_refresh_lustrous_ui(item)
+  if is_null(self._ui_state_group_lustrous) then
+    return
+  end
+  self._ui_state_group_lustrous:SetState(item_module:is_lustrous(item) and 1 or 0)
 end
 
 function M:_refresh_food_perfect_ui(item)
@@ -282,10 +292,14 @@ function M:_refresh_show_tag_ui(item)
 end
 
 function M:_refresh_countdown_ui()
+  if not_null(self._trans_activityonly) then
+    UIUtil.set_active(self._trans_activityonly, self._is_activity_only)
+  end
   if is_null(self._obj_countdown) then
     return
   end
-  UIUtil.set_active(self._obj_countdown, self._countdown ~= -1)
+  local is_show_countdown = not self._is_activity_only and self._countdown ~= -1
+  UIUtil.set_active(self._obj_countdown, is_show_countdown)
   if self._countdown == -1 or self._first_item.ActivityId == 0 and 0 >= self._first_item.ExpireTime then
     return
   end
@@ -392,14 +406,6 @@ function M:_refresh_tag_ui(item)
     end
     cls:refresh(tag_info)
   end
-  if self._trans_already_dyed_tag ~= nil then
-    if item_module:is_furniture(item.ConFigID) then
-      local already_dyed = furniture_dyeing_module:has_already_dyeing_by_guid(item.GUID)
-      UIUtil.set_active(self._trans_already_dyed_tag, already_dyed)
-    else
-      UIUtil.set_active(self._trans_already_dyed_tag, false)
-    end
-  end
 end
 
 function M:_refresh_cloth_size_ui(item)
@@ -492,7 +498,7 @@ function M:_get_growing_crop_additional_effects(item)
       end
     end
   end
-  return string.format(UIUtil.get_text_by_id("Bag_Crop_Grow_Func"), remaining_day + 1)
+  return string.format(UIUtil.get_text_by_id("Bag_Crop_Grow_Func"), remaining_day)
 end
 
 function M:_get_mature_crop_additional_effects(item)
@@ -547,7 +553,7 @@ function M:_refresh_crop_market_state(show_data)
     UIUtil.set_active(self._trans_crop_state, false)
     return
   end
-  local is_up, period_id, expire_time = up_helper.get_up_info(self._first_item)
+  local is_up, period_id, expire_time = season_up_util.get_up_info(self._first_item)
   UIUtil.set_active(self._trans_crop_state, true)
   if self._crop_state_item == nil then
     self._crop_state_item = self:add_panel(crop_state_item_cls, self._trans_crop_state)

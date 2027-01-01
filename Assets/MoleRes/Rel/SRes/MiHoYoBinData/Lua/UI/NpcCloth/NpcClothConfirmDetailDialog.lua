@@ -56,6 +56,11 @@ function M:on_create()
   end
 end
 
+function M:bind_input_action()
+  base.bind_input_action(self)
+  self:bind_input_and_btn(ActionType.Act.Back, self._btn_cancel)
+end
+
 function M:on_enable()
   base.on_enable(self)
   local data = self:get_extra_data() or {}

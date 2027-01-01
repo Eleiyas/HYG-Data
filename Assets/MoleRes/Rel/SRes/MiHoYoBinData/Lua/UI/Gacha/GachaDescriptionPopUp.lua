@@ -231,22 +231,18 @@ function M:_parse_detail_item(item, gacha_id)
       local id_node = node:GetValueOrDefault("item_id")
       local item_name = node:GetValueOrDefault("item_name")
       local prob_node = node:GetValueOrDefault("probability")
+      local index_node = node:GetValueOrDefault("ind")
       table.insert(parse_item.item_probability_list, {
         item_id = id_node ~= nil and id_node.AsInt or 0,
         item_probability = prob_node ~= nil and prob_node.Value or "0%",
-        item_name = item_name ~= nil and item_name.Value or ""
+        item_name = item_name ~= nil and item_name.Value or "",
+        index = index_node ~= nil and index_node.AsInt or 0
       })
     end
   end
-  local activity_cfg = gacha_module:get_activity_cfg(gacha_id)
-  local pool_id = activity_cfg and activity_cfg.gachapoolid or 0
-  for _, entry in ipairs(parse_item.item_probability_list) do
-    local pool_cfg = gacha_module:get_pool_cfg_by_item_id(pool_id, entry.item_id)
-    entry.sort_index = pool_cfg and pool_cfg.index or 100
-  end
   table.sort(parse_item.item_probability_list, function(a, b)
-    if a.sort_index ~= b.sort_index then
-      return a.sort_index < b.sort_index
+    if a.index ~= b.index then
+      return a.index < b.index
     end
     return a.item_id < b.item_id
   end)
@@ -406,7 +402,6 @@ function M:_update_history_page()
 end
 
 function M:_refresh_history_page()
-  UIUtil.set_text_by_id(self._txt_history_des, "Gacha_History_Top_Tip")
   local history_data = gacha_module:get_history_data()
   self._history_data = history_data and history_data[self._gacha_pool_id] or {}
   local history_list = self._history_data.history_list or {}

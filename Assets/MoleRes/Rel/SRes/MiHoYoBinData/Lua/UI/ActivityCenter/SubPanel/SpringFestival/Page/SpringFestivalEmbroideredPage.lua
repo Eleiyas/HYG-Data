@@ -16,7 +16,7 @@ end
 
 function M:refresh()
   base.refresh(self)
-  self:refresh_reward_list(self._layout_itemreward)
+  self:refresh_reward_list()
 end
 
 function M:_on_btn_rule_click()

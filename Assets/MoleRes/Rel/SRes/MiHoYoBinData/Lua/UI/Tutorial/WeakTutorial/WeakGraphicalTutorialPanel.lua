@@ -7,12 +7,26 @@ function M:init()
 end
 
 function M:on_enable()
-  local data = self:get_extra_data()
-  if data then
-    self:refresh(data.data, data.callback)
-    self:set_extra_data(nil)
-  end
   base.on_enable(self)
+end
+
+function M:_set_data()
+  local extra = self:get_extra_data()
+  if not_null(extra) then
+    self:refresh(extra.data, extra.callback)
+  end
+  self:set_extra_data(nil)
+end
+
+function M:_consume_pending_data_for_cleanup()
+  local extra = self:get_extra_data()
+  if not_null(extra) then
+    self._cur_data = extra.data
+    if not self.on_panel_disable then
+      self.on_panel_disable = extra.callback
+    end
+  end
+  self:set_extra_data(nil)
 end
 
 function M:_on_btn_close_click()

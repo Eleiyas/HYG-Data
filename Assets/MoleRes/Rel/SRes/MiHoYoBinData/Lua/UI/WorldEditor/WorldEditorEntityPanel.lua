@@ -14,6 +14,21 @@ local function get_config_id(data)
   return config_id
 end
 
+local ANIM_TRIGGERS = {
+  "lifted",
+  "lifted_all",
+  "downed",
+  "downed_all",
+  "lift",
+  "down",
+  "lift_all",
+  "down_all",
+  "downed_switchtonormal",
+  "downed_switchtoall",
+  "lifted_switchtonormal",
+  "lifted_switchtoall"
+}
+
 local function get_dyeing_key(dyeing_info_list)
   if not dyeing_info_list or dyeing_info_list.Count == 0 then
     return ""
@@ -161,43 +176,23 @@ function M:_init_classify_infos()
   end
 end
 
-function M:_update_cache_valid_tab_lv2()
-  self._cache_valid_tab_lv2 = {}
-  for _, lv1_tab_info in ipairs(self._classify_infos) do
-    local lv2_tab_infos = list_to_table(lv1_tab_info.secondClassifyInfos)
-    for _, lv2_tab_info in ipairs(lv2_tab_infos) do
-      local lv2_cfgs = list_to_table(BFurnTagClassifyCfg.GetCfgsByTag(lv2_tab_info.id))
-      for _, cfg in ipairs(lv2_cfgs) do
-        if self:_check_cfg_valid(cfg) then
-          self._cache_valid_tab_lv2[lv2_tab_info.id] = true
-          break
-        end
-      end
-    end
+function M:_on_inventory_ownership_changed(previous_ownership)
+  local npc = world_editor_module.ownership_type.npc
+  local was_npc = previous_ownership == npc
+  local is_npc = self._show_owner_inventory == npc
+  if was_npc ~= is_npc and self.holder:get_edit_scene_type() == world_editor_module.edit_scene_type.npc_house then
+    self:_refresh_other_tab_visibility()
   end
 end
 
 function M:_check_cfg_valid(cfg)
   local edit_scene_type = self.holder:get_edit_scene_type()
-  if edit_scene_type == world_editor_module.edit_scene_type.npc_house and not self:_check_npc_cfg_valid(cfg) then
-    return false
-  end
   if edit_scene_type == world_editor_module.edit_scene_type.outdoor then
     return cfg.showInWorldEditor
   elseif edit_scene_type == world_editor_module.edit_scene_type.player_house or edit_scene_type == world_editor_module.edit_scene_type.npc_house then
     return cfg.showInHouse
   end
   return false
-end
-
-function M:_check_npc_cfg_valid(cfg)
-  if self._show_owner_inventory ~= world_editor_module.ownership_type.npc then
-    return true
-  end
-  if TagUtil.is_child_of(cfg.leafTagId, EntityTagTags.Tags.food_food_variety) or TagUtil.is_child_of(cfg.leafTagId, EntityTagTags.Tags.organism_plant_crop_fruitscrop) then
-    return false
-  end
-  return true
 end
 
 function M:on_create()
@@ -216,6 +211,12 @@ function M:register_events()
   self._on_limbo_or_inventory_updated_merged, self._limbo_or_inventory_updated_ctrl = FuncMergeUtil.new(pack(self, M._on_limbo_or_inventory_updated), {same_frame = true, leading = false})
   self:add_evt_listener(EventID.WorldEdit.LuaUI.LimboOrInventoryUpdated, self._on_limbo_or_inventory_updated_merged)
   self:add_evt_listener(EventID.WorldEdit.LuaUI.NewBlueprintDataChanged, pack(self, M._refresh_blueprint_items))
+  self._on_tracking_changed_merged, self._tracking_changed_ctrl = FuncMergeUtil.new(pack(self, M._on_tracking_changed), {same_frame = true, leading = false})
+  self:add_evt_listener(EventID.LuaTrackingChange, self._on_tracking_changed_merged)
+  self:add_evt_listener(EventID.LuaTrackTypeChange, self._on_tracking_changed_merged)
+  self:add_evt_listener(EventID.UpdateTrackingInfo, self._on_tracking_changed_merged)
+  self:add_evt_listener(EventID.OnTrackingExpired, self._on_tracking_changed_merged)
+  self:add_evt_listener(EventID.ForceUpdateTrackingData, self._on_tracking_changed_merged)
 end
 
 function M:unregister_events()
@@ -223,6 +224,11 @@ function M:unregister_events()
     self._limbo_or_inventory_updated_ctrl:dispose()
     self._limbo_or_inventory_updated_ctrl = nil
     self._on_limbo_or_inventory_updated_merged = nil
+  end
+  if self._tracking_changed_ctrl then
+    self._tracking_changed_ctrl:dispose()
+    self._tracking_changed_ctrl = nil
+    self._on_tracking_changed_merged = nil
   end
   base.unregister_events(self)
 end
@@ -257,6 +263,9 @@ function M:refresh_on_enter()
   if self._lv1_tab_items[1] then
     self._lv1_tab_items[1]:set_select(true)
   end
+  if self._show_owner_inventory == world_editor_module.ownership_type.npc and self.holder:get_edit_scene_type() == world_editor_module.edit_scene_type.npc_house then
+    self:_refresh_other_tab_visibility()
+  end
   if self._tog_expand.isOn then
     self._tog_expand.isOnValue = false
     self:_refresh_expand(false)
@@ -265,10 +274,9 @@ function M:refresh_on_enter()
 end
 
 function M:init_anim_trigger()
-  self._animator:ResetTrigger("lifted")
-  self._animator:ResetTrigger("lifted_all")
-  self._animator:ResetTrigger("downed")
-  self._animator:ResetTrigger("downed_all")
+  for i = 1, #ANIM_TRIGGERS do
+    self._animator:ResetTrigger(ANIM_TRIGGERS[i])
+  end
   if self._show_expand then
     local trigger = self._show_lv2_tab and "lifted" or "lifted_all"
     self._animator:SetTrigger(trigger)
@@ -327,6 +335,34 @@ function M:_refresh_lv1_tabs()
   end
 end
 
+function M:_refresh_other_tab_visibility()
+  for index, tab_info in ipairs(self._classify_infos) do
+    local tab_item = self._lv1_tab_items[index]
+    if tab_item and TagUtil.tag_string_to_uint(tab_info.id) == EntityTagTags.Tags.furniture_other then
+      local show_tab = self._show_owner_inventory ~= world_editor_module.ownership_type.npc and self._cache_valid_tab_lv1[tab_info.id]
+      tab_item:set_extra_data(show_tab and tab_info or nil)
+      tab_item:refresh_view()
+      return
+    end
+  end
+end
+
+function M:restore_selected_lv1_tab_visual()
+  local select_id = self._select_lv1_tab_info and self._select_lv1_tab_info.id
+  if select_id == nil or self._classify_infos == nil then
+    return
+  end
+  for index, info in ipairs(self._classify_infos) do
+    if info.id == select_id then
+      local item = self._lv1_tab_items[index]
+      if item ~= nil then
+        item:force_toggle_visual(true)
+      end
+      return
+    end
+  end
+end
+
 function M:set_select_lv1_tab(lv1_tab_info)
   self._select_lv1_tab_info = lv1_tab_info
   local is_blueprint = self:_is_blueprint_tab()
@@ -341,6 +377,84 @@ function M:set_select_lv1_tab(lv1_tab_info)
     self:refresh_entity_items()
     self:_active_lv2_tabs_with_filter()
   end
+end
+
+function M:select_blueprint_tab()
+  for index, lv1_tab_info in ipairs(self._classify_infos) do
+    if lv1_tab_info.id == world_editor_module.lv1_tab.blueprint then
+      local lv1_tab_item = self._lv1_tab_items[index]
+      if lv1_tab_item then
+        lv1_tab_item:set_select(true)
+      end
+      return
+    end
+  end
+end
+
+function M:locate_blueprint(domain, key)
+  self:select_blueprint_tab()
+  self:_select_lv2_all_tab()
+  self:_scroll_to_blueprint(domain, key)
+end
+
+function M:_select_lv2_all_tab()
+  local lv2_tab_item = self._lv2_tab_items[1]
+  if lv2_tab_item == nil then
+    return
+  end
+  local tab_info = lv2_tab_item:get_tab_info()
+  if tab_info == nil or tab_info.id ~= world_editor_module.lv2_tab.all then
+    return
+  end
+  lv2_tab_item:set_select(true)
+end
+
+function M:_scroll_to_blueprint(domain, key)
+  local index = self:_find_blueprint_show_index(domain, key)
+  if index < 0 then
+    return
+  end
+  local scroller = self._show_expand and self._scroll_blueprint_full or self._scroll_blueprint
+  if is_null(scroller) then
+    return
+  end
+  scroller:MoveTo(index, 0)
+  scroller:RefreshCurrent()
+end
+
+function M:_find_blueprint_show_index(domain, key)
+  local show_data = self._blueprint_show_data
+  if show_data == nil then
+    return -1
+  end
+  local category = self:_get_blueprint_category_by_domain(domain)
+  if category == nil then
+    return -1
+  end
+  local is_official = category == "official"
+  for i, data in ipairs(show_data) do
+    if data.category == category then
+      local data_key = is_official and data.blueprint_id or data.bp_guid
+      if data_key == key then
+        return i - 1
+      end
+    end
+  end
+  return -1
+end
+
+function M:_get_blueprint_category_by_domain(domain)
+  local domains = new_blueprint_module.BLUEPRINT_DOMAIN
+  if domain == domains.official then
+    return "official"
+  end
+  if domain == domains.custom then
+    return "custom"
+  end
+  if domain == domains.copied then
+    return "copied"
+  end
+  return nil
 end
 
 function M:set_select_lv2_tab(lv2_tab_info)
@@ -831,8 +945,9 @@ function M:_active_lv2_tabs_with_filter()
   self:_sync_tab_check_params_to_cs()
   local handler = RuntimeWorldEditor.Current.eicEntityEditHandler
   for i, lv2_tab_item in pairs(self._lv2_tab_items) do
-    if lv2_tab_item and lv2_tab_item._extra_data then
-      local tab_id = lv2_tab_item._extra_data.id
+    local tab_info = lv2_tab_item and lv2_tab_item:get_tab_info()
+    if tab_info then
+      local tab_id = tab_info.id
       local check_tab_id = tab_id == world_editor_module.lv2_tab.all and self._select_lv1_tab_info.id or tab_id
       local npc_id_list, npc_tag_list = self:_build_npc_recommend_cs_lists(check_tab_id)
       local has_valid_item = handler:UICheckTabHasFilteredItem(check_tab_id, npc_id_list, npc_tag_list)
@@ -895,6 +1010,37 @@ function M:_refresh_entity_items_view(keep_pos)
       self._scroll_entity_full:RefreshCurrent()
     end
   end
+  self:_clamp_navi_focus_to_count(count)
+end
+
+function M:_clamp_navi_focus_to_count(count)
+  count = count or 0
+  self:_clamp_navi_focus_one(self._scroll_entity, count)
+  self:_clamp_navi_focus_one(self._scroll_entity_full, count)
+end
+
+function M:_clamp_navi_focus_one(scroller, count)
+  local navi = self:_get_navi_scroll(scroller)
+  if not navi then
+    return
+  end
+  local index = navi.curIndex or 0
+  local clamped = index
+  if count <= 0 then
+    clamped = 0
+  elseif index > count - 1 then
+    clamped = count - 1
+  elseif index < 0 then
+    clamped = 0
+  end
+  if clamped == index then
+    return
+  end
+  navi.curIndex = clamped
+  if InputManagerIns:is_joystick() and navi.isSelect and not is_null(scroller) then
+    scroller:ScrollTo(clamped)
+    navi:Focus()
+  end
 end
 
 function M:_refresh_entity_item(trans, index)
@@ -941,18 +1087,16 @@ end
 function M:_on_tog_expand_click(is_on)
   self:_refresh_expand(is_on)
   if is_on then
-    self:play_anim("anim_WorldEditorPage_lift")
     local trigger = self._show_lv2_tab and "lift" or "lift_all"
     self._animator:SetTrigger(trigger)
   else
-    self:play_anim("anim_WorldEditorPage_down")
     local trigger = self._show_lv2_tab and "down" or "down_all"
     self._animator:SetTrigger(trigger)
   end
 end
 
 function M:try_handle_back()
-  if self._sort_panel and not self._sort_panel._is_close then
+  if self._sort_panel and self._sort_panel:get_open_state() then
     self._sort_panel:on_btn_close_sort_type_click()
     return true
   end
@@ -969,7 +1113,7 @@ function M:try_handle_back()
 end
 
 function M:has_transient_layer()
-  if self._sort_panel and not self._sort_panel._is_close then
+  if self._sort_panel and self._sort_panel:get_open_state() then
     return true
   end
   if self._filter_panel and self._filter_panel.is_active then
@@ -979,7 +1123,7 @@ function M:has_transient_layer()
 end
 
 function M:collapse_transient_layers()
-  if self._sort_panel and not self._sort_panel._is_close then
+  if self._sort_panel and self._sort_panel:get_open_state() then
     self._sort_panel:on_btn_close_sort_type_click()
   end
   if self._filter_panel and self._filter_panel.is_active then
@@ -1062,8 +1206,9 @@ function M:_transfer_navi_focus(is_on)
   to_navi.curIndex = focus_index
   to_scroller:ScrollTo(focus_index)
   self:apply_navi_focus_group()
-  if self.holder and self.holder.focus_furniture_list then
-    self.holder:focus_furniture_list()
+  local world_editor_page = self.holder
+  if world_editor_page then
+    world_editor_page:refresh_ui_group()
   end
 end
 
@@ -1079,8 +1224,8 @@ function M:apply_filter(id_list, tag_list, text)
 end
 
 function M:apply_filter_group(filter_group, text, ownership_type, search_id_list)
+  local previous_ownership = self._show_owner_inventory
   self._show_owner_inventory = ownership_type or world_editor_module.ownership_type.all
-  self:_update_cache_valid_tab_lv2()
   if filter_group == nil then
     self._filter_group = nil
   else
@@ -1089,8 +1234,10 @@ function M:apply_filter_group(filter_group, text, ownership_type, search_id_list
       local copy_group = {}
       copy_group.tags = table.shallow_copy(group_data.tags)
       copy_group.ids = {}
-      for sub_group_id, target_ids in pairs(group_data.ids) do
-        copy_group.ids[sub_group_id] = table.shallow_copy(target_ids)
+      if group_data.ids ~= nil then
+        for sub_group_id, target_ids in pairs(group_data.ids) do
+          copy_group.ids[sub_group_id] = table.shallow_copy(target_ids)
+        end
       end
       table.insert(self._filter_group, copy_group)
     end
@@ -1101,6 +1248,7 @@ function M:apply_filter_group(filter_group, text, ownership_type, search_id_list
   UIUtil.set_text(self._txt_filter, text)
   UIUtil.set_active(self._trans_filter, true)
   self._lv1_tab_items[1]:set_select(true)
+  self:_on_inventory_ownership_changed(previous_ownership)
   self:_active_lv1_tabs_with_filter()
 end
 
@@ -1108,9 +1256,10 @@ function M:clear_filter()
   self._filter_id_list = nil
   self._filter_tag_list = nil
   self._filter_group = nil
+  local previous_ownership = self._show_owner_inventory
   self._show_owner_inventory = world_editor_module.ownership_type.all
   RuntimeWorldEditor.Current.eicEntityEditHandler:UIClearFilter()
-  self:_update_cache_valid_tab_lv2()
+  self:_on_inventory_ownership_changed(previous_ownership)
   self:refresh_lv2_tabs()
   UIUtil.set_active(self._trans_filter, false)
   if self._filter_panel then
@@ -1153,6 +1302,17 @@ function M:_on_limbo_or_inventory_updated(evt)
       self:_refresh_filter_tabs_and_fallback()
     end)
   end
+end
+
+function M:_on_tracking_changed()
+  if not self.trans.gameObject.activeInHierarchy then
+    return
+  end
+  if self._is_blueprint_mode then
+    return
+  end
+  self._scroll_entity:RefreshCurrent()
+  self._scroll_entity_full:RefreshCurrent()
 end
 
 function M:_refresh_filter_tabs_and_fallback()
@@ -1438,6 +1598,10 @@ function M:_parse_dream_house_recommend_item_params(select_tag)
     Logger.LogWarning("WorldEditorEntityPanel:_parse_dream_house_recommend_item_params id_list and tag_list are both empty")
   end
   return id_list, tag_list
+end
+
+function M:get_edit_scene_type()
+  return self.holder:get_edit_scene_type()
 end
 
 function M:check_config_id_valid(config_id)

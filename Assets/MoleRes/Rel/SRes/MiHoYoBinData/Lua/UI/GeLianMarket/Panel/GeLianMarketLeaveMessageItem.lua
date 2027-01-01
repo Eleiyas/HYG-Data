@@ -55,6 +55,9 @@ function M:render(message, crop_config_by_tag)
 end
 
 function M:_on_btn_like()
+  if gelian_market_module:try_block_crop_market_with_tip() then
+    return
+  end
   local message = self._message
   if message == nil then
     return
@@ -82,6 +85,9 @@ function M:_on_btn_head_icon()
 end
 
 function M:_on_btn_visit()
+  if gelian_market_module:try_block_crop_market_with_tip() then
+    return
+  end
   local message = self._message
   if message == nil then
     return

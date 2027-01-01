@@ -38,6 +38,7 @@ function M:on_enable()
   end
   self:_refresh_ui()
   self:_report_view_post()
+  little_corner_module:clear_post_red_dot(self._post_view)
 end
 
 function M:on_disable()

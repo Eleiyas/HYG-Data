@@ -40,6 +40,7 @@ function M:refresh(tab_type, category_id)
   elseif self._tab_type == memo_module.tab_type.npc then
     local npc_cfg = npc_module:get_npc_cfg(self._category_id)
     if npc_cfg then
+      self._ui_state_group_icon:SetState(3)
       npc_module:set_npc_icon_by_id(self._img_icon, self._category_id, self:get_load_proxy())
       npc_module:set_npc_name_by_id(self._txt_category_title, self._category_id)
     else

@@ -24,6 +24,7 @@ function M:refresh_view(blueprint_data, blueprint_cfg, blueprint_level_cfg, item
   self._extra_data = {
     blueprint_guid = blueprint_data.BasicData.Guid
   }
+  UIUtil.set_active(self._btn_design, self.holder:is_main_page_host())
 end
 
 function M:_add_ui_listener()

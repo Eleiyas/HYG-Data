@@ -173,6 +173,14 @@ function hair_dyeing_module:get_flower_mixed_color_tag(item_id)
   return mixed_cfg.tag
 end
 
+function hair_dyeing_module:get_flower_filter_color_tags(item_id)
+  local mixed_color_tag = self:get_flower_mixed_color_tag(item_id)
+  if string.is_valid(mixed_color_tag) then
+    return {mixed_color_tag}
+  end
+  return self:get_flower_color_tags_by_item_id(item_id)
+end
+
 function hair_dyeing_module:get_active_color_cfgs_by_flower_ids(flower_ids)
   if flower_ids == nil or #flower_ids == 0 or #flower_ids > self.max_flower_select then
     return {}
@@ -243,11 +251,22 @@ function hair_dyeing_module:get_color_group_ids_by_hair_region(style_id, region_
 end
 
 function hair_dyeing_module:has_gradient_region(style_id)
+  if style_id == nil and CsDyeingModuleUtil.IsFailHairEquipped() == true then
+    return false
+  end
   style_id = style_id or self:get_cur_style_id()
   if style_id == nil or style_id <= 0 then
     return false
   end
   return CsDyeingModuleUtil.GetHairAssetRegionCount(style_id) >= self.dye_part.region
+end
+
+function hair_dyeing_module:is_rainbow_base_hair(style_id)
+  style_id = style_id or self:get_cur_style_id()
+  if style_id == nil or style_id <= 0 then
+    return false
+  end
+  return CsDyeingModuleUtil.IsHairBaseColorReplaceMaterial(style_id) == true
 end
 
 function hair_dyeing_module:get_color_cfgs_by_type_and_region(color_type, style_id, region_id)
@@ -334,7 +353,7 @@ function hair_dyeing_module:get_color_name_by_block_id(color_block_id)
   return nil
 end
 
-function hair_dyeing_module:get_flower_color_systems()
+function hair_dyeing_module:get_flower_color_systems(is_need_owned_count)
   local cfgs = self:get_color_cfgs_by_type(self.dye_mode.flower)
   local seen = {}
   local systems = {}
@@ -355,7 +374,10 @@ function hair_dyeing_module:get_flower_color_systems()
   table.sort(systems, function(a, b)
     return a.sort < b.sort
   end)
-  local owned_by_tag = self:count_flower_types_by_color_tag()
+  local owned_by_tag = {}
+  if is_need_owned_count ~= false then
+    owned_by_tag = self:count_flower_types_by_color_tag()
+  end
   for _, sys in ipairs(systems) do
     sys.count = owned_by_tag[sys.tag] or 0
     sys.sort = nil
@@ -376,7 +398,7 @@ function hair_dyeing_module:count_flower_types_by_color_tag()
       local item_id = item.ConfigId or item.ConFigID
       if item_id and not counted[item_id] then
         counted[item_id] = true
-        for _, color_tag in ipairs(self:get_flower_color_tags_by_item_id(item_id)) do
+        for _, color_tag in ipairs(self:get_flower_filter_color_tags(item_id)) do
           result[color_tag] = (result[color_tag] or 0) + 1
         end
       end
@@ -448,6 +470,19 @@ function hair_dyeing_module:is_exchange_color_unlocked(style_id, dye_part, color
   return CsAppearanceModuleUtil.IsColorUnlocked(style_id, region_id, color_id)
 end
 
+function hair_dyeing_module:get_rainbow_exchange_remain_seconds(color_id)
+  return CsDyeingModuleUtil.GetHairDyeRainbowExchangeRemainSeconds(color_id or 0) or -1
+end
+
+local hair_region_id = {global = 1, region = 2}
+
+local function _get_dye_part_by_region_id(region_id)
+  if region_id == hair_region_id.region then
+    return hair_dyeing_module.dye_part.region
+  end
+  return hair_dyeing_module.dye_part.global
+end
+
 function hair_dyeing_module:get_exchange_color_systems(style_id, region_id)
   self:_ensure_color_cfg_cache()
   local type_cfg = self.exchange_inspiration_type or {}
@@ -458,6 +493,12 @@ function hair_dyeing_module:get_exchange_color_systems(style_id, region_id)
     type_cfg.paid,
     type_cfg.rainbow
   }
+  local dye_part = _get_dye_part_by_region_id(region_id)
+  
+  local function is_color_listed(exchange_type, color_id)
+    return exchange_type ~= type_cfg.rainbow or self:get_rainbow_exchange_remain_seconds(color_id) ~= 0 or self:is_color_owned(style_id, dye_part, color_id)
+  end
+  
   for _, exchange_type in ipairs(exchange_types) do
     local cfgs = self:get_color_cfgs_by_type_and_region(exchange_type, style_id, region_id)
     for _, cfg in ipairs(cfgs) do
@@ -484,7 +525,7 @@ function hair_dyeing_module:get_exchange_color_systems(style_id, region_id)
           for i = 0, color_block_ids.Count - 1 do
             local color_id = color_block_ids[i]
             local key = tostring(exchange_type) .. "|" .. tostring(color_id)
-            if not system._color_map[key] then
+            if not system._color_map[key] and is_color_listed(exchange_type, color_id) then
               system._color_map[key] = true
               table.insert(system.colors, {
                 color_id = color_id,
@@ -498,6 +539,11 @@ function hair_dyeing_module:get_exchange_color_systems(style_id, region_id)
           end
         end
       end
+    end
+  end
+  for i = #result, 1, -1 do
+    if 0 >= #result[i].colors then
+      table.remove(result, i)
     end
   end
   table.sort(result, function(a, b)

@@ -5,19 +5,20 @@ local EMPTY_LIST = {}
 local FUKUBAG_CFG_ROW_ID = 1
 local EXCHANGE_INTRODUCTION_ID = 26
 local COMBINE_INTRODUCTION_ID = 28
-local FUKUBAG_PER_COMBINE = 4
 M.EXCHANGE_INTRODUCTION_ID = EXCHANGE_INTRODUCTION_ID
 M.COMBINE_INTRODUCTION_ID = COMBINE_INTRODUCTION_ID
 M._fukubag_ids_cache = nil
 M._token_item_id_cache = nil
 M._tassel_pool_id_cache = nil
 M._min_tassel_per_exchange_cache = nil
+M._per_combine_cache = nil
 
 function M:_init_data()
   self._fukubag_ids_cache = nil
   self._token_item_id_cache = nil
   self._tassel_pool_id_cache = nil
   self._min_tassel_per_exchange_cache = nil
+  self._per_combine_cache = nil
 end
 
 local function _get_cfg_row()
@@ -153,7 +154,15 @@ function M:calc_least_token(cur)
 end
 
 function M:get_fukubag_per_combine()
-  return FUKUBAG_PER_COMBINE
+  if self._per_combine_cache ~= nil then
+    return self._per_combine_cache
+  end
+  local row = _get_cfg_row()
+  if row == nil then
+    return 0
+  end
+  self._per_combine_cache = row.exchangenum or 0
+  return self._per_combine_cache
 end
 
 function M:get_other_fukubag_id_list(exclude_id, reserved_per_item)
@@ -182,12 +191,16 @@ function M:get_other_fukubag_id_list(exclude_id, reserved_per_item)
 end
 
 function M:can_combine_for(exclude_id)
+  local per = self:get_fukubag_per_combine()
+  if per <= 0 then
+    return false
+  end
   local ids = self:get_fukubag_ids()
   local sum = 0
   for _, id in ipairs(ids) do
     if id ~= exclude_id then
       sum = sum + self:get_fukubag_stock(id)
-      if sum >= FUKUBAG_PER_COMBINE then
+      if per <= sum then
         return true
       end
     end

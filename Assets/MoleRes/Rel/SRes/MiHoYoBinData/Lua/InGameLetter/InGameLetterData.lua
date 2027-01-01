@@ -1,5 +1,14 @@
 in_game_letter_module = in_game_letter_module or {}
 in_game_letter_module._letter_data_dict = {}
+in_game_letter_module._data_version = (in_game_letter_module._data_version or 0) + 1
+
+function in_game_letter_module:get_data_version()
+  return self._data_version
+end
+
+function in_game_letter_module:_bump_data_version()
+  self._data_version = self._data_version + 1
+end
 
 function in_game_letter_module:get_letter_data_arr()
   local ret_tbl = {}
@@ -51,7 +60,7 @@ function in_game_letter_module:get_max_buffer_letter_num()
   return self._max_buffer_letter_num
 end
 
-function in_game_letter_module:update_server_letter(server_letter)
+function in_game_letter_module:update_server_letter(server_letter, silent)
   if is_null(server_letter) then
     return
   end
@@ -65,10 +74,13 @@ function in_game_letter_module:update_server_letter(server_letter)
   if letter_data.LetterType == LetterType.Item then
     self._item_letter_data_dict[letter_data.Guid] = letter_data
   end
-  lua_event_module:send_event(lua_event_module.event_type.letter_update)
+  self:_bump_data_version()
+  if not silent then
+    lua_event_module:send_event(lua_event_module.event_type.letter_update)
+  end
 end
 
-function in_game_letter_module:delete_letter(guid)
+function in_game_letter_module:delete_letter(guid, silent)
   local found = false
   if self._letter_data_dict[guid] ~= nil then
     self._letter_data_dict[guid] = nil
@@ -79,12 +91,14 @@ function in_game_letter_module:delete_letter(guid)
     found = true
   end
   if found then
+    self:_bump_data_version()
+  end
+  if found and not silent then
     lua_event_module:send_event(lua_event_module.event_type.letter_update, "delete", guid)
   end
 end
 
-function in_game_letter_module:mark_letter_reward_taken(guid)
-  print("[InGameLetterData] MarkLetterRewardTaken guid:" .. tostring(guid))
+function in_game_letter_module:mark_letter_reward_taken(guid, silent)
   if self._letter_data_dict[guid] ~= nil then
     self._letter_data_dict[guid].IsRewardTaken = true
     self:_add_npc_action_record(self._letter_data_dict[guid])
@@ -92,18 +106,23 @@ function in_game_letter_module:mark_letter_reward_taken(guid)
   if self._item_letter_data_dict[guid] ~= nil then
     self._item_letter_data_dict[guid].IsRewardTaken = true
   end
-  lua_event_module:send_event(lua_event_module.event_type.letter_update)
+  self:_bump_data_version()
+  if not silent then
+    lua_event_module:send_event(lua_event_module.event_type.letter_update)
+  end
 end
 
-function in_game_letter_module:mark_letter_read(guid)
+function in_game_letter_module:mark_letter_read(guid, silent)
   if self._letter_data_dict[guid] ~= nil then
     self._letter_data_dict[guid].IsRead = true
   end
   if self._item_letter_data_dict[guid] ~= nil then
     self._item_letter_data_dict[guid].IsRead = true
   end
-  lua_event_module:send_event(lua_event_module.event_type.letter_update)
-  self:check_unread_letter()
+  self:_bump_data_version()
+  if not silent then
+    lua_event_module:send_event(lua_event_module.event_type.letter_update)
+  end
 end
 
 function in_game_letter_module:get_letter(letter_type, guid)
@@ -141,16 +160,6 @@ function in_game_letter_module:server_letter_to_letter_data(server_letter)
   end
   letter_data:update_with_server_data(server_letter)
   return letter_data
-end
-
-function in_game_letter_module:check_unread_letter(obj)
-  for _, letter in pairs(self._letter_data_dict) do
-    if not is_null(letter) and not letter.IsRead then
-      EventCenter.Broadcast(EventID.LetterBoxStateChange, LetterBoxState.HaveUnRead)
-      return
-    end
-  end
-  EventCenter.Broadcast(EventID.LetterBoxStateChange, LetterBoxState.AllRead)
 end
 
 function in_game_letter_module:_add_npc_action_record(letter_data)

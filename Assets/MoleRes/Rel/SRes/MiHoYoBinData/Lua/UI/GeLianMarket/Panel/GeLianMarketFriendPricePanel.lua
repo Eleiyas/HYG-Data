@@ -13,6 +13,7 @@ function M:init()
   self._inventory_items = {}
   self._self_item = nil
   self._is_scroller_inited = false
+  self._scroller_row_count = -1
   self._sort_value = SORT_DEFAULT
   self._sort_index = 1
 end
@@ -25,7 +26,6 @@ end
 
 function M:on_enable()
   base.on_enable(self)
-  self:_refresh_view()
 end
 
 function M:on_disable()
@@ -38,6 +38,7 @@ function M:on_destroy()
     self._grid_scroller:Close()
   end
   self._is_scroller_inited = false
+  self._scroller_row_count = -1
   self._self_row = nil
   self._friend_rows = {}
   self._crop_entries = {}
@@ -60,7 +61,7 @@ function M:_refresh_view_data(view_data)
 end
 
 function M:_refresh_view()
-  if not (self._self_row and self._friend_rows) or not self._crop_entries then
+  if not self._friend_rows or not self._crop_entries then
     return
   end
   self._self_item:render(self._self_row)
@@ -69,10 +70,16 @@ function M:_refresh_view()
     self._state_group_price:SetState(#self._friend_rows > 0 and 0 or 1)
   end
   if self._is_scroller_inited then
-    self._grid_scroller:ReLoad(pack(self, M._refresh_item), #self._friend_rows)
+    if #self._friend_rows == self._scroller_row_count then
+      self._grid_scroller:RefreshCurrent()
+    else
+      self._grid_scroller:ReLoad(pack(self, M._refresh_item), #self._friend_rows)
+      self._scroller_row_count = #self._friend_rows
+    end
   else
     self._grid_scroller:Init(pack(self, M._refresh_item), #self._friend_rows)
     self._is_scroller_inited = true
+    self._scroller_row_count = #self._friend_rows
   end
 end
 

@@ -27,7 +27,6 @@ function M:register_events()
 end
 
 function M:show()
-  self:refresh()
 end
 
 function M:_add_ui_listener()

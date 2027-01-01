@@ -2,7 +2,9 @@ local M = G.Class("AppearancePage", G.UIWindow)
 local base = G.UIWindow
 local AppearanceQueryUtil = require("UI/Appearance/AppearanceQueryUtil")
 local search_field_cls = "UI/Appearance/AppearanceSearchFieldPanel"
+local preset_item_cls = "UI/Appearance/AppearancePresetItem"
 local search_history_limit = 10
+local LayoutVersion = CS.miHoYo.HYG.UI.LayoutVersion
 
 local function load_search_history(limit)
   local result = {}
@@ -78,18 +80,18 @@ function M:init()
   self._preset_attrib_type = nil
   self._cur_preset_idx = 0
   self._all_preset_data = nil
+  self._preset_items = {}
   self._is_update_pose = false
   self._update_id = 0
   self._pose_delay_co = nil
-  self._is_first_select_option = false
   self._worn_suit_id = 0
-  self._magic_suit_full = false
   self._query_state = AppearanceQueryUtil.new_query_state()
   self._search_panel = nil
   self._is_search_expanded = false
   self._search_history = {}
   self._filter_groups_cache = nil
   self._filter_groups_cache_key = nil
+  self._selected_item_id = 0
 end
 
 function M:on_create()
@@ -112,9 +114,8 @@ function M:on_enable()
     self._is_bottom_menu_open = false
     self._ui_state_btn_menu:SetState(btn_menu_state.init_close)
   end
-  self._is_first_select_option = true
+  self._cur_preset_idx = 0
   self._worn_suit_id = 0
-  self._magic_suit_full = false
   self:_init_preset_dropdown()
   self:_refresh_tab_list()
   CsPacketModuleUtil.RequestGetExpiredItemsByTags({
@@ -132,6 +133,7 @@ function M:update(deltaTime)
 end
 
 function M:on_disable()
+  self._dropdown_dark:Hide()
   base.on_disable(self)
   appearance_module:destroy_temp_player(temp_player_owner)
   CsGameplayUtilitiesCameraUtil.PopState(self._cur_cam_state)
@@ -148,6 +150,7 @@ function M:on_disable()
 end
 
 function M:on_destroy()
+  self._dropdown_dark.onShowHide:RemoveListener(self._preset_dropdown_show_hide_callback)
   AppearanceQueryUtil.clear_item_cache()
   self._filter_groups_cache = nil
   self._filter_groups_cache_key = nil
@@ -225,7 +228,8 @@ function M:_add_ui_listener()
   self:bind_callback(self._btn_bottom_menu, pack(self, M._on_btn_bottom_menu_click))
   self:bind_callback(self._btn_info, pack(self, M._on_btn_info_click))
   self:bind_callback(self._dropdown_dark, pack(self, M._on_preset_dropdown_changed))
-  self:bind_callback(self._btn_rename, pack(self, M._on_btn_rename_click))
+  self._preset_dropdown_show_hide_callback = pack(self, M._on_preset_dropdown_show_hide)
+  self._dropdown_dark.onShowHide:AddListener(self._preset_dropdown_show_hide_callback)
   self:bind_callback(self._btn_suit_effect, pack(self, M._on_btn_suit_effect_click))
   if not_null(self._btn_search) then
     self:bind_callback(self._btn_search, pack(self, M._on_btn_search_click))
@@ -236,12 +240,14 @@ function M:_add_ui_listener()
 end
 
 function M:_on_btn_suit_effect_click()
-  local video_path = appearance_module:get_suit_magic_video_path(self._worn_suit_id)
-  if not string.is_valid(video_path) then
+  local video_cfg = appearance_module:get_suit_magic_data(self._worn_suit_id)
+  if is_null(video_cfg) or not string.is_valid(video_cfg.video) then
     return
   end
   local ctx = {
-    video_path = video_path,
+    title = video_cfg.videottitle or nil,
+    desc = video_cfg.videodesc or nil,
+    video_path = video_cfg.video,
     auto_play = true,
     is_loop = true,
     can_skip = true
@@ -307,6 +313,9 @@ function M:_on_btn_sort_click()
 end
 
 function M:_on_btn_save_click()
+  if appearance_module:try_block_dress_up_with_tip() then
+    return
+  end
   local data = self:_get_cur_preset_data()
   if is_null(data) then
     return
@@ -319,6 +328,9 @@ function M:_on_btn_save_click()
     local popup = UIUtil.get_confirm_popup()
     popup:set_texts(UIUtil.get_text_by_id("ChangeClothes_UI_text5"), UIUtil.get_text_by_id("ChangeClothes_UI_text6"), UIUtil.get_text_by_id("ChangeClothes_UI_text7"))
     popup:set_callbacks(function()
+      if appearance_module:try_block_dress_up_with_tip() then
+        return
+      end
       self:_save_to_current_preset()
     end)
     popup:show()
@@ -328,6 +340,9 @@ function M:_on_btn_save_click()
 end
 
 function M:_on_btn_apply_click(is_close)
+  if appearance_module:try_block_dress_up_with_tip() then
+    return false
+  end
   local from_hair_dyeing = self._extra_data and self._extra_data.from_hair_dyeing
   local has_saved = is_close and appearance_module:save_all() or appearance_module:save_all_not_init()
   if from_hair_dyeing and hair_dyeing_module ~= nil then
@@ -338,10 +353,13 @@ function M:_on_btn_apply_click(is_close)
     CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.appearance_save, "AppearanceSave", {})
     EventCenter.Broadcast(EventID.LuaShowTips, UIUtil.get_text_by_id("ChangeClothes_UI_Tips2"))
   end
+  return true
 end
 
 function M:_apply_and_close()
-  self:_on_btn_apply_click(true)
+  if self:_on_btn_apply_click(true) == false then
+    return
+  end
   local from_little_corner = self._extra_data and self._extra_data.from_little_corner
   self:close_self()
   if from_little_corner then
@@ -376,44 +394,39 @@ function M:_on_btn_bottom_menu_click()
 end
 
 function M:_on_btn_info_click()
-  if is_null(self._cur_show_panel) then
+  if is_null(self._cur_show_panel) or self._selected_item_id <= 0 then
     return
   end
-  local data = self._cur_show_panel:get_selected_item_info_data()
-  if not (data and data.cfg_id) or data.cfg_id <= 0 then
-    return
-  end
-  UIManagerInstance:open("UI/Item/ItemInfoDialog", data)
+  item_module:open_item_info_dialog(self._selected_item_id)
 end
 
-function M:_on_btn_rename_click()
+function M:_on_btn_rename_click(data)
   if appearance_module:try_block_outfit_rename_with_tip() then
     return
   end
-  local data = self:_get_cur_preset_data()
   if is_null(data) then
     return
   end
+  local preset_id = data.PresetId
   local cur_name = data.Name
   if not string.is_valid(cur_name) then
     cur_name = ""
   end
   local edit_data = {
     title = UIUtil.get_text_by_id("ChangeClothes_UI_text2"),
-    confirm_callback = pack(self, M._confirm_rename),
+    confirm_callback = function(new_name)
+      self:_confirm_rename(preset_id, new_name)
+    end,
     confirm_btn_text = UIUtil.get_text_by_id("Photo_Delete_Check4"),
     init_input_txt = cur_name,
-    max_char_limit = 10
+    max_char_limit = 12
   }
-  UIManagerInstance:open("UI/CommonUI/CommonInfoEditDialog", edit_data)
+  self._dropdown_dark:Hide()
+  UIManagerInstance:open("UI/CommonUI/CommonNameEditDialog", edit_data)
 end
 
-function M:_confirm_rename(new_name)
-  local data = self:_get_cur_preset_data()
-  if is_null(data) then
-    return
-  end
-  appearance_module:rename_outfit_preset(data.PresetId, new_name)
+function M:_confirm_rename(preset_id, new_name)
+  appearance_module:rename_outfit_preset(preset_id, new_name)
 end
 
 function M:_init_data()
@@ -472,6 +485,33 @@ function M:_apply_preset()
   end
 end
 
+function M:_on_preset_dropdown_show_hide(is_show)
+  self._state_dropdown:SetState(is_show and 1 or 0)
+  if not is_show then
+    for _, panel in ipairs(self._preset_items) do
+      self:remove_panel(panel)
+    end
+    self._preset_items = {}
+    return
+  end
+  local scroll_rect = self._dropdown_dark:GetComponentInChildren(typeof(ScrollRect))
+  if is_null(scroll_rect) or is_null(scroll_rect.content) then
+    return
+  end
+  local option_index = 0
+  local content = scroll_rect.content
+  for i = 0, content.childCount - 1 do
+    local item = content:GetChild(i)
+    if item.gameObject.activeSelf then
+      local data = self._all_preset_data and self._all_preset_data[option_index]
+      local panel = self:add_panel(preset_item_cls, item)
+      panel:set_data(i, data, pack(self, M._on_btn_rename_click), self._dropdown_dark.options[option_index].text)
+      table.insert(self._preset_items, panel)
+      option_index = option_index + 1
+    end
+  end
+end
+
 function M:_get_cur_preset_data()
   if not self._all_preset_data or self._cur_preset_idx <= 0 then
     return nil
@@ -483,11 +523,11 @@ function M:_init_preset_dropdown()
   self._dropdown_dark:ClearOptions()
   self._all_preset_data = list_to_table(CsAppearanceModuleUtil.GetAllOutfitPresetData())
   local scene_option = Dropdown.OptionData()
-  scene_option.text = UIUtil.get_text_by_id("ChangeClothes_Ul_text3")
+  scene_option.text = UIUtil.get_text_by_id("ChangeClothes_UI_text3")
   self._dropdown_dark.options:Add(scene_option)
+  self._state_dropdown:SetState(0)
   local total = #self._all_preset_data
-  local active_preset_id = appearance_module:get_active_preset_id()
-  local active_idx = 0
+  local active_idx = self._cur_preset_idx
   for i = 1, total do
     local data = self._all_preset_data[i]
     local name = data.Name
@@ -497,14 +537,14 @@ function M:_init_preset_dropdown()
     local option = Dropdown.OptionData()
     option.text = name
     self._dropdown_dark.options:Add(option)
-    if not self._is_first_select_option and data.PresetId == active_preset_id then
-      active_idx = i
-    end
   end
   self._cur_preset_idx = active_idx
-  self._dropdown_dark.value = active_idx
+  self._dropdown_dark:SetValueWithoutNotify(active_idx)
   self._dropdown_dark:RefreshShownValue()
-  self._is_first_select_option = false
+  for i, panel in ipairs(self._preset_items) do
+    local option_index = i - 1
+    panel:set_data(i, self._all_preset_data[option_index], pack(self, M._on_btn_rename_click), self._dropdown_dark.options[option_index].text)
+  end
   self:_refresh_save_btn_state()
 end
 
@@ -547,7 +587,6 @@ function M:_on_preset_dropdown_changed(val)
   if is_null(data) then
     return
   end
-  appearance_module:set_active_outfit_preset(data.PresetId)
   self:_do_apply_outfit_preset(data.PresetId)
 end
 
@@ -562,7 +601,7 @@ end
 function M:_refresh_save_btn_state()
   local is_scene_option = self._cur_preset_idx <= 0
   UIUtil.set_active(self._btn_save, not is_scene_option)
-  UIUtil.set_active(self._btn_rename, not is_scene_option)
+  UIUtil.set_active(self._btn_rename, false)
 end
 
 function M:_refresh_tab_list()
@@ -657,7 +696,8 @@ function M:_change_tab(cur_type)
   if string.is_valid(self._cur_cam_state) then
     CsGameplayUtilitiesCameraUtil.PopState(self._cur_cam_state)
   end
-  self._cur_cam_state = "AppearancePage1"
+  local is_mobile = UIAdaptiveUtils.layoutVersion == LayoutVersion.Mobile
+  self._cur_cam_state = is_mobile and "AppearancePage1Mobile" or "AppearancePage1"
   local all_panels = {
     self._clothing_panel,
     self._dressing_panel,
@@ -665,7 +705,7 @@ function M:_change_tab(cur_type)
   }
   if cur_type == appearance_module.tab_type.dress then
     self._cur_show_panel = self._dressing_panel
-    self._cur_cam_state = "AppearancePage2"
+    self._cur_cam_state = is_mobile and "AppearancePage2Mobile" or "AppearancePage2"
   elseif cur_type == appearance_module.tab_type.suit then
     self._cur_show_panel = self._suit_panel
   else
@@ -778,6 +818,7 @@ function M:_on_sec_tab_click(is_on, cls)
     self:_refresh_sort_ui()
     self:_sync_selected_item_state()
     self:_refresh_color_panel_show_state()
+    self._color_panel:play_tab_switch_anim()
     local cfg = ExcelDataUtil.get_value(typeof(BChangeOutfitCfg), id)
     if cfg then
       local sub_title = cfg.sectypename
@@ -792,7 +833,8 @@ function M:_on_sec_tab_click(is_on, cls)
   end
 end
 
-function M:set_select_item_name(name_str)
+function M:set_select_item_name(name_str, cfg_id)
+  self._selected_item_id = cfg_id or 0
   self._cur_select_item_name = name_str or ""
   self:_refresh_select_tog_name()
 end
@@ -818,7 +860,7 @@ function M:notify_item_operated(cfg_id, is_worn, need_validate)
     end
   end
   if cfg_id and 0 < cfg_id then
-    self:set_select_item_name(item_module:get_item_name_by_id(cfg_id))
+    self:set_select_item_name(item_module:get_item_name_by_id(cfg_id), cfg_id)
   end
 end
 
@@ -829,7 +871,7 @@ end
 
 function M:_sync_selected_item_state()
   if is_null(self._cur_show_panel) then
-    self:set_select_item_name("")
+    self:set_select_item_name("", 0)
     self._update_id = 0
     return
   end
@@ -848,10 +890,10 @@ function M:_sync_selected_item_state()
   self._update_id = cfg_id
   self._is_update_pose = true
   if cfg_id <= 0 then
-    self:set_select_item_name("")
+    self:set_select_item_name("", 0)
     return
   end
-  self:set_select_item_name(item_module:get_item_name_by_id(cfg_id))
+  self:set_select_item_name(item_module:get_item_name_by_id(cfg_id), cfg_id)
 end
 
 function M:_refresh_cur_show_panel()
@@ -925,22 +967,26 @@ function M:_update_pose(id)
     idle_tag = all_cloth_pose
   end
   local worn_suit = CsAppearanceManagerUtil.GetFirstWornSuitId()
-  local is_full_magic_suit = 0 < appearance_module:get_suit_magic_id(worn_suit)
-  local should_play = true
-  if cur_type == appearance_module.tab_type.dress and is_full_magic_suit then
-    if self._magic_suit_full then
-      should_play = false
-    else
-      display_tag = CsAppearanceManagerUtil.GetSuitPoseDisplayTag(worn_suit)
-      idle_tag = CsAppearanceManagerUtil.GetSuitPoseIdleTag(worn_suit)
+  if cur_type == appearance_module.tab_type.dress and 0 < worn_suit and 0 < appearance_module:get_suit_magic_id(worn_suit) then
+    display_tag = CsAppearanceManagerUtil.GetSuitPoseDisplayTag(worn_suit)
+    idle_tag = CsAppearanceManagerUtil.GetSuitPoseIdleTag(worn_suit)
+  end
+  self:_play_pose(display_tag, idle_tag)
+  self:_refresh_suit_effect_btn(cur_type, val)
+end
+
+function M:_refresh_suit_effect_btn(cur_type, cloth_id)
+  local is_judge = false
+  if cur_type ~= appearance_module.tab_type.suit then
+    local suit_magic_id = appearance_module:get_suit_magic_id_by_cloth_id(cloth_id)
+    if suit_magic_id ~= 0 and (suit_magic_id == self._worn_suit_id or appearance_module:is_complete_suit_by_suit_id(suit_magic_id)) then
+      self._worn_suit_id = suit_magic_id
+      is_judge = true
     end
+  else
+    is_judge = true
   end
-  local applied = true
-  if should_play then
-    applied = self:_play_pose(display_tag, idle_tag)
-  end
-  self._magic_suit_full = is_full_magic_suit and applied
-  local is_show_suit_effect = cur_type == appearance_module.tab_type.suit and 0 < appearance_module:get_suit_magic_id(self._worn_suit_id)
+  local is_show_suit_effect = is_judge and 0 < self._worn_suit_id and 0 < appearance_module:get_suit_magic_id(self._worn_suit_id)
   UIUtil.set_active(self._btn_suit_effect, is_show_suit_effect)
 end
 

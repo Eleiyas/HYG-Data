@@ -27,11 +27,20 @@ end
 
 function M:register_events()
   base.register_events(self)
+  self:add_lua_listener(lua_event_module.event_type.letter_update, pack(self, M._on_letter_update))
+end
+
+function M:_on_letter_update()
+  if not is_null(self._letter_data) or is_null(self._item_data) then
+    return
+  end
+  self._letter_data = in_game_letter_module:get_letter(LetterType.Item, self._item_data.LetterGuid)
+  self:_refresh_view()
 end
 
 function M:bind_input_action()
   base.bind_input_action(self)
-  self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
+  self:bind_input_and_btn(ActionType.Act.Back, self._btn_back)
 end
 
 function M:set_extra_data(data)
@@ -72,11 +81,16 @@ function M:_on_back()
 end
 
 function M:_on_drift()
-  if is_null(self._item_data) then
+  if is_null(self._item_data) or is_null(self._letter_data) then
     return
   end
   item_module:play_eate_req(self._item_data)
   self:_special_close()
+end
+
+function M:close_self()
+  self:stop_playing_anim(true)
+  base.close_self(self)
 end
 
 function M:_special_close()
@@ -118,13 +132,17 @@ function M:_refresh_view()
       UIUtil.set_active(self._trans_cooking_bg, item_module:item_is_cooking_recipe(reward_config_id))
     end
     if not_null(self._trans_recipe_bg) then
-      UIUtil.set_active(self._trans_recipe_bg, item_module:item_is_recipe(reward_config_id))
+      local is_recipe = item_module:item_is_recipe(reward_config_id)
+      UIUtil.set_active(self._trans_recipe_bg, is_recipe)
+      if is_recipe and not_null(self._state_group_quality) then
+        self._state_group_quality:SetState(item_module:get_item_quality_by_id(reward_config_id))
+      end
     end
   end
 end
 
 function M:_get_name()
-  if #self._letter_data.Rewards < 0 then
+  if #self._letter_data.Rewards <= 0 then
     return ""
   end
   local reward_config_id = self._letter_data.Rewards[1].ItemConfigId
@@ -132,7 +150,7 @@ function M:_get_name()
 end
 
 function M:_get_type_name()
-  if #self._letter_data.Rewards < 0 then
+  if #self._letter_data.Rewards <= 0 then
     return ""
   end
   local reward_config_id = self._letter_data.Rewards[1].ItemConfigId

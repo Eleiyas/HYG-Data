@@ -3,6 +3,12 @@ local base = G.UIWindow
 local livingthing_item_class = "UI/Museum/MuseumLivingthingShowItem"
 local editor_page_class = "UI/Museum/MuseumLivingthingShowEditorPage"
 local arrow_hint_scene_type = scene_ui_manager.SceneType.MuseumArrow
+local editor_not_own_island_text_id = "Gallery_Editor_NotOwnIsland"
+local forbidden_watch_text_id = "Gallery_ForbiddenWatch"
+local camera_rebind_delay = 0.05
+local camera_rebind_interval = 0.1
+local camera_rebind_times = 30
+local camera_rebind_settle_delay = 2
 
 function M:init()
   base.init(self)
@@ -34,7 +40,7 @@ end
 function M:on_enable()
   base.on_enable(self)
   self._is_close = false
-  self._handbook_dic = dic_to_table(CsGalleryModuleUtil.HandbookDic)
+  self._donated_items = dic_to_table(CsGalleryModuleUtil.OwnerDonatedItems)
   self:_build_area_list()
   self:_refresh_area()
   self:_set_ui_hidden(false)
@@ -42,6 +48,7 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+  self:_stop_camera_rebind()
   self:_pop_display_camera()
   self._arrow_token = (self._arrow_token or 0) + 1
   scene_ui_manager:close_scene(arrow_hint_scene_type)
@@ -76,7 +83,11 @@ function M:_add_btn_listener()
   end)
   if not_null(self._btn_editor) then
     self:bind_callback(self._btn_editor, function()
-      UIManagerInstance:open(editor_page_class, self._interact_id)
+      if CsGameplayUtilitiesWorldUtil.IsSelfWorld() then
+        UIManagerInstance:open(editor_page_class, self._interact_id)
+      else
+        UIUtil.show_tips(UIUtil.get_text_by_id(editor_not_own_island_text_id))
+      end
     end)
   end
 end
@@ -110,6 +121,7 @@ function M:_pop_display_camera()
   end
   CsGameplayUtilitiesCameraUtil.PopState("GalleryDisplay")
   self._is_display_camera_pushed = false
+  self._locked_creature_guid = nil
 end
 
 function M:_build_area_list()
@@ -142,7 +154,15 @@ function M:_is_area_in_scene(interact_id)
   if interact_id == self._interact_id then
     return true
   end
-  return not is_null(CsGalleryModuleUtil.CreatureTanks[interact_id])
+  return not is_null(self:_get_tank(interact_id))
+end
+
+function M:_get_tank(interact_id)
+  local ok, tank = CsGalleryModuleUtil.CreatureTanks:TryGetValue(interact_id)
+  if not ok then
+    return nil
+  end
+  return tank
 end
 
 function M:_switch_area(offset)
@@ -220,8 +240,8 @@ function M:_compare_exhibits(id_a, id_b)
   if rank_a ~= rank_b then
     return rank_a > rank_b
   end
-  local time_a = self._handbook_dic[id_a] and self._handbook_dic[id_a].Time or 0
-  local time_b = self._handbook_dic[id_b] and self._handbook_dic[id_b].Time or 0
+  local time_a = self._donated_items[id_a] and self._donated_items[id_a].timestamp or 0
+  local time_b = self._donated_items[id_b] and self._donated_items[id_b].timestamp or 0
   return time_a > time_b
 end
 
@@ -242,6 +262,8 @@ function M:_refresh_exhibit_list()
       config_id = config_id,
       item_cfg = self._item_cfgs[config_id],
       star_level = self:_get_star_level(config_id),
+      is_variant = self:_is_variant(config_id),
+      is_last = i == #self._sorted_exhibits,
       on_click = function(clicked_id, is_select)
         self:_on_item_click(clicked_id, is_select)
       end
@@ -251,6 +273,7 @@ function M:_refresh_exhibit_list()
     UIUtil.set_active(self._items[i].trans, false)
   end
   LayoutRebuilder.ForceRebuildLayoutImmediate(self._trans_parent)
+  self._ui_state_group_empty:SetState(#self._sorted_exhibits > 0 and 1 or 0)
 end
 
 function M:_get_or_create_item(index)
@@ -266,15 +289,23 @@ function M:_get_or_create_item(index)
 end
 
 function M:_get_star_level(config_id)
-  local entity_handbook = self._handbook_dic[config_id]
-  return entity_handbook and entity_handbook.StarLevel or 0
+  return CsGalleryModuleUtil.GetDonatedStarLevel(config_id)
+end
+
+function M:_is_variant(config_id)
+  local donated_item = self._donated_items[config_id]
+  return donated_item ~= nil and 0 < (donated_item.colorVariantId or 0)
 end
 
 function M:_on_item_click(config_id, is_select)
+  if is_select and self:_is_lizard(config_id) then
+    UIUtil.show_tips(UIUtil.get_text_by_id(forbidden_watch_text_id))
+  end
   self:_set_select(is_select and config_id or nil)
 end
 
 function M:_set_select(config_id)
+  self:_stop_camera_rebind()
   self._selected_config_id = config_id
   for _, item in ipairs(self._items) do
     item:set_select(config_id ~= nil and item:get_config_id() == config_id)
@@ -314,7 +345,7 @@ function M:_get_creature_guid(config_id)
   if config_id == nil or not self._exhibit_info[config_id] then
     return nil
   end
-  local tank = CsGalleryModuleUtil.CreatureTanks[self._interact_id]
+  local tank = self:_get_tank(self._interact_id)
   if is_null(tank) then
     return nil
   end
@@ -329,7 +360,17 @@ function M:_refresh_item_desc(config_id)
   local codex_cfg = ExcelDataUtil.get_value(typeof(BCodexCfg), config_id)
   local desc = not is_null(codex_cfg) and codex_cfg.codexdes or ""
   UIUtil.set_text(self._txt_item_desc, desc)
+  self:_reset_desc_scroll()
   return desc ~= nil and desc ~= ""
+end
+
+function M:_reset_desc_scroll()
+  if is_null(self._scroll_view) then
+    return
+  end
+  LayoutRebuilder.ForceRebuildLayoutImmediate(self._trans_content)
+  self._scroll_view:StopMovement()
+  self._scroll_view.verticalNormalizedPosition = 1
 end
 
 function M:_set_camera_to_exhibit()
@@ -353,30 +394,190 @@ function M:_set_camera_to_exhibit()
 end
 
 function M:_find_interaction_point_transform()
-  local tank = CsGalleryModuleUtil.CreatureTanks[self._interact_id]
+  local tank = self:_get_tank(self._interact_id)
   if tank and tank.GetTransform then
     return tank:GetTransform()
   end
   return nil
 end
 
+function M:_is_lizard(config_id)
+  return config_id ~= nil and CsGameplayTagUtilUtil.ConfigHasTag(config_id, EntityTagTags.Tags.organism_animal_landcreature_insect_terrestrialreptiles_gecko)
+end
+
 function M:_set_camera_to_exhibit_item(config_id)
+  if self:_is_lizard(config_id) then
+    return
+  end
   if not config_id or not self._exhibit_info[config_id] then
     return
   end
-  local tank = CsGalleryModuleUtil.CreatureTanks[self._interact_id]
+  local tank = self:_get_tank(self._interact_id)
   if tank then
     local creature_entity = tank:GetCreatureEntityByConfigId(config_id)
     local cam_point_trans = UIUtil.find_trans(tank.transform, "CameraPoint")
     if not is_null(creature_entity) and not is_null(cam_point_trans) and creature_entity.IsValid then
       CsGameplayUtilitiesCameraUtil.PushGalleryDisplayState(creature_entity, cam_point_trans.rotation)
       self._is_display_camera_pushed = true
+      self._locked_creature_guid = creature_entity.Guid
     end
   end
 end
 
+function M:_schedule_camera_rebind()
+  local config_id = self._selected_config_id
+  if config_id ~= nil and self._camera_rebind_timer ~= nil and self._camera_rebind_config_id == config_id then
+    return
+  end
+  if not (self._is_display_camera_pushed and config_id ~= nil and self._exhibit_info[config_id]) or self:_is_lizard(config_id) then
+    self:_stop_camera_rebind()
+    return
+  end
+  local guid = self:_get_creature_guid(config_id)
+  if guid ~= nil and guid == self._locked_creature_guid then
+    return
+  end
+  self:_stop_camera_rebind()
+  self._camera_rebind_config_id = config_id
+  self._camera_rebind_old_guid = self._locked_creature_guid
+  self._camera_rebind_token = (self._camera_rebind_token or 0) + 1
+  self:_start_camera_rebind_poll()
+end
+
+function M:_start_camera_rebind_poll()
+  self._camera_rebind_settling = false
+  self._camera_rebind_seen_guid = nil
+  local token = self._camera_rebind_token
+  if self._camera_rebind_timer ~= nil then
+    CsTimerManagerUtil.StopTimer(self._camera_rebind_timer)
+    self._camera_rebind_timer = nil
+  end
+  self._camera_rebind_left = camera_rebind_times
+  self._camera_rebind_timer = CsTimerManagerUtil.StartTimer(camera_rebind_delay, function()
+    self:_tick_camera_rebind(token)
+  end, camera_rebind_interval, camera_rebind_times)
+end
+
+function M:_tick_camera_rebind(token)
+  if token ~= self._camera_rebind_token then
+    return
+  end
+  local config_id = self._camera_rebind_config_id
+  if config_id == nil or config_id ~= self._selected_config_id or not self._is_display_camera_pushed then
+    self:_stop_camera_rebind()
+    return
+  end
+  local guid = self:_get_creature_guid(config_id)
+  if guid ~= nil and guid == self._camera_rebind_old_guid then
+    self:_stop_camera_rebind()
+    return
+  end
+  if self._camera_rebind_gone_at == nil then
+    self._camera_rebind_gone_at = Time.time
+  end
+  if guid ~= nil then
+    local remain = camera_rebind_settle_delay - (Time.time - self._camera_rebind_gone_at)
+    if remain <= 0 then
+      self:_finish_camera_rebind(config_id)
+      return
+    end
+    self:_arm_rebind_settle_timer(remain)
+    return
+  end
+  self._camera_rebind_left = (self._camera_rebind_left or 1) - 1
+  if 0 < self._camera_rebind_left then
+    return
+  end
+  self:_stop_camera_rebind()
+  self:_pop_display_camera()
+  self:_refresh_arrow_hint(config_id)
+  self:_set_camera_to_exhibit()
+end
+
+function M:_arm_rebind_settle_timer(wait)
+  self._camera_rebind_settling = true
+  self._camera_rebind_seen_guid = self:_get_creature_guid(self._camera_rebind_config_id)
+  local token = self._camera_rebind_token
+  if self._camera_rebind_timer ~= nil then
+    CsTimerManagerUtil.StopTimer(self._camera_rebind_timer)
+    self._camera_rebind_timer = nil
+  end
+  self._camera_rebind_timer = CsTimerManagerUtil.StartTimer(math.max(0, wait), function()
+    self:_on_rebind_settle_timer(token)
+  end)
+end
+
+function M:_on_rebind_settle_timer(token)
+  if token ~= self._camera_rebind_token then
+    return
+  end
+  local config_id = self._camera_rebind_config_id
+  if config_id == nil or config_id ~= self._selected_config_id or not self._is_display_camera_pushed then
+    self:_stop_camera_rebind()
+    return
+  end
+  local guid = self:_get_creature_guid(config_id)
+  if guid ~= nil and guid == self._camera_rebind_old_guid then
+    self:_stop_camera_rebind()
+    return
+  end
+  if guid == nil then
+    self._camera_rebind_gone_at = nil
+    self:_start_camera_rebind_poll()
+    return
+  end
+  if guid ~= self._camera_rebind_seen_guid then
+    self._camera_rebind_gone_at = Time.time
+  end
+  local remain = camera_rebind_settle_delay - (Time.time - (self._camera_rebind_gone_at or Time.time))
+  if 0 < remain then
+    self:_arm_rebind_settle_timer(remain)
+    return
+  end
+  self:_finish_camera_rebind(config_id)
+end
+
+function M:_finish_camera_rebind(config_id)
+  self:_stop_camera_rebind()
+  self:_pop_display_camera()
+  self:_refresh_arrow_hint(config_id)
+  self:_set_camera_to_exhibit_item(config_id)
+end
+
+function M:_stop_camera_rebind()
+  self._camera_rebind_token = (self._camera_rebind_token or 0) + 1
+  if self._camera_rebind_timer ~= nil then
+    CsTimerManagerUtil.StopTimer(self._camera_rebind_timer)
+    self._camera_rebind_timer = nil
+  end
+  self._camera_rebind_config_id = nil
+  self._camera_rebind_old_guid = nil
+  self._camera_rebind_gone_at = nil
+  self._camera_rebind_left = 0
+  self._camera_rebind_settling = false
+  self._camera_rebind_seen_guid = nil
+end
+
+function M:_refresh_exhibit_info()
+  self._donated_items = dic_to_table(CsGalleryModuleUtil.OwnerDonatedItems)
+  self:_get_exhibit_info()
+  self:_sort_exhibits()
+  self:_set_area_info()
+  self:_refresh_exhibit_list()
+  if self._selected_config_id ~= nil and not self._exhibit_info[self._selected_config_id] then
+    self:_set_select(nil)
+    return
+  end
+  for _, item in ipairs(self._items) do
+    item:set_select(self._selected_config_id ~= nil and item:get_config_id() == self._selected_config_id)
+  end
+  self:_schedule_camera_rebind()
+end
+
 function M:register_events()
   base.register_events(self)
+  self:add_evt_listener(EventID.onExhibitInfoUpdated, pack(self, M._refresh_exhibit_info))
+  self:add_evt_listener(EventID.onMuseumDonateInfoUpdated, pack(self, M._refresh_exhibit_info))
 end
 
 function M:bind_input_action()

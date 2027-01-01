@@ -57,7 +57,8 @@ function M:register_events()
   base.register_events(self)
   self:add_lua_listener(lua_event_module.event_type.change_name_succ, pack(self, M._refresh_avatar_info))
   self:add_lua_listener(lua_event_module.event_type.change_signature_succ, pack(self, M._refresh_avatar_info))
-  self:add_lua_listener(lua_event_module.event_type.on_player_title_change, pack(self, M._refresh_title))
+  self:add_lua_listener(lua_event_module.event_type.main_star_name_changed, pack(self, M._refresh_plant_info))
+  self:add_evt_listener(EventID.LuaOnPlayerTitleChange, pack(self, M._refresh_title))
   self:add_lua_listener(lua_event_module.event_type.on_player_avatar_change, pack(self, M._refresh_avatar_info))
   self:add_evt_listener(EventID.onGenderPreferenceChange, pack(self, M._on_gender_pref_change))
   self:add_evt_listener(EventID.LuaOpenStateNotify, pack(self, M._refresh_planet_diy_entry))
@@ -65,14 +66,22 @@ end
 
 function M:bind_input_action()
   base.bind_input_action(self)
+  self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
 end
 
 function M:_add_ui_listener()
-  self:bind_close_btn(self._btn_close)
+  self:bind_callback(self._btn_close, pack(self, M._on_btn_close_click))
   self:bind_callback(self._btn_build, pack(self, M._on_btn_build_click))
   self:bind_callback(self._btn_edit, pack(self, M._on_btn_edit_click))
   self:bind_callback(self._btn_planet_diy, pack(self, M._on_btn_planet_diy_click))
   self._scroll_drag:SetDragCallback(pack(self, M._on_drag), nil, nil)
+end
+
+function M:_on_btn_close_click()
+  if self._is_play_anim then
+    return
+  end
+  self:close_self()
 end
 
 function M:_on_btn_build_click()
@@ -93,6 +102,9 @@ function M:_on_btn_planet_diy_click()
   end
   local planet_info = star_friend_social_module:get_info_star_info(player_module:get_player_uid())
   if planet_info == nil or not planet_info:IsValid() then
+    return
+  end
+  if not CsFriendPlanetManagerUtil.PlanetATLIsEnterFinished() then
     return
   end
   local editor = CS.miHoYo.HYG.MiniPlanetDIYPlanetFactory.BeginEditOnDisplayPlanet(self.ui_scene_obj, planet_info)
@@ -205,6 +217,10 @@ function M:_on_btn_edit_click()
             CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
             return
           end
+          if SettingComplianceUtil.IsOverseasMinor() then
+            UIUtil.show_tips_by_text_id("WeiChengNianHeGui_NiCheng_1")
+            return
+          end
           UIManagerInstance:open("UI/Social/AvatarInfoEditDialog", {show_mode = 0})
         end
       },
@@ -230,6 +246,16 @@ function M:_on_btn_edit_click()
       }
     }
   }
+  if OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateMainlandRename) then
+    table.insert(menus_data.menus, {
+      desc = UIUtil.get_text_by_id("ChangeStarNameDialog_txt_title_1"),
+      valid = true,
+      close = true,
+      call_back_action = function()
+        UIManagerInstance:open("UI/MainStarName/ChangeStarNameDialog")
+      end
+    })
+  end
   UIManagerInstance:open("UI/Social/CommonMenuDialog", menus_data)
 end
 
@@ -242,6 +268,23 @@ function M:_refresh_view()
   self:_refresh_title()
   self:_refresh_plant_info()
   self:_refresh_planet_diy_entry()
+  self:_refresh_lucky_bag_up_icon()
+end
+
+function M:_refresh_lucky_bag_up_icon()
+  local unlocked = spring_festival_gate_module:is_drop_rate_up_activity_unlocked() and spring_festival_gate_module:is_tracker_8010_pass()
+  if not unlocked then
+    UIUtil.set_active(self._trans_icon, false)
+    return
+  end
+  UIUtil.set_active(self._trans_icon, true)
+  local item_id = tonumber(CsSpringFestivalModuleUtil.DailyUpLuckyBagId) or 0
+  local has_data = 0 < item_id
+  self._ui_state_online:SetState(has_data and 1 or 0)
+  if not has_data or is_null(self._img_icon) then
+    return
+  end
+  UIUtil.set_image(self._img_icon, item_module:get_item_icon(item_id), self:get_load_proxy())
 end
 
 function M:_refresh_planet_diy_entry()

@@ -1,6 +1,12 @@
 local M = G.Class("MemoPage", G.UIWindow)
 local base = G.UIWindow
 local category_btn_class_name = "UI/Memo/MemoCategoryBtnItem"
+local node_style = {
+  grouping = 0,
+  bottom = 1,
+  top = 2
+}
+local move_to_item_offset = 55
 
 function M:init()
   base.init(self)
@@ -12,19 +18,24 @@ function M:init()
   self._tbl_category_scroll_pos = nil
   self._category_scroll_tab = memo_module.tab_type.none
   self._curve_scroll_content = nil
-  self._group_items = nil
-  self._top_group_item = nil
-  self._bottom_group_item = nil
-  self._item_parent_size = nil
-  self._select_node_item = nil
+  self._scroller_groups = nil
+  self._init_node_count = 0
+  self._middle_node_start = 0
+  self._tbl_group_cls = nil
+  self._tbl_group_instance_id = nil
+  self._top_node_items = nil
+  self._middle_node_items = nil
+  self._bottom_node_items = nil
+  self._group_scroll_rect = nil
   self._select_node_data = nil
   self._lst_condition_items = nil
   self._lst_award_items = nil
-  self._trans_scroll_view_grouping_height = 0
   self._top_node_item = nil
   self._award_datas = nil
   self._countdown = 0
   self._last_countdown = 0
+  self._next_expire_time = 0
+  self._expire_watch_node = nil
   self._lock_state = tracking_module.tracking_lock_state.none
   self._tbl_memo_data = nil
   self._select_category_ids = nil
@@ -36,9 +47,12 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self._tbl_group_cls = {}
+  self._tbl_group_instance_id = {}
+  self._top_node_items = {}
+  self._middle_node_items = {}
+  self._bottom_node_items = {}
   self:_add_ui_listener()
-  self._item_parent_size = Vector2(self._trans_item_parent.rect.width, 0)
-  self._trans_scroll_view_grouping_height = self._trans_scroll_view_grouping.rect.height
   self:set_ui_culling(self.rect_trans, 2)
 end
 
@@ -56,10 +70,62 @@ function M:update(deltaTime)
       self:_refresh_txt_countdown()
     end
   end
+  self:_check_node_expired()
+end
+
+function M:_check_node_expired()
+  if self._next_expire_time <= 0 or TimeUtil.ServerUtcTimeSeconds < self._next_expire_time then
+    return
+  end
+  local expired_node = self._expire_watch_node
+  self._next_expire_time = 0
+  self._expire_watch_node = nil
+  if expired_node == nil then
+    return
+  end
+  local is_select = memo_module:check_node_is_select(expired_node.tab_type, expired_node.category_id, expired_node.group_id, expired_node.index)
+  self:_show_node_expired_tips(is_select, expired_node.is_tracking)
+end
+
+function M:_refresh_expire_watch()
+  self._next_expire_time = 0
+  self._expire_watch_node = nil
+  local now = TimeUtil.ServerUtcTimeSeconds
+  for _, group in ipairs(self._scroller_groups or {}) do
+    for _, node in ipairs(group.data.nodes) do
+      if now < node.end_time and (self._next_expire_time <= 0 or node.end_time < self._next_expire_time) then
+        self._next_expire_time = node.end_time
+        self._expire_watch_node = node
+      end
+    end
+  end
+end
+
+function M:_show_node_expired_tips(is_select, is_tracking)
+  local popup = UIUtil.get_confirm_popup()
+  popup:set_style(ConfirmPopupStyle.ForcedPopup)
+  popup:set_texts(UIUtil.get_text_by_id("Memo_Time_ExpiredTips"), UIUtil.get_text_by_id("Ok_Btn"), nil, UIUtil.get_text_by_id("Memo_Time_ExpiredTitle"))
+  popup:set_callbacks(function()
+    self._select_category_data = memo_module:get_memo_category_data(self._cur_show_tab, memo_module:get_tab_select_category_id(self._cur_show_tab))
+    self._tbl_memo_data[self._cur_show_tab].tbl_data[memo_module:get_tab_select_category_id(self._cur_show_tab)] = self._select_category_data
+    if is_select then
+      local is_set = self:_refresh_def_select_node(self._select_category_data.top_grouping)
+      if not is_set then
+        is_set = self:_refresh_def_select_node(self._select_category_data.middle_groupings[1])
+        if not is_set then
+          self:_refresh_def_select_node(self._select_category_data.bottom_grouping)
+        end
+      end
+    end
+    self:_change_tab()
+  end)
+  popup:show()
 end
 
 function M:on_disable()
   base.on_disable(self)
+  self._next_expire_time = 0
+  self._expire_watch_node = nil
   self._tbl_tab_pos = {}
   self._tbl_category_scroll_pos = {}
   self._category_scroll_tab = memo_module.tab_type.none
@@ -67,6 +133,15 @@ end
 
 function M:on_destroy()
   self._curve_scroller:Close()
+  if not_null(self._scroll_group_list) then
+    self._scroll_group_list:Close()
+  end
+  self._tbl_group_cls = nil
+  self._tbl_group_instance_id = nil
+  self._top_node_items = nil
+  self._middle_node_items = nil
+  self._bottom_node_items = nil
+  self._group_scroll_rect = nil
   base.on_destroy(self)
 end
 
@@ -74,7 +149,10 @@ function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.LuaTrackingChange, function()
     self:_refresh_track_btn_state()
-    self._select_node_item:refresh_tracking_ui(true)
+    self._scroll_group_list:RebindAllVisibleItems()
+    if is_null(self._select_node_data) then
+      return
+    end
     local is_tracking = tracking_module:is_tracking_by_track_type(tracking_module.track_type.memo, self._select_node_data.source_type, self._select_node_data.source_id)
     if is_tracking then
       self:close_self()
@@ -87,39 +165,15 @@ function M:register_events()
       self:close_self()
     end
   end)
-  self:add_lua_listener(lua_event_module.event_type.memo_page_group_item_parent_rebuild, function(add_height)
-    LayoutRebuilder.ForceRebuildLayoutImmediate(self._trans_item_parent)
-  end)
   self:add_lua_listener(lua_event_module.event_type.memo_page_node_item_click, function(new_item, node_data)
-    if not is_null(self._select_node_item) then
-      self._select_node_item:refresh_select()
-    end
-    self._select_node_item = new_item
     self._select_node_data = node_data
-    self._select_node_item:refresh_select()
+    self._scroll_group_list:RebindAllVisibleItems()
     self:_refresh_node_info_ui()
     self:_refresh_select_group_ui()
     self:_refresh_track_btn_state()
   end)
   self:add_lua_listener(lua_event_module.event_type.show_memo_node_expired_tips, function(is_select, is_tracking)
-    local popup = UIUtil.get_confirm_popup()
-    popup:set_style(ConfirmPopupStyle.ForcedPopup)
-    popup:set_texts(UIUtil.get_text_by_id("Memo_Time_ExpiredTips"), UIUtil.get_text_by_id("Ok_Btn"), nil, UIUtil.get_text_by_id("Memo_Time_ExpiredTitle"))
-    popup:set_callbacks(function()
-      self._select_category_data = memo_module:get_memo_category_data(self._cur_show_tab, memo_module:get_tab_select_category_id(self._cur_show_tab))
-      self._tbl_memo_data[self._cur_show_tab].tbl_data[memo_module:get_tab_select_category_id(self._cur_show_tab)] = self._select_category_data
-      if is_select then
-        local is_set = self:_refresh_def_select_node(self._select_category_data.top_grouping)
-        if not is_set then
-          is_set = self:_refresh_def_select_node(self._select_category_data.middle_groupings[1])
-          if not is_set then
-            self:_refresh_def_select_node(self._select_category_data.bottom_grouping)
-          end
-        end
-      end
-      self:_change_tab()
-    end)
-    popup:show()
+    self:_show_node_expired_tips(is_select, is_tracking)
   end)
   self:add_lua_listener(lua_event_module.event_type.on_theme_season_expired_task, function()
     self:_try_show_season_expired_dialog()
@@ -146,8 +200,18 @@ function M:_add_ui_listener()
   self:bind_callback(self._tog_npc, pack(self, M._on_tog_npc_click))
   self:bind_callback(self._btn_open_map, pack(self, M._on_btn_open_map_click))
   self:bind_callback(self._btn_track, pack(self, M._on_btn_track_click))
-  self:bind_callback(self._scroll_view_grouping, pack(self, M._on_scroll_view_grouping_value_change))
   self:bind_callback(self._btn_feature, pack(self, M._on_btn_feature_click))
+  local group_scroll_rect = self:_get_group_scroll_rect()
+  if not_null(group_scroll_rect) then
+    group_scroll_rect.onValueChanged:AddListener(pack(self, M._on_scroll_view_grouping_value_change))
+  end
+end
+
+function M:_get_group_scroll_rect()
+  if is_null(self._group_scroll_rect) and not_null(self._scroll_group_list) then
+    self._group_scroll_rect = self._scroll_group_list:GetComponent(typeof(ScrollRect))
+  end
+  return self._group_scroll_rect
 end
 
 function M:on_before_close()
@@ -218,7 +282,11 @@ function M:_handle_track_click()
     if not is_tracking and self._lock_state == tracking_module.tracking_lock_state.freeze then
       local can_track_when_frozen = not_null(self._select_node_data.tracking_data) and not_null(self._select_node_data.tracking_data.data) and self._select_node_data.tracking_data.data:CanTrackWhenFrozen()
       if not can_track_when_frozen then
-        UIUtil.show_tips(UIUtil.get_text_by_id("Memo_LockConditionTips"))
+        if string.is_valid(self._select_node_data.freeze_detail_title) then
+          UIUtil.show_tips(self._select_node_data.freeze_detail_title)
+        else
+          UIUtil.show_tips(UIUtil.get_text_by_id("Memo_LockConditionTips"))
+        end
         return
       end
     end
@@ -311,7 +379,7 @@ function M:_change_tab()
 end
 
 function M:_change_category()
-  self._scroll_view_grouping:StopMovement()
+  self._scroll_group_list:StopMovement()
   self:_refresh_select_groups()
   local is_empty = #self._select_category_data.middle_groupings <= 0 and self._select_category_data.top_grouping == nil and (self._select_category_data.bottom_grouping == nil or 0 >= #self._select_category_data.bottom_grouping.nodes)
   UIUtil.set_active(self._trans_left_ui, not is_empty)
@@ -319,15 +387,20 @@ function M:_change_category()
   UIUtil.set_active(self._trans_empty, is_empty)
   if is_empty then
     UIUtil.set_text_by_id(self._txt_empty_title, "MemoPage_Title_9")
+    self._next_expire_time = 0
+    self._expire_watch_node = nil
     return
   end
   self:_refresh_title()
-  self:_refresh_top_group_ui()
-  self:_refresh_middle_group_ui()
-  self:_refresh_bottom_group_ui()
+  self:_refresh_group_list()
+  self:_refresh_expire_watch()
+  self:_sync_select_node_from_info()
+  self:_restore_tab_pos()
+  self._scroll_group_list:RebindAllVisibleItems()
+  self:_refresh_node_info_ui()
+  self:_refresh_select_group_ui()
+  self:_refresh_track_btn_state()
   self:_refresh_arrow_show_state()
-  LayoutRebuilder.ForceRebuildLayoutImmediate(self._trans_item_parent)
-  self._trans_item_parent:SetAnchoredPosY(self:_get_tab_pos())
 end
 
 function M:_refresh_select_groups()
@@ -405,7 +478,20 @@ function M:_save_tab_pos(save_tab, category_id)
   if self._tbl_tab_pos[save_tab] == nil then
     self._tbl_tab_pos[save_tab] = {}
   end
-  self._tbl_tab_pos[save_tab][category_id] = self._trans_item_parent:GetAnchoredPosY()
+  local scroll_rect = self:_get_group_scroll_rect()
+  if is_null(scroll_rect) or is_null(scroll_rect.content) then
+    return
+  end
+  self._tbl_tab_pos[save_tab][category_id] = scroll_rect.content:GetAnchoredPosY()
+end
+
+function M:_restore_tab_pos()
+  local scroll_rect = self:_get_group_scroll_rect()
+  if is_null(scroll_rect) or is_null(scroll_rect.content) then
+    return
+  end
+  scroll_rect.content:SetAnchoredPosY(self:_get_tab_pos())
+  self._scroll_group_list:Refresh()
 end
 
 function M:_set_tracking_node(grouping)
@@ -460,72 +546,214 @@ function M:_refresh_title()
   end
 end
 
-function M:_refresh_top_group_ui()
-  local is_hide = is_null(self._select_category_data.top_grouping)
-  UIUtil.set_active(self._trans_top_group_ui_parent, not is_hide)
-  if is_hide then
+function M:_refresh_group_list()
+  local top_grouping = self._select_category_data.top_grouping
+  local middle_groupings = self._select_category_data.middle_groupings or {}
+  local bottom_grouping = self._select_category_data.bottom_grouping
+  self._scroller_groups = {}
+  self._middle_node_start = not_null(top_grouping) and 1 or 0
+  local node_count = self._middle_node_start + #middle_groupings + (not_null(bottom_grouping) and 1 or 0)
+  UIUtil.set_active(self._scroll_group_list, 0 < node_count)
+  if node_count <= 0 then
     return
   end
-  if is_null(self._top_group_item) then
-    local trans = self._trans_top_group_ui_parent:AddChildFromPrefab(self._empty_memo_grouping_item)
-    self._top_group_item = self:add_panel(memo_module.empty_grouping_item_cls_name, trans)
-  end
-  self._top_group_item:refresh(self._select_category_data.top_grouping)
-end
-
-function M:_refresh_middle_group_ui()
-  if self._group_items == nil then
-    self._group_items = {}
-  end
-  local grouping_num = #self._select_category_data.middle_groupings or {}
-  local is_hide = grouping_num <= 0
-  UIUtil.set_active(self._trans_middle_group_ui_parent, not is_hide)
-  if is_hide then
-    return
-  end
-  local max_num = math.max(grouping_num, #self._group_items)
-  for i = 1, max_num do
-    local cls = self._group_items[i]
-    local group_data = self._select_category_data.middle_groupings[i]
-    if cls == nil then
-      cls = self:_init_middle_group_item(group_data)
-      self._group_items[i] = cls
+  self._scroll_group_list:SetNodeCount(node_count)
+  if not_null(top_grouping) then
+    table.insert(self._scroller_groups, {
+      data = top_grouping,
+      style = node_style.top
+    })
+    if 0 < self._init_node_count then
+      self._scroll_group_list:Reload(0, node_style.top, #top_grouping.nodes, pack(self, M._refresh_top_node_item), pack(self, M._top_node_item))
+    else
+      self._scroll_group_list:Init(0, node_style.top, #top_grouping.nodes, pack(self, M._refresh_top_node_item), pack(self, M._top_node_item))
     end
-    cls:refresh(group_data)
+    self._scroll_group_list:ExpandNode(0, 0)
   end
+  for i, grouping in ipairs(middle_groupings) do
+    local node_index = self._middle_node_start + i - 1
+    table.insert(self._scroller_groups, {
+      data = grouping,
+      style = node_style.grouping
+    })
+    if node_index < self._init_node_count then
+      self._scroll_group_list:Reload(node_index, node_style.grouping, #grouping.nodes, pack(self, M._refresh_middle_node_item), pack(self, M._middle_node_item))
+    else
+      self._scroll_group_list:Init(node_index, node_style.grouping, #grouping.nodes, pack(self, M._refresh_middle_node_item), pack(self, M._middle_node_item))
+    end
+    if grouping.is_open then
+      self._scroll_group_list:ExpandNode(node_index, 0)
+    else
+      self._scroll_group_list:CollapseNode(node_index, 0)
+    end
+  end
+  if not_null(bottom_grouping) then
+    local node_index = node_count - 1
+    table.insert(self._scroller_groups, {
+      data = bottom_grouping,
+      style = node_style.bottom
+    })
+    if node_index < self._init_node_count then
+      self._scroll_group_list:Reload(node_index, node_style.bottom, #bottom_grouping.nodes, pack(self, M._refresh_bottom_node_item), pack(self, M._bottom_node_item))
+    else
+      self._scroll_group_list:Init(node_index, node_style.bottom, #bottom_grouping.nodes, pack(self, M._refresh_bottom_node_item), pack(self, M._bottom_node_item))
+    end
+    self._scroll_group_list:ExpandNode(node_index, 0)
+  end
+  self._init_node_count = math.max(self._init_node_count, node_count)
+  self._scroll_group_list:Refresh()
 end
 
-function M:_refresh_bottom_group_ui()
-  local is_hide = is_null(self._select_category_data.bottom_grouping)
-  UIUtil.set_active(self._trans_bottom_group_ui_parent, not is_hide)
-  if is_hide then
+function M:_top_node_item(node, node_index)
+  if is_null(self._select_category_data.top_grouping) then
     return
   end
-  if is_null(self._bottom_group_item) then
-    local trans = self._trans_bottom_group_ui_parent:AddChildFromPrefab(self._empty_memo_grouping_item)
-    self._bottom_group_item = self:add_panel(memo_module.empty_grouping_item_cls_name, trans)
+  local instance_id = node:GetInstanceID()
+  local cls = self._tbl_group_cls[instance_id]
+  self._tbl_group_instance_id[node_index] = instance_id
+  if cls == nil then
+    cls = self:add_panel(memo_module.empty_grouping_item_cls_name, node)
+    self._tbl_group_cls[instance_id] = cls
   end
-  self._bottom_group_item:refresh(self._select_category_data.bottom_grouping)
+  cls:refresh(self._select_category_data.top_grouping)
 end
 
-function M:_init_middle_group_item()
-  local trans = self._trans_middle_group_ui_parent:AddChildFromPrefab(self._trans_memo_grouping_item)
-  return self:add_panel(memo_module.grouping_item_cls_name, trans)
+function M:_refresh_top_node_item(trans, node_index, index)
+  if is_null(self._select_category_data.top_grouping) then
+    return
+  end
+  local instance_id = trans:GetInstanceID()
+  local cls = self._top_node_items[instance_id]
+  if cls == nil then
+    cls = self:add_panel(memo_module.top_node_item_cls_name, trans)
+    self._top_node_items[instance_id] = cls
+  end
+  cls:refresh(self._select_category_data.top_grouping.nodes[index + 1])
+end
+
+function M:_middle_node_item(node, node_index)
+  local i = node_index - self._middle_node_start + 1
+  local group_data = self._select_category_data.middle_groupings[i]
+  if group_data == nil then
+    return
+  end
+  local instance_id = node:GetInstanceID()
+  local cls = self._tbl_group_cls[instance_id]
+  self._tbl_group_instance_id[node_index] = instance_id
+  if cls == nil then
+    cls = self:add_panel(memo_module.grouping_item_cls_name, node)
+    self._tbl_group_cls[instance_id] = cls
+  end
+  cls:refresh(group_data, self._scroll_group_list, node_index)
+  if not_null(self._select_node_data) then
+    cls:refresh_select_ui(self._select_node_data.group_id)
+  end
+end
+
+function M:_refresh_middle_node_item(trans, node_index, index)
+  local group_data = self._select_category_data.middle_groupings[node_index - self._middle_node_start + 1]
+  if group_data == nil then
+    return
+  end
+  local instance_id = trans:GetInstanceID()
+  local cls = self._middle_node_items[instance_id]
+  if cls == nil then
+    cls = self:add_panel(memo_module.node_item_cls_name, trans)
+    self._middle_node_items[instance_id] = cls
+  end
+  cls:refresh(group_data.nodes[index + 1])
+end
+
+function M:_bottom_node_item(node, node_index)
+  if is_null(self._select_category_data.bottom_grouping) then
+    return
+  end
+  local instance_id = node:GetInstanceID()
+  local cls = self._tbl_group_cls[instance_id]
+  self._tbl_group_instance_id[node_index] = instance_id
+  if cls == nil then
+    cls = self:add_panel(memo_module.empty_grouping_item_cls_name, node)
+    self._tbl_group_cls[instance_id] = cls
+  end
+  cls:refresh(self._select_category_data.bottom_grouping)
+end
+
+function M:_refresh_bottom_node_item(trans, node_index, index)
+  if is_null(self._select_category_data.bottom_grouping) then
+    return
+  end
+  local instance_id = trans:GetInstanceID()
+  local cls = self._bottom_node_items[instance_id]
+  if cls == nil then
+    cls = self:add_panel(memo_module.node_item_cls_name, trans)
+    self._bottom_node_items[instance_id] = cls
+  end
+  cls:refresh(self._select_category_data.bottom_grouping.nodes[index + 1])
+end
+
+function M:_sync_select_node_from_info()
+  self._select_node_data = nil
+  local select_info = memo_module:get_tab_select_info(self._cur_show_tab, memo_module:get_tab_select_category_id(self._cur_show_tab))
+  if table.is_null(select_info) then
+    return
+  end
+  for _, group in ipairs(self._scroller_groups or {}) do
+    if group.data.group_id == select_info.group_id then
+      for _, node in ipairs(group.data.nodes) do
+        if node.index == select_info.node_index then
+          self._select_node_data = node
+          return
+        end
+      end
+    end
+  end
+end
+
+function M:_find_select_node_index()
+  if is_null(self._select_node_data) then
+    return -1, -1
+  end
+  for index, group in ipairs(self._scroller_groups or {}) do
+    if group.data.group_id == self._select_node_data.group_id then
+      for i, node in ipairs(group.data.nodes) do
+        if node.index == self._select_node_data.index then
+          return index - 1, i - 1
+        end
+      end
+    end
+  end
+  return -1, -1
 end
 
 function M:_refresh_arrow_show_state()
-  local pos_y = self._trans_item_parent:GetAnchoredPosY()
+  local scroll_rect = self:_get_group_scroll_rect()
+  if is_null(scroll_rect) or is_null(scroll_rect.content) then
+    return
+  end
+  local pos_y = scroll_rect.content:GetAnchoredPosY()
+  local view_height = not_null(scroll_rect.viewport) and scroll_rect.viewport.rect.height or 0
   UIUtil.set_active(self._obj_arrow_top, 55 <= pos_y)
-  UIUtil.set_active(self._obj_arrow_bottom, pos_y < self._trans_item_parent:GetSizeDeltaY() - self._trans_scroll_view_grouping_height - 55)
+  UIUtil.set_active(self._obj_arrow_bottom, pos_y < scroll_rect.content.rect.height - view_height - 55)
 end
 
 function M:_refresh_select_group_ui()
-  if is_null(self._group_items) then
+  if is_null(self._select_node_data) then
     return
   end
-  for _, cls in pairs(self._group_items) do
-    cls:refresh_select_ui(self._select_node_data.group_id)
+  for i = 1, #(self._select_category_data.middle_groupings or {}) do
+    local cls = self:_get_group_cls_by_index(self._middle_node_start + i - 1)
+    if cls ~= nil then
+      cls:refresh_select_ui(self._select_node_data.group_id)
+    end
   end
+end
+
+function M:_get_group_cls_by_index(node_index)
+  local instance_id = self._tbl_group_instance_id[node_index]
+  if is_null(instance_id) then
+    return nil
+  end
+  return self._tbl_group_cls[instance_id]
 end
 
 function M:_refresh_tog_red()
@@ -545,32 +773,23 @@ function M:_refresh_tog_npc_show_state()
 end
 
 function M:_navigate_to_select_ui()
-  if is_null(self._select_node_item) or is_null(self._select_node_data) then
+  if is_null(self._select_node_data) or is_null(self._scroll_group_list) then
     return
   end
-  local group_y = 0
-  local group_cls
-  for _, cls in pairs(self._group_items or {}) do
-    if cls:is_select(self._select_node_data.group_id) then
-      self._rect_navigate:SetPosition(cls:get_pos())
-      group_y = self._rect_navigate:GetAnchoredPosY()
-      group_cls = cls
-      break
-    end
+  local node_index, item_index = self:_find_select_node_index()
+  if node_index < 0 then
+    return
   end
-  self._rect_navigate:SetPosition(self._select_node_item:get_pos())
-  local node_y = self._rect_navigate:GetAnchoredPosY()
-  local move_y = 0
-  if group_y ~= 0 then
-    local group_height = group_cls:get_height()
-    if group_height <= self._trans_scroll_view_grouping_height or group_height - (node_y - group_y) <= self._trans_scroll_view_grouping_height then
-      move_y = -(group_y + group_height)
-    end
+  local scroll_rect = self:_get_group_scroll_rect()
+  local view_height = not_null(scroll_rect) and not_null(scroll_rect.viewport) and scroll_rect.viewport.rect.height or 0
+  local group_cls = self:_get_group_cls_by_index(node_index)
+  local group_height = not_null(group_cls) and group_cls.rect_trans.rect.height or 0
+  if item_index == 0 or view_height >= group_height + move_to_item_offset then
+    self._scroll_group_list:MoveToNode(node_index, -move_to_item_offset)
+  else
+    self._scroll_group_list:MoveToItem(node_index, item_index)
   end
-  if move_y == 0 then
-    move_y = -(node_y + self._select_node_item:get_height())
-  end
-  self._trans_item_parent:SetAnchoredPosY(math.min(move_y, self._trans_item_parent:GetHeight()))
+  self:_refresh_arrow_show_state()
 end
 
 function M:_reset_category_btn()
@@ -711,7 +930,7 @@ function M:_refresh_back_tips_special()
 end
 
 function M:_refresh_node_condition_ui()
-  local tracking_tree = self._select_node_data.tracking_tree
+  local tracking_tree = not_null(self._select_node_data) and self._select_node_data.tracking_tree or nil
   if tracking_tree == nil or tracking_tree.node_infos == nil or #tracking_tree.node_infos <= 0 then
     UIUtil.set_active(self._trans_condition, false)
     return
@@ -732,12 +951,6 @@ function M:_refresh_node_condition_ui()
     local is_freeze = not_null(self._select_node_data.tracking_data.data) and self._select_node_data.tracking_data.data:IsFreeze()
     cls:refresh(info, not tracking_tree.is_and and i < #tracking_tree.node_infos, is_freeze)
   end
-  self:_refresh_scroll_view_node()
-end
-
-function M:_refresh_scroll_view_node()
-  LayoutRebuilder.ForceRebuildLayoutImmediate(self._trans_node_content)
-  self._scroll_view_node.vertical = self._trans_node_content:GetHeight() > self._trans_scroll_view_node_node:GetHeight()
 end
 
 function M:_refresh_scene_ui()
@@ -777,7 +990,7 @@ end
 
 function M:_refresh_txt_countdown()
   self._last_countdown = self._countdown
-  local day, hour, min = LuaTimeUtil.split_time(math.floor(self._countdown))
+  local day, hour, min = LuaTimeUtil.split_time(math.max(0, math.floor(self._countdown)))
   local str = ""
   if 0 < day then
     str = string.format(UIUtil.get_text_by_id("Memo_Time_day"), day)

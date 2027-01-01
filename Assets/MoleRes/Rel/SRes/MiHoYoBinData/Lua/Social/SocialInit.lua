@@ -29,7 +29,7 @@ function social_module:close()
 end
 
 function social_module:clear_on_disconnect()
-  social_module:_init_data()
+  self:_clear_transient_data()
 end
 
 return social_module or {}

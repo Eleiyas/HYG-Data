@@ -158,6 +158,9 @@ end
 
 function M:_refresh_mission_desc(ctx)
   local des = npc_favour_module:get_favor_head_lock_str(ctx.npc_id, ctx.fav_lv)
+  if theme_season_module:is_npc_awaiting_season_rerun(ctx.npc_id) then
+    des = UIUtil.get_text_by_id("ThemeSeason_UI_082")
+  end
   UIUtil.set_text(self._txt_desc, des)
   UIUtil.set_text_by_id(self._txt_desc_not_check_in, "TalkNpcFavorLockHouse")
 end

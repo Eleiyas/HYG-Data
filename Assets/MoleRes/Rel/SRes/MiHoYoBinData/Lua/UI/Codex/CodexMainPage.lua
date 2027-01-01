@@ -81,6 +81,13 @@ function M:_add_ui_listener()
     self:bind_callback(self._btn_fullscreen, pack(self, M._on_btn_fullscreen))
     UIUtil.set_active(self._btn_fullscreen, false)
   end
+  if not_null(self._btn_season_codex) then
+    self:bind_callback(self._btn_season_codex, pack(self, M._on_btn_season_codex))
+  end
+end
+
+function M:_on_btn_season_codex()
+  theme_season_module:open_season_codex_page()
 end
 
 function M:_on_btn_fullscreen()
@@ -107,6 +114,8 @@ end
 
 function M:_add_lua_evt_listener()
   self:add_lua_listener(lua_event_module.event_type.codex_total_reward_taken, pack(self, M._on_total_reward_taken))
+  self:add_evt_listener(EventID.RefreshPhoneRed, pack(self, M._on_total_score_shown))
+  self:add_lua_listener(lua_event_module.event_type.on_theme_season_data_changed, pack(self, M._refresh_season_codex_btn))
 end
 
 function M:_remove_lua_evt_listener()
@@ -116,10 +125,37 @@ function M:_on_total_reward_taken()
   self:_refresh_score_btn_red_point()
 end
 
+function M:_on_total_score_shown()
+  self:_refresh_score_btn_red_point()
+end
+
 function M:_refresh_page()
   UIUtil.set_text_by_id(self._txt_title, "Codex_Name")
   self:_refresh_score_btn()
   self:_refresh_type_btns()
+  self:_refresh_season_codex_btn()
+end
+
+function M:_refresh_season_codex_btn()
+  if is_null(self._btn_season_codex) then
+    return
+  end
+  local show = theme_season_module:is_season_active()
+  UIUtil.set_active(self._btn_season_codex, show)
+  if not show then
+    return
+  end
+  if not_null(self._txt_option) then
+    local season_name = theme_season_module:get_codex_season_name()
+    if string.is_valid(season_name) then
+      UIUtil.set_text(self._txt_option, season_name)
+    end
+  end
+  local icon_path = theme_season_module:get_season_entry_icon_path()
+  if is_null(self._img_story_icon) or not string.is_valid(icon_path) then
+    return
+  end
+  UIUtil.set_image(self._img_story_icon.transform, icon_path, self:get_load_proxy())
 end
 
 function M:_refresh_score_btn()

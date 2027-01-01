@@ -16,6 +16,7 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+  self:_stop_ftc_node()
 end
 
 function M:register_events()
@@ -62,6 +63,7 @@ function M:refresh(cfg, goods_data)
     UIUtil.set_active(self._obj_double_rebate, false)
     UIUtil.set_active(self._obj_add_part, false)
   end
+  self:_refresh_ftc_node()
 end
 
 function M:_on_buy_click()
@@ -71,16 +73,11 @@ function M:_on_buy_click()
   if not self._cfg or self._cfg:goodsid_is_empty() then
     return
   end
-  local paid_goods_data = self._goods_data
-  local goods_name = self._cfg.goodsname
   CsGameStoreModuleUtil.PayGoods(self._cfg.goodsid, function(ret, msg)
     if ret == 0 then
       Logger.Log("[CurioEmporiumTopUpItem] Pay success, goodsId=" .. self._cfg.goodsid)
     else
       Logger.LogWarning("[CurioEmporiumTopUpItem] Pay failed, ret=" .. tostring(ret) .. " msg=" .. tostring(msg))
-    end
-    if ret == 0 then
-      curio_emporium_module:show_top_up_reward(paid_goods_data, goods_name)
     end
     if is_null(self.game_obj) then
       return
@@ -88,6 +85,35 @@ function M:_on_buy_click()
     local goods_data = CsGameStoreModuleUtil.GetGoods(self._cfg.goodsid)
     self:refresh(self._cfg, goods_data)
   end, self._cfg.goodsname)
+end
+
+function M:_refresh_ftc_node()
+  if is_null(self._ftc_node_controll) then
+    return
+  end
+  local is_us_country = UIUtil.is_us_country()
+  UIUtil.set_active(self._ftc_node_controll, is_us_country)
+  if not is_us_country then
+    return
+  end
+  local is_double = false
+  if not is_null(self._goods_data.virtualCurrency) then
+    local vc = self._goods_data.virtualCurrency
+    is_double = vc.bonusOnceEligible and vc.countBonus > 0
+  end
+  local ftc_currency_descs = {
+    curio_emporium_module:get_ftc_currency_desc(self._cfg, curio_emporium_module.ftc_currency_type.GachaT0, is_double),
+    curio_emporium_module:get_ftc_currency_desc(self._cfg, curio_emporium_module.ftc_currency_type.GachaT1, is_double),
+    curio_emporium_module:get_ftc_currency_desc(self._cfg, curio_emporium_module.ftc_currency_type.Tint, is_double)
+  }
+  self._ftc_node_controll:StartMarquee(ftc_currency_descs)
+end
+
+function M:_stop_ftc_node()
+  if is_null(self._ftc_node_controll) then
+    return
+  end
+  self._ftc_node_controll:StopMarquee()
 end
 
 return M

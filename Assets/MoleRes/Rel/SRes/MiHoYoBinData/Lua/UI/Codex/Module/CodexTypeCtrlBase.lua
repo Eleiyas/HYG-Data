@@ -35,6 +35,16 @@ function M:update_data()
   end
 end
 
+function M:invalidate_counts()
+  self._unlocked_item_count = -1
+  if self._sub_type_ctrls == nil then
+    return
+  end
+  for _, ctrl in pairs(self._sub_type_ctrls) do
+    ctrl:invalidate_counts()
+  end
+end
+
 function M:get_unlocked_item_count()
   if self._sub_type_ctrls == nil then
     return 0
@@ -167,6 +177,28 @@ function M:has_reward_items()
       return true
     end
   end
+  return self:_has_global_tag_num_reward()
+end
+
+function M:_has_global_tag_num_reward()
+  local strategy = codex_module:get_type_view_strategy(self.type)
+  if not strategy or strategy:get_tag_num_reward_type() ~= codex_module.TagNumRewardType.Global then
+    return false
+  end
+  local tag = codex_module:get_main_tag(self.type)
+  if not tag or tag == "" then
+    return false
+  end
+  local cs_list = CsCodexModuleUtil.GetTagNumRewardListByTag(tag)
+  if is_null(cs_list) then
+    return false
+  end
+  for i = 0, cs_list.Count - 1 do
+    local rd = cs_list[i]
+    if rd.IsUnlocked and not rd.IsRewardTaken then
+      return true
+    end
+  end
   return false
 end
 
@@ -194,10 +226,6 @@ function M:sort_data_by_sub_type_sequence(data_list)
     end
   end
   return sorted_data_groups
-end
-
-function M:has_new_items_since_last_time()
-  return not red_point_module:is_recorded_with_id(codex_module.red_point_type_type_tog, self.type) and self:has_new_items()
 end
 
 function M:_init_sub_types()

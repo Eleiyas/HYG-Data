@@ -88,7 +88,10 @@ function M:refresh(data)
     self._state_lastone:SetState(is_last and 1 or 0)
   end
   if not is_null(self._text_num) then
-    UIUtil.set_text(self._text_num, tostring(need_active))
+    UIUtil.set_text(self._text_num, string.format("%d/%d", math.min(current_active, need_active), need_active))
+  end
+  if not is_null(self._text_title) then
+    UIUtil.set_text_by_id(self._text_title, "LanternRiddle_Riddle_stage" .. tostring(stage))
   end
   if not is_null(self._text_name) then
     local item_name = ""

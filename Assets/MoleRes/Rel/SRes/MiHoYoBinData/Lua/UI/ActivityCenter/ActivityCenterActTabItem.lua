@@ -50,8 +50,16 @@ function M:refresh_red_dot()
   self._red_point:ShowRedPoint(rp_type)
 end
 
-function M:set_selected(is_on)
-  self._toggle.isOn = is_on
+function M:set_selected(is_on, notify)
+  if notify then
+    self._toggle.isOn = is_on
+  else
+    self._toggle.isOnValue = is_on
+  end
+end
+
+function M:set_as_last_sibling()
+  self._rect:SetAsLastSibling()
 end
 
 function M:get_activity_id()

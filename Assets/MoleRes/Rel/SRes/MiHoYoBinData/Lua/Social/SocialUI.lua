@@ -45,9 +45,56 @@ end
 
 local star_friend_social_transition_path = "UI/Friend/StarFriendSocialTransitionPage"
 
+function social_module:is_friend_system_blocked()
+  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseFriendSystem)
+end
+
+function social_module:try_block_friend_system_with_tip()
+  if not self:is_friend_system_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
+function social_module:is_friend_request_blocked()
+  return self:is_friend_system_blocked() or CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseFriendRequest)
+end
+
+function social_module:try_block_friend_request_with_tip()
+  if not self:is_friend_request_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
+function social_module:is_bestie_blocked()
+  return self:is_friend_system_blocked() or CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseBestie)
+end
+
+function social_module:try_block_bestie_with_tip()
+  if not self:is_bestie_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
+function social_module:is_bestie_comment_blocked()
+  return self:is_friend_system_blocked() or CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseBestieComment)
+end
+
+function social_module:try_block_bestie_comment_with_tip()
+  if not self:is_bestie_comment_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
 function social_module:open_star_friend_social_page(uid, view_type, sub_view_type)
-  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseFriendSystem) then
-    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  if self:try_block_friend_system_with_tip() then
     return false
   end
   star_friend_social_module:set_cur_friend_uid(uid or 0)

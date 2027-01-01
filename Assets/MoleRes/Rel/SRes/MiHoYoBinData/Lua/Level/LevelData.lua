@@ -55,6 +55,19 @@ function level_module:cur_level_is_main()
   return get_cur_scene_id() == GameSceneCfg.MainLevelId
 end
 
+local NEIGHBOR_HUB_EXTRA_SCENE_ID = 10031
+
+function level_module:is_in_self_main_island_or_indoor()
+  if not CsGameplayUtilitiesWorldUtil.IsSelfWorld() then
+    return false
+  end
+  local scene_id = get_cur_scene_id()
+  if scene_id == GameSceneCfg.MainLevelId or scene_id == GameSceneCfg.PlayerHomeId or scene_id == GameSceneCfg.NeighborHubId or scene_id == NEIGHBOR_HUB_EXTRA_SCENE_ID then
+    return true
+  end
+  return TagUtil.scene_config_has_tag(scene_id, SceneTags.Tags.special_npchome) or TagUtil.scene_config_has_tag(scene_id, SceneTags.Tags.special_omnigallery) or TagUtil.scene_config_has_tag(scene_id, SceneTags.Tags.special_glenngoods)
+end
+
 local COFFEE_RP_SCENE_ID = 10027
 local COFFEE_RP_PRIVATE_SCENE_ID = 10029
 

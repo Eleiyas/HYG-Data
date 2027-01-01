@@ -2,12 +2,20 @@ local M = G.Class("GeLianMarketCropPriceEntryPanel", G.UIPanel)
 local base = G.UIPanel
 local LimitState = {Normal = 0, Limited = 1}
 local PRICE_TEXT_ROLL_DURATION = 2.5
+local trend_arrow_state_map = {
+  [0] = 0,
+  [1] = 1,
+  [2] = 2,
+  [3] = 0,
+  [4] = 1
+}
 
 function M:init()
   base.init(self)
   self._view_data = nil
   self._item_cls = nil
   self._price_txt_color_cache = Color()
+  self._rolling_price = nil
 end
 
 function M:on_create()
@@ -38,9 +46,13 @@ function M:render(view_data, detail_callback)
   local is_limited = view_data.sell_limit <= 0 or view_data.sold_count >= view_data.sell_limit
   self._state_group_limited:SetState(is_limited and LimitState.Limited or LimitState.Normal)
   local trend_state = view_data.trend_state or 2
-  self._state_trend:SetState(trend_state)
-  local delta = math.abs(view_data.display_multiplier - 100) / 100
+  self._state_trend:SetState(trend_arrow_state_map[trend_state] or 2)
+  local delta = (view_data.display_trend_percent or 0) / 100
   local color_key = gelian_market_module.color_util.get_trend_color_key(trend_state, true)
+  if self._rolling_price ~= nil and self._rolling_price ~= view_data.final_price then
+    UIUtil.stop_anim_txt_number_roll(self._txt_price)
+    self._rolling_price = nil
+  end
   local color = ColorUtil.get_color(color_key)
   self:_update_price_txt_color_cache(color)
   self._txt_price.color = self._price_txt_color_cache
@@ -58,7 +70,10 @@ function M:play_price_roll()
   if 1 < to_number then
     from_number = math.random(0, to_number - 1)
   end
-  UIUtil.do_anim_txt_number_roll(self._txt_price, from_number, to_number, PRICE_TEXT_ROLL_DURATION, 0, nil, Ease.OutQuad)
+  self._rolling_price = to_number
+  UIUtil.do_anim_txt_number_roll(self._txt_price, from_number, to_number, PRICE_TEXT_ROLL_DURATION, 0, function()
+    self._rolling_price = nil
+  end, Ease.OutQuad)
 end
 
 function M:_on_btn_icon()

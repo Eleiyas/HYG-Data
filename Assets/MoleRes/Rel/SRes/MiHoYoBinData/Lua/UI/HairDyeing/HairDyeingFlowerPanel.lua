@@ -6,6 +6,7 @@ local coin_item_cls = "UI/HairDyeing/HairDyeingCoinItem"
 local lite_common_bag_cls = "UI/HairDyeing/HairDyeingFlowerBagPanel"
 local flower_detail_panel_cls = "UI/HairDyeing/HairDyeingFlowerDetailPanel"
 local dye_button_cd = 0.5
+local preview_color_column_max = 6
 local flower_selection_state = {
   no_selection = 0,
   has_target_color = 1,
@@ -37,18 +38,13 @@ function M:on_create()
   self._sel_items = {}
   self._preview_color_items = {}
   if not is_null(self._trans_color_item) then
-    local preview_item = self:add_panel(color_item_cls, self._trans_color_item)
-    preview_item:set_active(false)
-    self._preview_color_items[1] = preview_item
+    UIUtil.set_active(self._trans_color_item, false)
   end
   self:bind_callback(self._btn_exchange_dye, pack(self, M._on_btn_exchange))
   self:bind_callback(self._btn_dye_haircut, pack(self, M._on_btn_haircut))
   self:bind_callback(self._btn_start_dyeing, pack(self, M._on_btn_start))
   self:bind_callback(self._btn_back, pack(self, M._on_btn_back))
   self:bind_callback(self._btn_help, pack(self, M._on_btn_help))
-  if not is_null(self._btn_filter) then
-    self:bind_callback(self._btn_filter, pack(self, M._on_btn_filter))
-  end
   self._active_coin_item = self:add_panel(coin_item_cls, self._trans_coin_item)
   self._active_coin_item:refresh(hair_dyeing_module.currency.inspiration_active)
   local detail_panel_trans = self._trans_lite_item_detail_panel or self._trans_lite_item_detail
@@ -95,6 +91,7 @@ function M:register_events()
       self.common_bag_panel:refresh_bag()
     end
     if not self:_remove_insufficient_selected_flowers() then
+      self:_refresh_selected_list()
       self:_refresh_flower_detail(self._detail_item_id)
     end
   end)
@@ -107,10 +104,12 @@ function M:_on_dye_result(rsp)
   if rsp == nil or rsp.Retcode ~= 0 then
     return
   end
+  self:clear_color_preview()
   if self._active_coin_item then
     self._active_coin_item:refresh_num()
   end
   if not self:_remove_insufficient_selected_flowers() then
+    self:_refresh_selected_list()
     self:_refresh_preview_colors()
     self:_refresh_flower_detail(self._detail_item_id)
   end
@@ -135,6 +134,16 @@ end
 
 function M:get_selected_flower_count()
   return #(self._selected_ids or {})
+end
+
+function M:get_selected_flower_count_by_color_tag()
+  local result = {}
+  for _, item_id in ipairs(self._selected_ids or {}) do
+    for _, color_tag in ipairs(hair_dyeing_module:get_flower_filter_color_tags(item_id)) do
+      result[color_tag] = (result[color_tag] or 0) + 1
+    end
+  end
+  return result
 end
 
 function M:is_flower_selected(item_id)
@@ -165,7 +174,7 @@ function M:_remove_insufficient_selected_flowers()
   local retained_flower_ids = {}
   local has_insufficient_flower = false
   for _, item_id in ipairs(self._selected_ids or {}) do
-    if hair_dyeing_module:is_material_enough(item_id, self:_get_flower_cost(item_id)) then
+    if hair_dyeing_module:get_material_num(item_id) > 0 then
       table.insert(retained_flower_ids, item_id)
     else
       has_insufficient_flower = true
@@ -201,6 +210,23 @@ function M:refresh()
   self:apply_region_brightness_pulse()
 end
 
+function M:refresh_after_appearance()
+  if not is_null(self.common_bag_panel) then
+    self.common_bag_panel:refresh_bag()
+    self.common_bag_panel:refresh_color_filter()
+  end
+  self._preview_color_id = nil
+  self:_refresh_selected_list()
+  self:_refresh_preview_colors()
+  self:_refresh_flower_detail(self._detail_item_id)
+  self:_refresh_cost()
+  self:_update_state_group()
+  if self._active_coin_item then
+    self._active_coin_item:refresh_num()
+  end
+  self:apply_region_brightness_pulse()
+end
+
 function M:_setup_bag()
   if is_null(self.common_bag_panel) then
     return
@@ -229,9 +255,18 @@ function M:select_item_by_multi_selected(server_data)
       return false
     end
   end
+  hair_dyeing_module:report_before_dye(hair_dyeing_module.before_dye_action.select_flower)
+  if not hair_dyeing_module:is_material_enough(item_id, self:_get_flower_cost(item_id)) then
+    self:show_not_enough_tip(server_data)
+  end
   if #self._selected_ids >= hair_dyeing_module.max_flower_select then
-    UIUtil.show_tips_by_text_id("HairDyeing_Flower_MaxSelect", hair_dyeing_module.max_flower_select)
-    return false
+    local old_item_id = self._selected_ids[hair_dyeing_module.max_flower_select]
+    self._selected_ids[hair_dyeing_module.max_flower_select] = item_id
+    if not is_null(self.common_bag_panel) and self.common_bag_panel.release_flower_select_stack then
+      self.common_bag_panel:release_flower_select_stack(old_item_id)
+    end
+    self:_on_selection_changed()
+    return true
   end
   table.insert(self._selected_ids, item_id)
   self:_on_selection_changed()
@@ -253,8 +288,12 @@ end
 function M:_on_selection_changed()
   if not is_null(self.common_bag_panel) then
     self.common_bag_panel:refresh_title()
+    if self.common_bag_panel.refresh_color_filter then
+      self.common_bag_panel:refresh_color_filter()
+    end
   end
   self._preview_color_id = nil
+  CsDyeingModuleUtil.RefreshHairDyeTempPlayerColor()
   self:_refresh_selected_list()
   self:_refresh_preview_colors()
   self:_refresh_cost()
@@ -313,27 +352,51 @@ end
 
 function M:_refresh_selected_list()
   self._sel_items = self._sel_items or {}
-  local max_num = math.max(#self._sel_items, #self._selected_ids)
-  for i = 1, max_num do
-    local item_id = self._selected_ids[i]
+  local need = #(self._selected_ids or {})
+  local created_count = 0
+  for i = 1, need do
     local item = self._sel_items[i]
-    if item == nil and item_id then
+    if item == nil then
       local go = self._now_select_list_binder:AddItem(0)
+      if is_null(go) then
+        break
+      end
       item = self:add_panel(sel_flower_item_cls, go)
+      item:set_on_click(pack(self, M._on_selected_flower_click))
       self._sel_items[i] = item
     end
-    if item then
-      if item_id then
-        item:set_active(true)
-        item:refresh({
-          item_id = item_id,
-          num = self:_get_flower_cost(item_id)
-        })
-      else
-        item:set_active(false)
-      end
+    created_count = i
+    item:set_active(true)
+    item:refresh({
+      item_id = self._selected_ids[i],
+      num = self:_get_flower_cost(self._selected_ids[i])
+    })
+  end
+  local max_num = #self._sel_items
+  for i = created_count + 1, max_num do
+    local item = self._sel_items[i]
+    if item ~= nil then
+      item:set_active(false)
     end
   end
+end
+
+function M:_on_selected_flower_click(item_id)
+  if item_id == nil or not self:is_flower_selected(item_id) then
+    return
+  end
+  table.removewhere(self._selected_ids, function(selected_id)
+    return selected_id == item_id
+  end)
+  if not is_null(self.common_bag_panel) then
+    if self.common_bag_panel.release_flower_select_stack then
+      self.common_bag_panel:release_flower_select_stack(item_id)
+    end
+    self.common_bag_panel:refresh_bag()
+  end
+  self:_on_selection_changed()
+  local detail_item_id = self:is_flower_selected(self._detail_item_id) and self._detail_item_id or self._selected_ids[#self._selected_ids]
+  self:_refresh_flower_detail(detail_item_id)
 end
 
 function M:_get_selected_flower_color_cfgs()
@@ -387,8 +450,24 @@ function M:_refresh_preview_colors()
       end
     end
   end
+  self:_sync_preview_color_columns(parent, color_count)
   Canvas.ForceUpdateCanvases()
-  LayoutRebuilder.ForceRebuildLayoutImmediate(parent)
+  local layout_root = parent.parent
+  LayoutRebuilder.ForceRebuildLayoutImmediate(not is_null(layout_root) and layout_root or parent)
+end
+
+function M:_sync_preview_color_columns(parent, color_count)
+  local grid = parent:GetComponent(typeof(CS.UnityEngine.UI.GridLayoutGroup))
+  if is_null(grid) then
+    return
+  end
+  local columns = color_count
+  if columns < 1 then
+    columns = 1
+  elseif columns > preview_color_column_max then
+    columns = preview_color_column_max
+  end
+  grid.constraintCount = columns
 end
 
 function M:_on_preview_color_click(color_id)
@@ -408,7 +487,7 @@ function M:_get_selected_flower_counts()
 end
 
 function M:subtract_select_item_num(server_data, _current_num)
-  self:unselect_item_by_multi_selected(server_data)
+  self:_on_selected_flower_click(_item_id_of(server_data))
   return 0
 end
 
@@ -449,7 +528,7 @@ function M:_update_state_group()
   if not is_null(self._btn_start_dyeing) then
     local is_dyeable = hair_dyeing_module:is_current_style_dyeable()
     local can_start_dyeing = state == flower_selection_state.has_target_color
-    self._btn_start_dyeing.interactable = not self._is_dye_button_cooling_down and (not is_dyeable or can_start_dyeing)
+    self._btn_start_dyeing.interactable = not self._is_dye_button_cooling_down and not hair_dyeing_module:is_dye_request_pending() and (not is_dyeable or can_start_dyeing)
   end
 end
 
@@ -493,6 +572,7 @@ function M:show_not_enough_tip(server_data)
 end
 
 function M:_on_btn_exchange()
+  hair_dyeing_module:report_before_dye(hair_dyeing_module.before_dye_action.click_exchange)
   if not hair_dyeing_module:is_current_style_dyeable() then
     hair_dyeing_module:show_cannot_dye_prompt(self._on_haircut)
     return
@@ -501,6 +581,7 @@ function M:_on_btn_exchange()
 end
 
 function M:_on_btn_haircut()
+  hair_dyeing_module:report_before_dye(hair_dyeing_module.before_dye_action.click_haircut)
   if self._on_haircut then
     self._on_haircut()
     return
@@ -513,30 +594,38 @@ function M:_on_btn_haircut()
 end
 
 function M:_on_btn_start()
+  local is_started = self:_try_start_dye()
+  hair_dyeing_module:report_start_dye(is_started)
+end
+
+function M:_try_start_dye()
+  if self._is_dye_button_cooling_down or hair_dyeing_module:is_dye_request_pending() then
+    return false
+  end
   if not hair_dyeing_module:is_current_style_dyeable() then
     hair_dyeing_module:show_cannot_dye_prompt(self._on_haircut)
-    return
+    return false
   end
   if #self._selected_ids == 0 then
     UIUtil.show_tips_by_text_id("HairDyeing_Flower_SelectFirst")
-    return
+    return false
   end
   if not self:_is_material_enough() then
-    self:show_not_enough_tip()
+    UIUtil.show_tips_by_text_id("HairDyeing_UI_Tips3")
     self:_remove_insufficient_selected_flowers()
-    return
+    return false
   end
   local color_id = self._flower_color_id
   if color_id == nil then
     UIUtil.show_tips_by_text_id("HairDyeing_Flower_ColorGroupInvalid")
-    return
+    return false
   end
   hair_dyeing_module:set_dye_mode(hair_dyeing_module.dye_mode.flower)
   hair_dyeing_module:set_dye_type(hair_dyeing_module.dye_type.pure)
   hair_dyeing_module:set_dye_part(hair_dyeing_module.dye_part.global)
   hair_dyeing_module:set_selected_color_id(color_id)
   hair_dyeing_module:set_selected_flowers(self._selected_ids, self:_get_selected_flower_counts())
-  hair_dyeing_module:request_dye(hair_dyeing_module:build_dye_req(), function(rsp)
+  return hair_dyeing_module:request_dye(hair_dyeing_module:build_dye_req(), function(rsp)
   end)
 end
 
@@ -547,17 +636,7 @@ function M:_on_btn_back()
 end
 
 function M:_on_btn_help()
-  UIManagerInstance:open("UI/CommonUI/IntroductionDialog", 31)
-end
-
-function M:_on_btn_filter()
-  local cur_tags = not is_null(self.common_bag_panel) and self.common_bag_panel.get_filter_tags and self.common_bag_panel:get_filter_tags() or nil
-  hair_dyeing_module:open_flower_color_filter({
-    selected_tags = cur_tags,
-    on_confirm = function(tags)
-      self:on_filter_tags_changed(tags)
-    end
-  })
+  hair_dyeing_module:open_help_dialog()
 end
 
 function M:on_filter_tags_changed(tags)

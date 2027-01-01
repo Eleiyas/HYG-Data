@@ -85,7 +85,7 @@ function M:on_enable()
   base.on_enable(self)
   local extra_data = self:get_extra_data()
   if extra_data then
-    self._order_id = extra_data.orderId
+    self._order_id = extra_data
     if self._order_id then
       self._order = CsMiTaiModuleUtil.GetOrderById(self._order_id)
     end

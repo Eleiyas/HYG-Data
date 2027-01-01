@@ -85,7 +85,10 @@ function mi_tai_score_module:capture_rating_score_rooms(callback)
     return
   end
   self._is_capturing_rating_score_rooms = true
+  local original_lod_bias = QualitySettings.lodBias
+  QualitySettings.lodBias = 5
   GameplayUtilities_MiTai.CaptureRatingScoreRoomScreenshots(function(success, room_texture_map)
+    QualitySettings.lodBias = original_lod_bias
     self._is_capturing_rating_score_rooms = false
     if not success or is_null(room_texture_map) then
       CsCoroutineManagerUtil.InvokeNextFrame(function()
@@ -168,7 +171,7 @@ function mi_tai_score_module:show_result_performance()
     error_info = "mitai_score_performance_step_1"
   })
   EntityUtil.hide_or_show_all_avatar(false, 0.1, true)
-  self.evaluate_npc = EntityUtil.create_virtual_npc(self.evaluate_npc_id)
+  self.evaluate_npc = EntityUtil.create_virtual_npc(self.evaluate_npc_id, nil, nil, nil, nil, true)
   if self.evaluate_npc ~= 0 then
     self:_init_cam_root(function(succeeded)
       if self.score_cam_ctrl then

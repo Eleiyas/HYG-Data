@@ -9,6 +9,7 @@ function M:on_create()
   self._state = self._extra_data.state or 0
   self._desc = self._extra_data.desc
   self._icon = self._extra_data.icon
+  self._is_highlight = self._extra_data.is_highlight
   self._click_call_back = self._extra_data.call_back_action
   self:_refresh_view()
 end
@@ -31,6 +32,9 @@ function M:_refresh_view()
   self._transition_group:SetState(self._state)
   self._btn.interactable = self._valid
   self._transition_group:SetSelect(self._selected or false)
+  if not_null(self._obj_highlight) then
+    UIUtil.set_active(self._obj_highlight, self._is_highlight == true)
+  end
   if self._icon then
     UIUtil.set_image(self._img_icon_dynamic, self._icon, self:get_load_proxy())
   end

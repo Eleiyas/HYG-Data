@@ -1,12 +1,21 @@
+local item_v2_cls = item_module.item_v2_panel_cls_name
 local M = G.Class("GalacticBazaarSub01DailyMissionItem", G.UIPanel)
 local base = G.UIPanel
 
 function M:init()
   base.init(self)
+  self._item_costneed_panel = nil
+  self._item_get_panel = nil
 end
 
 function M:on_create()
   base.on_create(self)
+  if not_null(self._obj_item_costneed) then
+    self._item_costneed_panel = self:add_panel(item_v2_cls, self._obj_item_costneed)
+  end
+  if not_null(self._obj_item_get) then
+    self._item_get_panel = self:add_panel(item_v2_cls, self._obj_item_get)
+  end
   self:_add_ui_listener()
   self:_add_btn_listener()
 end
@@ -39,10 +48,11 @@ function M:set_data(task_data)
   local tracker_data = CsTrackerModuleUtil.GetTrackerDataByCfgId(tracker_id)
   local num_str = ""
   if tracker_data then
+    local goal_str = TextMapFormatUtil.FormatInteger(tracker_data.Condition.GoalCount)
     if task_data.IsCompleted or task_data.TakeRewardTime > 0 then
-      num_str = "<color=#bb7842>" .. tostring(tracker_data.Condition.GoalCount) .. "</color>/" .. tostring(tracker_data.Condition.GoalCount)
+      num_str = "<color=#bb7842>" .. goal_str .. "</color>/" .. goal_str
     else
-      num_str = "<color=#bb7842>" .. tostring(tracker_data.Condition.TriggerCount) .. "</color>/" .. tostring(tracker_data.Condition.GoalCount)
+      num_str = "<color=#bb7842>" .. TextMapFormatUtil.FormatInteger(tracker_data.Condition.TriggerCount) .. "</color>/" .. goal_str
     end
   end
   if self._txt_num then
@@ -55,14 +65,17 @@ function M:set_data(task_data)
   end
   local config_id = reward_cfg[1].configid
   local num = reward_cfg[1].num or 0
-  if self._trans_item then
-    item_module:set_item_icon(self._trans_item, config_id, nil, nil, self:get_load_proxy())
-    item_module:set_item_icon(self._trans_item_get, config_id, nil, nil, self:get_load_proxy())
+  self:_set_reward_item(self._item_costneed_panel, config_id, num)
+  self:_set_reward_item(self._item_get_panel, config_id, num)
+end
+
+function M:_set_reward_item(item_panel, config_id, num)
+  if not item_panel then
+    return
   end
-  if self._text_cost then
-    UIUtil.set_text(self._text_cost, tostring(num))
-    UIUtil.set_text(self._text_cost_get, tostring(num))
-  end
+  item_panel:set_item_data(config_id)
+  item_panel:set_num(num)
+  item_panel:bind_item_info_btn(config_id)
 end
 
 function M:_add_ui_listener()
@@ -73,6 +86,7 @@ function M:_add_btn_listener()
 end
 
 function M:_apply_state()
+  self:_refresh_claim_redpoint()
   local task_data = self._task_data
   if not task_data or not self._ui_state_btn_state then
     return
@@ -93,6 +107,23 @@ function M:_apply_state()
       self._btn_missionstate.interactable = false
     end
   end
+end
+
+function M:_refresh_claim_redpoint()
+  if is_null(self._redpoint) then
+    return
+  end
+  if is_null(self._redpoint_cmpt) then
+    if self._redpoint.ShowRedPoint ~= nil then
+      self._redpoint_cmpt = self._redpoint
+    else
+      self._redpoint_cmpt = self._redpoint:GetComponent(typeof(MonoRedPointContainer))
+    end
+  end
+  if is_null(self._redpoint_cmpt) then
+    return
+  end
+  self._redpoint_cmpt:ShowRedPoint(self._can_get_reward and RedPointType.GiftRP or RedPointType.None)
 end
 
 function M:_on_btn_missionstate_click()

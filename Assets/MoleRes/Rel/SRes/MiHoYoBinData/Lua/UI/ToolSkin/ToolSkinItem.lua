@@ -23,14 +23,11 @@ function M:refresh(skin_id, index, active_skin_id, selected_skin_id)
   UIUtil.set_active(self._obj_empty, skin_id == 0 or 0 < skin_id and not self._is_unlocked)
   UIUtil.set_active(self._obj_content, 0 < skin_id and self._is_unlocked)
   if not self._is_unlocked then
-    if not_null(self._img_icon_prismatic) then
-      self._img_icon_prismatic.sprite = nil
-    end
     return
   end
   local item_cfg = item_module:get_cfg_by_id(skin_id)
   if not is_null(item_cfg) then
-    item_module:set_item_big_icon_with_prismatic(self._img_icon, 0, item_cfg, self:get_load_proxy(), self._img_icon_prismatic)
+    item_module:set_item_big_icon(self._img_icon, 0, item_cfg, self:get_load_proxy())
     self._ui_start_group_rank:SetState(item_cfg.rank or 0)
     self._name_str = item_module:get_item_name_by_id(skin_id)
   end

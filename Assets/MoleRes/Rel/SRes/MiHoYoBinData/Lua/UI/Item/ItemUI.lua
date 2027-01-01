@@ -167,6 +167,23 @@ function item_module:set_item_big_icon(img, item_id, item_cfg, proxy)
   UIUtil.set_image(img, cfg.tooltableicon, proxy)
 end
 
+function item_module:set_item_big_icon_or_icon(img, item_id, proxy)
+  if is_null(img) then
+    return
+  end
+  local cfg = item_module:get_cfg_by_id(item_id)
+  if is_null(cfg) then
+    Logger.LogError("item id:" .. tostring(item_id) .. ",cfg is null!")
+    return
+  end
+  local img_path = string.is_valid(cfg.tooltableicon) and cfg.tooltableicon or cfg.icon
+  if not string.is_valid(img_path) then
+    Logger.LogError("item id:" .. tostring(item_id) .. ",tooltableicon and icon are null!")
+    return
+  end
+  UIUtil.set_image(img, img_path, proxy)
+end
+
 function item_module:set_cooking_recipe_card(img, cfg_id, load_proxy)
 end
 
@@ -176,7 +193,9 @@ function item_module:set_recipe_card(img, cfg_id, load_proxy)
     Logger.LogError("配方数据错误, 无效配方ID! id = " .. cfg_id)
     return
   else
-    UIUtil.set_image(img, recipe_cfg.itemcardpath, load_proxy)
+    local group_cfg = recipe_module:get_group_cfg_by_recipe_cfg(recipe_cfg)
+    local card_path = not is_null(group_cfg) and string.is_valid(group_cfg.itemcardpath) and group_cfg.itemcardpath or recipe_cfg.itemcardpath
+    UIUtil.set_image(img, card_path, load_proxy)
   end
 end
 
@@ -308,6 +327,7 @@ function item_module:init_item_cls(trans, quality_ui_type)
     ui_state_group_quality = UIUtil.find_ui_state_group(trans, "ui_state_group_quality"),
     ui_state_group_num = UIUtil.find_ui_state_group(trans, "ui_state_group_num"),
     ui_state_group_npc_cloth = UIUtil.find_ui_state_group(trans, "ui_state_group_npc"),
+    ui_state_group_lustrous = UIUtil.find_ui_state_group(trans, "ui_state_group_lustrous"),
     txt_num = UIUtil.find_text(trans, "Quality_Multiple/txt_num"),
     obj_countdown = UIUtil.find_gameobject(trans, "obj_countdown"),
     rect = UIUtil.find_rect_trans(trans),
@@ -315,7 +335,6 @@ function item_module:init_item_cls(trans, quality_ui_type)
     quality_ui_type = quality_ui_type or item_module.quality_ui_type.def
   }
   local trans_icon_mask = UIUtil.find_trans(trans, "img_icon_mask")
-  cls.img_icon_prismatic = UIUtil.find_image(trans, "img_icon_prismatic")
   if is_null(trans_icon_mask) then
     cls.img_icon = UIUtil.find_image(trans, "img_icon")
     cls.img_recipe_icon = UIUtil.find_image(trans, "img_recipe_icon")
@@ -354,9 +373,6 @@ end
 function item_module:set_item_cls(cls, cfg_id, num, load_proxy, item_data, is_big)
   UIUtil.set_active(cls.trans, cfg_id and 0 < cfg_id)
   if cfg_id == nil or cfg_id <= 0 then
-    if not is_null(cls.img_icon_prismatic) then
-      cls.img_icon_prismatic.sprite = nil
-    end
     return
   end
   local cfg = item_module:get_cfg_by_id(cfg_id)
@@ -393,22 +409,10 @@ function item_module:set_item_cls(cls, cfg_id, num, load_proxy, item_data, is_bi
     UIUtil.set_active(cls.img_unlock_card_icon, is_show_unlock_card_ui)
   end
   UIUtil.set_active(cls.img_icon, not is_show_recipe_ui and not is_show_cooking_ui and not is_show_unlock_card_ui)
-  local is_show_normal_icon = not is_show_recipe_ui and not is_show_cooking_ui and not is_show_unlock_card_ui
-  if is_show_normal_icon then
-    if is_big then
-      item_module:set_item_big_icon_with_prismatic(icon_ui, 0, cfg, load_proxy, cls.img_icon_prismatic)
-    else
-      item_module:set_item_icon_with_prismatic(icon_ui, 0, cfg, item_data, load_proxy, cls.img_icon_prismatic)
-    end
+  if is_big then
+    item_module:set_item_big_icon(icon_ui, 0, cfg, load_proxy)
   else
-    if is_big then
-      item_module:set_item_big_icon(icon_ui, 0, cfg, load_proxy)
-    else
-      item_module:set_item_icon(icon_ui, 0, cfg, item_data, load_proxy)
-    end
-    if not is_null(cls.img_icon_prismatic) then
-      cls.img_icon_prismatic.sprite = nil
-    end
+    item_module:set_item_icon(icon_ui, 0, cfg, item_data, load_proxy)
   end
   if not is_null(cls.img_quality) then
     item_module:set_item_quality_by_id(cls.img_quality, cfg_id, load_proxy, cls.quality_ui_type)
@@ -418,11 +422,15 @@ function item_module:set_item_cls(cls, cfg_id, num, load_proxy, item_data, is_bi
   end
   if not_null(cls.obj_countdown) then
     local is_activity_limit = not_null(item_data) and item_data.ActivityId ~= nil and 0 < item_data.ActivityId
-    UIUtil.set_active(cls.obj_countdown, is_activity_limit or item_module:is_show_time_limit_ui(0, cfg))
+    local is_show_countdown = is_activity_limit or item_module:is_time_limit_item(0, cfg)
+    UIUtil.set_active(cls.obj_countdown, is_show_countdown)
   end
   if not_null(cls.ui_state_group_npc_cloth) then
     local is_npc_cloth = item_module:is_npc_cloth(cfg_id)
     cls.ui_state_group_npc_cloth:SetState(is_npc_cloth and 1 or 0)
+  end
+  if not_null(cls.ui_state_group_lustrous) then
+    cls.ui_state_group_lustrous:SetState(item_module:is_lustrous(item_data) and 1 or 0)
   end
   item_module:set_item_server_ui(cls, item_data)
   item_module:set_cls_num_ui(cls, num)
@@ -431,9 +439,6 @@ end
 function item_module:set_item_cls_no_server_data(cls, cfg_id, num, load_proxy, is_big)
   UIUtil.set_active(cls.trans, cfg_id and 0 < cfg_id)
   if cfg_id == nil or cfg_id <= 0 then
-    if not is_null(cls.img_icon_prismatic) then
-      cls.img_icon_prismatic.sprite = nil
-    end
     return
   end
   local cfg = item_module:get_cfg_by_id(cfg_id)
@@ -470,22 +475,10 @@ function item_module:set_item_cls_no_server_data(cls, cfg_id, num, load_proxy, i
     UIUtil.set_active(cls.img_unlock_card_icon, is_show_unlock_card_ui)
   end
   UIUtil.set_active(cls.img_icon, not is_show_recipe_ui and not is_show_cooking_ui and not is_show_unlock_card_ui)
-  local is_show_normal_icon = not is_show_recipe_ui and not is_show_cooking_ui and not is_show_unlock_card_ui
-  if is_show_normal_icon then
-    if is_big then
-      item_module:set_item_big_icon_with_prismatic(icon_ui, 0, cfg, load_proxy, cls.img_icon_prismatic)
-    else
-      item_module:set_item_icon_with_prismatic(icon_ui, 0, cfg, nil, load_proxy, cls.img_icon_prismatic)
-    end
+  if is_big then
+    item_module:set_item_big_icon(icon_ui, 0, cfg, load_proxy)
   else
-    if is_big then
-      item_module:set_item_big_icon(icon_ui, 0, cfg, load_proxy)
-    else
-      item_module:set_item_icon_no_server_data(icon_ui, 0, cfg, load_proxy)
-    end
-    if not is_null(cls.img_icon_prismatic) then
-      cls.img_icon_prismatic.sprite = nil
-    end
+    item_module:set_item_icon_no_server_data(icon_ui, 0, cfg, load_proxy)
   end
   if not is_null(cls.img_quality) then
     item_module:set_item_quality_by_id(cls.img_quality, cfg_id, load_proxy, cls.quality_ui_type)
@@ -723,6 +716,21 @@ function item_module:_open_get_item_common_dialog(items)
   item_module:open_get_item_common_dialog(items)
 end
 
+function item_module:_open_get_item_common_dialog_wait_close(items)
+  items = list_to_table(items)
+  if #items <= 0 then
+    EventCenter.Broadcast(EventID.OnGetItemCommonDialogClosed)
+    lua_event_module:send_event(lua_event_module.event_type.on_get_item_common_dialog_wait_close_closed)
+    return
+  end
+  item_module:open_get_item_common_dialog(items, {
+    after_close_callback = function()
+      EventCenter.Broadcast(EventID.OnGetItemCommonDialogClosed)
+      lua_event_module:send_event(lua_event_module.event_type.on_get_item_common_dialog_wait_close_closed)
+    end
+  })
+end
+
 function item_module:_open_npc_gift_reward_dialog(data)
   if is_null(data) then
     return
@@ -778,6 +786,88 @@ function item_module:open_item_info_dialog(cfg_id, num, server_data, owner_info)
   local guid, target = UIManagerInstance:open("UI/Item/ItemInfoDialog", data)
   target:set_is_expire_item(false)
   return target
+end
+
+local GIFT_DETAILS_DIALOG_PATH = "UI/ConfirmView/CommonGiftDetailsDialog"
+local TEXT_ID_SELECT_GIFT_PACK_PREVIEW = "CustomGiftPack_Preview"
+
+function item_module:open_n_choose_k_box_preview(box_id, server_data)
+  if box_id == nil or box_id <= 0 then
+    return
+  end
+  local _, choose_k = item_module:get_n_choose_k_box_cfg(box_id)
+  UIManagerInstance:open(GIFT_DETAILS_DIALOG_PATH, {
+    items = item_module:get_n_choose_k_box_candidates(box_id),
+    gift_item_id = box_id,
+    title = item_module:get_item_name_by_id(box_id, server_data),
+    content_desc = UIUtil.get_text_by_id(TEXT_ID_SELECT_GIFT_PACK_PREVIEW, choose_k),
+    is_obtained_func = function(config_id)
+      return item_module:is_item_obtain_once_obtained(config_id)
+    end,
+    view_only = true
+  })
+end
+
+function item_module:get_random_box_items(use_cfg)
+  local items = {}
+  local pool_id = use_cfg ~= nil and tonumber(use_cfg.effectparams) or nil
+  if pool_id == nil or pool_id <= 0 then
+    return items
+  end
+  local pool_list = (ExcelDataUtil.get_table(typeof(BRandomPoolCfg)) or {})[pool_id]
+  if pool_list == nil then
+    Logger.LogWarning("[ItemUI] 随机池 " .. tostring(pool_id) .. " 在 BRandomPoolCfg 里找不到")
+    return items
+  end
+  for _, cfg in ipairs(pool_list) do
+    if item_module:get_cfg_by_id(cfg.configid) ~= nil then
+      items[#items + 1] = {
+        config_id = cfg.configid,
+        num = cfg.num
+      }
+    end
+  end
+  table.sort(items, function(a, b)
+    return item_module:get_cfg_by_id(a.config_id).rank > item_module:get_cfg_by_id(b.config_id).rank
+  end)
+  return items
+end
+
+function item_module:open_random_box_preview(box_id, use_cfg, server_data)
+  UIManagerInstance:open(GIFT_DETAILS_DIALOG_PATH, {
+    items = item_module:get_random_box_items(use_cfg),
+    gift_item_id = box_id,
+    title = item_module:get_item_name_by_id(box_id, server_data),
+    content_desc = UIUtil.get_text_by_id("TVShopping_gift_random_desc"),
+    view_only = true
+  })
+end
+
+function item_module:open_gift_box_dialog(cfg_id, server_data)
+  if cfg_id == nil or cfg_id <= 0 then
+    return
+  end
+  local use_cfg = ExcelDataUtil.get_value(typeof(BItemUseCfg), cfg_id)
+  if use_cfg ~= nil and use_cfg.effecttype == item_module.N_CHOOSE_K_EFFECT_TYPE then
+    item_module:open_n_choose_k_box_preview(cfg_id, server_data)
+    return
+  end
+  if use_cfg ~= nil and use_cfg.effecttype == item_module.RANDOM_BOX_EFFECT_TYPE then
+    item_module:open_random_box_preview(cfg_id, use_cfg, server_data)
+    return
+  end
+  UIManagerInstance:open("UI/GachaGiftBox/GachaGiftBoxDialog", {box_id = cfg_id})
+end
+
+function item_module:open_item_or_gift_info_dialog(cfg_id, num, server_data, owner_info)
+  if cfg_id == nil or cfg_id <= 0 then
+    return
+  end
+  if item_module:is_gift(cfg_id) then
+    item_module:open_gift_box_dialog(cfg_id, server_data)
+    return
+  end
+  return item_module:open_item_info_dialog(cfg_id, num, server_data, owner_info)
 end
 
 function item_module:open_item_info_dialog_by_data(data)
@@ -847,11 +937,19 @@ function item_module:open_item_info(data)
   UIManagerInstance:open("UI/Item/ItemInfo", data)
 end
 
-function item_module:open_get_item_common_dialog(items)
+function item_module:open_get_item_common_dialog(items, options)
+  options = options or {}
   local data = {
-    items = items or {}
+    items = items or {},
+    title = options.title,
+    title_text_id = options.title_text_id,
+    icon = options.icon,
+    tip = options.tip,
+    tip_text_id = options.tip_text_id,
+    callback = options.callback,
+    after_close_callback = options.after_close_callback
   }
-  UIManagerInstance:open("UI/Item/GetItemCommonDialog", data)
+  return UIManagerInstance:open("UI/Item/GetItemCommonDialog", data)
 end
 
 function item_module:hide_item_info_by_trans(trans)
@@ -866,8 +964,9 @@ function item_module:init_lite_item_cls(trans)
     state_group_interactable = UIUtil.find_ui_state_group(trans, "state_group_interactable"),
     state_group_npc_cloth = UIUtil.find_ui_state_group(trans, "state_group_npc"),
     img_icon = UIUtil.find_image(trans, "img_icon"),
-    img_icon_prismatic = UIUtil.find_image(trans, "img_icon_prismatic"),
-    txt_num = UIUtil.find_text(trans, "txt_num")
+    txt_num = UIUtil.find_text(trans, "txt_num"),
+    img_recipe_icon = UIUtil.find_image(trans, "img_recipe_icon"),
+    img_recipe_bg = UIUtil.find_image(trans, "img_recipe_bg")
   }
   return cls
 end

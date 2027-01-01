@@ -13,6 +13,58 @@ photo_module.PreviewMode = {
   RabbitPhotoExhibition = 8,
   SelectPhoto = 9
 }
+
+function photo_module:is_camera_blocked()
+  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchClosePhotoCamera)
+end
+
+function photo_module:try_block_camera_with_tip()
+  if not self:is_camera_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
+function photo_module:check_can_enter_camera_with_tip()
+  if self:try_block_camera_with_tip() then
+    return false
+  end
+  if not GameplayUtilities_Avatar.PhotographyUIValidateState() then
+    UIUtil.show_tips_by_text_id("Common_Page_Lock_Tip")
+    return false
+  end
+  return true
+end
+
+function photo_module:is_album_blocked()
+  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchClosePhotoAlbum)
+end
+
+function photo_module:try_block_album_with_tip()
+  if not self:is_album_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
+function photo_module:try_block_preview_action_with_tip(preview_mode)
+  if preview_mode == self.PreviewMode.CameraPhoto then
+    return self:try_block_camera_with_tip()
+  end
+  if preview_mode == self.PreviewMode.AlbumPhoto or preview_mode == self.PreviewMode.SelectPhoto then
+    return self:try_block_album_with_tip()
+  end
+  return false
+end
+
+function photo_module:on_favorite_failed(error_code)
+  if error_code == CS.miHoYo.HYG.Album.FavoriteErrorCode.LimitExceeded then
+    UIUtil.show_tips_by_text_id("RetPhotoLikeLimitExceeded")
+  end
+end
+
 local album_tab_type = {
   album_local = 1,
   album_share = 2,
@@ -20,8 +72,7 @@ local album_tab_type = {
 }
 
 function photo_module:open_album_page(extra_data)
-  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchClosePhotoAlbum) then
-    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  if self:try_block_album_with_tip() then
     return false
   end
   UIManagerInstance:open("UI/PhotoAlbum/PhotoAlbumPage", extra_data)

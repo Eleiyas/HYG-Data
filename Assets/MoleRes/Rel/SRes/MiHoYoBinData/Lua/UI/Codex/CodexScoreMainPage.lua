@@ -59,12 +59,14 @@ function M:init()
   self._rare_data_list = nil
   self._current_stage = Stage.NONE
   self._current_panel = nil
+  self._pending_transition = nil
   self._score_shown_notified = false
   self.config.wait_previous_window_hide_until_show = true
 end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
 end
 
 function M:on_enable()
@@ -92,10 +94,22 @@ function M:bind_input_action()
 end
 
 function M:_on_back(_action)
+  if self._pending_transition ~= nil then
+    return
+  end
+  if self._current_stage == Stage.NEW_RECORD then
+    self:on_new_record_complete()
+    return
+  end
+  if self._current_stage == Stage.RARE_CARD then
+    self:on_card_complete()
+    return
+  end
   self:close_self()
 end
 
 function M:_reset_flow_state()
+  self._pending_transition = nil
   if self._current_panel ~= nil then
     self:remove_panel_async(self._current_panel)
     self._current_panel = nil
@@ -133,13 +147,23 @@ function M:_goto_stage(stage, extra_data)
     return
   end
   local class_path = STAGE_PANEL_CLASS[stage]
-  if class_path == nil then
+  if class_path == nil or self._pending_transition ~= nil then
     return
   end
   local prev_panel = self._current_panel
+  local transition = {}
+  self._pending_transition = transition
   self._current_stage = stage
   self._current_panel = self:add_panel_async(class_path, extra_data, self._trans_panel_parent, function(panel)
+    if self._pending_transition ~= transition then
+      panel:change_state(EUIState.Release)
+      return
+    end
+    self._pending_transition = nil
     panel:change_state(EUIState.Show)
+    if stage == Stage.PROGRESS then
+      self:_notify_total_score_shown()
+    end
     if prev_panel ~= nil then
       self:remove_panel_async(prev_panel)
     end
@@ -147,6 +171,9 @@ function M:_goto_stage(stage, extra_data)
 end
 
 function M:on_new_record_complete()
+  if self._current_stage ~= Stage.NEW_RECORD then
+    return
+  end
   if self._rare_data_list and #self._rare_data_list > 0 then
     self:_goto_stage(Stage.RARE_CARD, {
       rare_data_list = self._rare_data_list
@@ -157,6 +184,9 @@ function M:on_new_record_complete()
 end
 
 function M:on_card_complete()
+  if self._current_stage ~= Stage.RARE_CARD then
+    return
+  end
   self:_goto_stage(Stage.PROGRESS)
 end
 

@@ -146,6 +146,12 @@ item_module.item_info_ui_type = {
   tag = 1,
   miyouzhu = 2
 }
+item_module.corner_tag_type = {
+  none = 0,
+  dyed = 1,
+  not_donated = 2,
+  learned = 3
+}
 item_module.item_detail_parent_tag = {
   EntityTagTags.Tags.color,
   EntityTagTags.Tags.metiral,

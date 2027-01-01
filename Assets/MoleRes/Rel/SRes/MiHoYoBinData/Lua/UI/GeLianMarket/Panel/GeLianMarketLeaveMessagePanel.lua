@@ -55,6 +55,9 @@ function M:_on_btn_back()
 end
 
 function M:_on_btn_send()
+  if gelian_market_module:try_block_crop_market_with_tip() then
+    return
+  end
   UIManagerInstance:open("UI/GeLianMarket/New/GeLianFoodMarketLeaveMessageDialog")
 end
 

@@ -51,8 +51,7 @@ function M:set_data(task_id)
   end
   if not_null(self._txt_info) then
     local group_title = self:_resolve_group_title(step_cfg)
-    local state_text = self:_resolve_state_text()
-    UIUtil.set_text(self._txt_info, string.format("%s / %s", group_title, state_text))
+    UIUtil.set_text(self._txt_info, group_title)
   end
   self:_refresh_icon(step_cfg)
   self:_refresh_complete_state()
@@ -111,12 +110,13 @@ function M:_on_btn_jump_click()
   if self._task_id == 0 then
     return
   end
+  local step_cfg = task_module:get_task_cfg_data():GetTaskStepCfgById(self._task_id)
   local state = task_module:get_task_data():GetTaskState(self._task_id)
   if state ~= 1 and state ~= 5 then
-    UIUtil.show_tips_by_text_id("Lukashu_Task_Notacceptedprompt")
+    local group_title = self:_resolve_group_title(step_cfg)
+    UIUtil.show_tips_by_text_id("Lukashu_Task_Notacceptedprompt", group_title)
     return
   end
-  local step_cfg = task_module:get_task_cfg_data():GetTaskStepCfgById(self._task_id)
   local grouping_type = memo_module.grouping_type.none
   if not_null(step_cfg) then
     grouping_type = step_cfg.GroupingType or memo_module.grouping_type.none

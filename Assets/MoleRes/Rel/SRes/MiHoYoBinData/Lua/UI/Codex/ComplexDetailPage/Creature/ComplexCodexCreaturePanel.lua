@@ -191,8 +191,12 @@ function M:_on_tab_selected(tab_index)
   self:_bind_icon_click_callbacks()
 end
 
+function M:_is_basic_info_locked()
+  return false
+end
+
 function M:_build_basic_info_layout()
-  local is_info_locked = (not self.item_data or not self.item_data.IsUnlocked) and (not self._unlock_level or not (self._unlock_level >= 3))
+  local is_info_locked = self:_is_basic_info_locked()
   local region_type = self:_resolve_info_display_type(self.item_data and self.item_data.RegionInfos, is_info_locked)
   table.insert(self._layout_config, {
     type = region_type,
@@ -233,7 +237,7 @@ function M:_resolve_info_display_type(info_cfgs, is_locked)
 end
 
 function M:_area_data_extractor(item_data)
-  local is_locked = not item_data.IsUnlocked and (not self._unlock_level or not (self._unlock_level >= 3))
+  local is_locked = self:_is_basic_info_locked()
   local data = {
     title = UIUtil.get_text_by_id("Codex_Haunt"),
     detail = is_locked and codex_module.default_lock_info or codex_module:join_cs_strings(item_data.Areas),
@@ -243,22 +247,22 @@ function M:_area_data_extractor(item_data)
 end
 
 function M:_district_data_extractor(item_data)
-  local is_locked = not item_data.IsUnlocked and (not self._unlock_level or not (self._unlock_level >= 3))
+  local is_locked = self:_is_basic_info_locked()
   return self:_extract_creature_info(item_data.RegionInfos, "Codex_District", is_locked)
 end
 
 function M:_time_data_extractor(item_data)
-  local is_locked = not item_data.IsUnlocked and (not self._unlock_level or not (self._unlock_level >= 3))
+  local is_locked = self:_is_basic_info_locked()
   return self:_extract_creature_info(item_data.TimeInfos, "Codex_Time", is_locked)
 end
 
 function M:_season_data_extractor(item_data)
-  local is_locked = not item_data.IsUnlocked and (not self._unlock_level or not (self._unlock_level >= 3))
+  local is_locked = self:_is_basic_info_locked()
   return self:_extract_creature_info(item_data.SeasonInfos, "Codex_Season", is_locked)
 end
 
 function M:_weather_data_extractor(item_data)
-  local is_locked = not item_data.IsUnlocked and (not self._unlock_level or not (self._unlock_level >= 3))
+  local is_locked = self:_is_basic_info_locked()
   return self:_extract_creature_info(item_data.WeatherInfos, "Codex_Weather", is_locked)
 end
 

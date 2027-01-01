@@ -110,7 +110,7 @@ function M:on_enable()
     end
     local first_get_time = entity_handbook.Time
     if first_get_time then
-      local formatted_time = os.date("%Y-%m-%d", first_get_time)
+      local formatted_time = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(first_get_time):ToLocalTime())
       UIUtil.set_text(self._txt_firstget, formatted_time)
     else
       Logger.LogWarning("Invalid or missing first get time for entity handbook.")

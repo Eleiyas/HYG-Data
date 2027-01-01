@@ -9,6 +9,7 @@ function M:init()
   self._all_price = 0
   self._is_npc_cloth = false
   self._reward_item_id = nil
+  self._has_protected_item = false
   self._item_data = {}
 end
 
@@ -30,6 +31,13 @@ end
 
 function M:refresh_data(data)
   base.refresh_data(self, data)
+  self._has_protected_item = false
+  for _, item_data in ipairs(self._lst_cur_show_data) do
+    if item_data.server_data.isShowProtectedTag then
+      self._has_protected_item = true
+      break
+    end
+  end
   table.sort(self._lst_cur_show_data, function(a, b)
     if a.server_data.isShowProtectedTag and not b.server_data.isShowProtectedTag then
       return true
@@ -45,7 +53,25 @@ function M:refresh_data(data)
 end
 
 function M:refresh_ui()
-  base.refresh_ui(self)
+  local set_text_func = self._enable_dynamic_sprite and UIUtil.set_text_with_dynamic_sprite or UIUtil.set_text
+  UIUtil.set_active(self._btn_left, string.is_valid(self._left_txt))
+  UIUtil.set_active(self._btn_right, string.is_valid(self._right_txt))
+  UIUtil.set_active(self._btn_close, self._is_show_close_btn)
+  self._btn_close_2.interactable = self._is_show_close_btn
+  if string.is_valid(self._left_txt) then
+    set_text_func(self._txt_btn_left_title, self._left_txt)
+  end
+  if string.is_valid(self._right_txt) then
+    set_text_func(self._txt_btn_right_title, self._right_txt)
+  end
+  if not_null(self._txt_content) then
+    set_text_func(self._txt_content, self._content_str)
+  end
+  UIUtil.set_active(self._obj_protected_title, self._has_protected_item)
+  if self._has_protected_item then
+    set_text_func(self._txt_protected_title, self._title_str)
+  end
+  self:refresh_grid_scroller(#self._lst_cur_show_data)
   if self._state_group_npc and not is_null(self._state_group_npc) then
     self._state_group_npc:SetState(self._is_npc_cloth and 1 or 0)
   end
@@ -64,6 +90,35 @@ function M:get_item_data_at(index)
   self._item_data.server_data = back_bag_module:get_item_by_guid(data.server_data.FirstGuid)
   self._item_data.is_protected = data.server_data.isShowProtectedTag
   return self._item_data
+end
+
+function M:refresh_grid_scroller(item_count)
+  if self._is_init then
+    self._tbl_items = {}
+    self._is_init = false
+    self._is_wait_init = true
+    CsCoroutineManagerUtil.InvokeNextFrame(function()
+      self._is_wait_init = false
+      if not_null(self.game_obj) then
+        Canvas.ForceUpdateCanvases()
+        LayoutRebuilder.ForceRebuildLayoutImmediate(self._grid_scroller.transform.parent)
+        self._grid_scroller:Init(pack(self, M.refresh_item), #self._lst_cur_show_data)
+        self._grid_scroller:MoveTo(0)
+      end
+    end)
+  elseif not self._is_wait_init then
+    self._grid_scroller:ReLoad(pack(self, M.refresh_item), item_count)
+    self._grid_scroller:MoveTo(0)
+  end
+end
+
+function M:refresh_item(trans, index)
+  base.refresh_item(self, trans, index)
+  local cls = self._tbl_items[trans:GetInstanceID()]
+  local item_data = self:get_item_data_at(index + 1)
+  if not_null(cls) then
+    cls:set_important(not_null(item_data) and item_data.is_protected)
+  end
 end
 
 return M

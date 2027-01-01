@@ -13,7 +13,6 @@ function M:init()
   self._new_obtain_panel_loaded = false
   self._result_panel_loaded = false
   self._scene_camera_wrapper = nil
-  self._camera_anim_completed = false
 end
 
 function M:register_events()
@@ -25,15 +24,12 @@ function M:on_enable()
   base.on_enable(self)
   self:_init_camera()
   self:add_camera_blend_complete()
-  self:_init_camera_state()
-  self:_load_panels()
-  gacha_module:hide_draw_transition_cover()
+  self:refresh_info()
 end
 
 function M:on_disable()
   base.on_disable(self)
   self:remove_camera_blend_complete()
-  self:_clear_camera_timeout()
   self:_close_new_obtain_panel()
   self:_close_result_panel()
   gacha_module:set_is_in_draw_show(false)
@@ -52,6 +48,13 @@ function M:on_destroy()
   base.on_destroy(self)
 end
 
+function M:refresh_info()
+  self:_init_camera_state()
+  self:_load_panels()
+  gacha_module:hide_draw_transition_cover()
+  gacha_module:set_is_request_draw(false)
+end
+
 function M:_load_panels()
   local data = self._extra_data
   if data.performance_type == GachaConst.performance_type.new_obtain or data.performance_type == GachaConst.performance_type.both then
@@ -63,19 +66,15 @@ function M:_load_panels()
 end
 
 function M:_on_camera_blend_complete(state_name)
-  if self._camera_anim_completed or is_null(self._scene_camera_wrapper) then
+  if is_null(self._scene_camera_wrapper) then
     return
   end
   if state_name == GachaConst.draw_performance_camera_mode_name.intro then
     self:_change_camera_state(GachaConst.draw_performance_camera_mode_name.normal)
-  elseif state_name == GachaConst.draw_performance_camera_mode_name.normal then
-    self._camera_anim_completed = true
-    self:_load_panels()
   end
 end
 
 function M:_init_camera()
-  self._camera_anim_completed = true
   if self._scene_camera_wrapper ~= nil then
     return
   end
@@ -93,24 +92,8 @@ function M:_init_camera_state()
     return
   end
   local is_skip_anim = gacha_module:is_skip_anim(data.gacha_id)
-  self._camera_anim_completed = is_skip_anim
   if not is_skip_anim then
     self:_change_camera_state(GachaConst.draw_performance_camera_mode_name.intro)
-    self._camera_timeout_timer = CsCoroutineManagerUtil.Invoke(CAMERA_BLEND_TIMEOUT, function()
-      if self._camera_anim_completed or is_null(self.game_obj) or not self.is_active then
-        return
-      end
-      Logger.LogWarning("[GachaPerformanceControllerPage] camera blend timeout, fallback to no-anim")
-      self._camera_anim_completed = true
-      self:_load_panels()
-    end)
-  end
-end
-
-function M:_clear_camera_timeout()
-  if self._camera_timeout_timer ~= nil then
-    CsCoroutineManagerUtil.StopCoroutine(self._camera_timeout_timer)
-    self._camera_timeout_timer = nil
   end
 end
 
@@ -162,10 +145,6 @@ function M:_on_new_obtain_panel_loaded(loaded_panel)
 end
 
 function M:_show_new_obtain_panel()
-  if not self._camera_anim_completed then
-    self:_close_new_obtain_panel()
-    return
-  end
   if self._new_obtain_panel == nil then
     return
   end
@@ -216,10 +195,6 @@ function M:_set_result_panel_state()
 end
 
 function M:show_result_panel()
-  if not self._camera_anim_completed then
-    self:_close_result_panel()
-    return
-  end
   if self._result_panel == nil then
     return
   end

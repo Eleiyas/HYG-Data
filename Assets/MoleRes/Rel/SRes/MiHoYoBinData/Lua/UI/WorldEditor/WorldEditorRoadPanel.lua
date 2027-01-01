@@ -71,7 +71,11 @@ end
 function M:on_disable()
   base.on_disable(self)
   if self.holder then
-    self.holder:set_printing_tips_active(false)
+    if self.holder:is_scene_cursor_active() and self.holder.edit_type == world_editor_module.edit_type.road then
+      self:_refresh_printing_tips()
+    else
+      self.holder:set_printing_tips_active(false)
+    end
   end
   if not is_null(self._scroll_road_items) then
     self._scroll_road_items:Close()
@@ -92,6 +96,11 @@ function M:bind_input_action()
   base.bind_input_action(self)
   self:bind_input_and_fun(ActionType.Act.L2, M._on_gamepad_switch_tab, ActionType.EType.ButtonReleased)
   self:bind_input_and_fun(ActionType.Act.R2, M._on_gamepad_switch_tab, ActionType.EType.ButtonReleased)
+end
+
+function M:register_events()
+  self:add_evt_listener(EventID.ControllerUIChange, pack(self, M._on_controller_ui_change))
+  self:add_lua_listener(lua_event_module.event_type.on_world_editor_switch_cursor_mode, pack(self, M._refresh_printing_tips))
 end
 
 function M:_bind_tab_listeners()
@@ -155,10 +164,11 @@ function M:_on_tog_tab_decal(is_on)
 end
 
 function M:_focus_cur_list_view()
-  if not self.holder or not self.holder.focus_road_list then
+  local world_editor_page = self.holder
+  if not world_editor_page then
     return
   end
-  self.holder:focus_road_list()
+  world_editor_page:refresh_ui_group()
 end
 
 function M:_switch_tab_view(tab)
@@ -456,7 +466,14 @@ function M:_refresh_printing_tips()
     return
   end
   local active = self._cur_tab == TAB_DECAL and self._select_decal_id > 0
+  if active and InputManagerIns:is_joystick() then
+    active = self.holder:is_scene_cursor_active()
+  end
   self.holder:set_printing_tips_active(active)
+end
+
+function M:_on_controller_ui_change()
+  self:_refresh_printing_tips()
 end
 
 function M:enter_scene_cursor_from_item()

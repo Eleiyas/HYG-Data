@@ -37,9 +37,13 @@ end
 
 function M:on_enable()
   base.on_enable(self)
-  BGSceneManagerIns:show()
   self._packet_goods = nil
   self:_refresh_tab()
+  BGSceneManagerIns:show(function()
+    if self._cur_goods then
+      self:_refresh_right(self._cur_goods)
+    end
+  end)
   self:_refresh_view()
 end
 
@@ -117,6 +121,8 @@ end
 function M:_on_tab_click(page_id)
   self._page_id = page_id
   self:_refresh_page_view()
+  self._scroll_left:StopMovement()
+  self._scroll_left:SetScrollProgress(0)
 end
 
 function M:_refresh_view()
@@ -168,11 +174,18 @@ function M:_refresh_right(cfg)
   if item_cfg then
     UIUtil.set_text(self._txt_goods_name, item_cfg.name)
   end
-  UIUtil.set_text(self._txt_goods_num, back_bag_module:get_item_num(self._item_id))
+  local goods_num = back_bag_module:get_item_num(self._item_id)
+  if item_module:is_appearance_style_unlock_card(self._item_id) then
+    local unlock_cfg = ExcelDataUtil.get_value(typeof(BColorUnlockCfg), self._item_id)
+    if not is_null(unlock_cfg) and appearance_module:is_style_unlocked(unlock_cfg.styleid) then
+      goods_num = 1
+    end
+  end
+  UIUtil.set_text(self._txt_goods_num, goods_num)
   UIUtil.set_active(self._3d_model_root, true)
   local can_buy = true
   if item_module:is_reaction_card(self._item_id) then
-    BGSceneManagerIns:show_react_item(self._item_id, self._should_refresh_avatar, self._3d_model_root)
+    BGSceneManagerIns:show_react_item(self._item_id, self._should_refresh_avatar, self._3d_model_root, true)
     UIUtil.set_active(self._img_item_icon, false)
     UIUtil.set_active(self._3d_model_image_root, false)
     UIUtil.set_active(self._trans_color_unlock_card, false)
@@ -188,9 +201,9 @@ function M:_refresh_right(cfg)
     end
   elseif self:_can_show_model(self._item_id) then
     if item_module:is_clothing(self._item_id) then
-      BGSceneManagerIns:show_item(self._item_id, self._3d_model_root)
+      BGSceneManagerIns:show_item(self._item_id, self._3d_model_root, nil, self.__cname)
     else
-      BGSceneManagerIns:show_item(self._item_id, self._3d_model_root)
+      BGSceneManagerIns:show_item(self._item_id, self._3d_model_root, nil, self.__cname)
     end
     UIUtil.set_active(self._img_item_icon, false)
     UIUtil.set_active(self._3d_model_image_root, false)
@@ -237,7 +250,7 @@ function M:_refresh_right(cfg)
 end
 
 function M:_can_show_model(item_id)
-  return not item_module:item_is_recipe(item_id) and not item_module:is_lottery(item_id) and not item_module:is_appearance_color_unlock_card(item_id) and not item_module:is_appearance_style_unlock_card(item_id) and not item_module:is_streetgift(item_id)
+  return not item_module:item_is_recipe(item_id) and not item_module:is_lottery(item_id) and not item_module:is_appearance_color_unlock_card(item_id) and not item_module:is_streetgift(item_id)
 end
 
 function M:_show_icon(item_id)

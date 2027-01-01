@@ -18,6 +18,7 @@ function M:init()
   self._comment_content = ""
   self._pending_delete_tag_index = nil
   self._max_comment_chars = 0
+  self._is_requesting = false
 end
 
 function M:on_create()
@@ -26,6 +27,7 @@ function M:on_create()
   local config_max_comment_chars = message_board_cfg and tonumber(message_board_cfg.value) or 0
   self._max_comment_chars = 0 < config_max_comment_chars and config_max_comment_chars or self._input_comment.maxCharacters
   self._input_comment.maxCharacters = self._max_comment_chars
+  UIUtil.set_active(self._txt_count_current, false)
   self:_init_candidate_tag_items()
   self:_ensure_selected_tag_items(1)
   self._selected_tag_items[1]:set_active(false)
@@ -40,6 +42,7 @@ function M:on_enable()
   self._comment_content = ""
   self._pending_delete_tag_index = nil
   self._input_comment.text = ""
+  self._is_requesting = false
   self:_init_tag_pool()
   self:_roll_tags()
   self:_refresh_content()
@@ -258,7 +261,6 @@ end
 
 function M:_refresh_content()
   self:_refresh_selected_tags()
-  UIUtil.set_text(self._txt_count_current, string.format("%s/%s", TextMapFormatUtil.FormatInteger(self._input_comment:CalculateTextUnits(self._comment_content)), TextMapFormatUtil.FormatInteger(self._max_comment_chars)))
 end
 
 function M:_on_comment_changed(content)
@@ -267,6 +269,9 @@ function M:_on_comment_changed(content)
 end
 
 function M:_submit()
+  if self._is_requesting then
+    return
+  end
   if not player_module:is_local_player_scene_owner() and CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseVisitMessage) then
     CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
     return
@@ -284,7 +289,9 @@ function M:_submit()
     UIUtil.show_tips_by_text_id("Market_Message_SendFail_Tip")
     return
   end
+  self._is_requesting = true
   family_comment_module:submit_comment(content, self._selected_tags, function(success)
+    self._is_requesting = false
     if is_null(self.trans) then
       return
     end

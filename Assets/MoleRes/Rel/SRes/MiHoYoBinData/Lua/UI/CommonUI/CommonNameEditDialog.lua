@@ -14,6 +14,7 @@ function M:init()
   self._max_char_limit = 20
   self._txt_character_limit_str = ""
   self._empty_txt_tips = ""
+  self._validate_callback = nil
 end
 
 function M:on_create()
@@ -32,6 +33,7 @@ function M:on_enable()
   self._title_txt = extra_data.title or ""
   self._txt_character_limit_str = extra_data.txt_character_limit or UIUtil.get_text_by_id("CommonInfoEditDialog_Character_Limit")
   self._empty_txt_tips = extra_data.empty_txt_tips or UIUtil.get_text_by_id("CommonInfoEditDialog_Prompt_Tip")
+  self._validate_callback = extra_data.validate_callback
   self._init_input_txt = extra_data.init_input_txt or ""
   self:_refresh_view()
 end
@@ -75,13 +77,19 @@ function M:_add_ui_listener()
 end
 
 function M:_confirm_click()
-  local final_str = self._edit_input.text
-  if CsUIUtil.GetStringCount(final_str) > self._max_char_limit then
-    return
-  end
-  if not string.is_valid(final_str) then
-    UIUtil.show_tips(self._empty_txt_tips)
-    return
+  local final_str = self._edit_input.text or ""
+  if self._validate_callback then
+    if not self._validate_callback(final_str) then
+      return
+    end
+  else
+    if CsUIUtil.GetStringCount(final_str) > self._max_char_limit then
+      return
+    end
+    if not string.is_valid(final_str) then
+      UIUtil.show_tips(self._empty_txt_tips)
+      return
+    end
   end
   if self._confirm_callback then
     self._confirm_callback(final_str)

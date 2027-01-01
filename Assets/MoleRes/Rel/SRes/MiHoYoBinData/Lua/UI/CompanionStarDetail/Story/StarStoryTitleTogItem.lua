@@ -47,7 +47,7 @@ function M:refresh(story, is_select, index, unlocked, npc_id)
   self.index = index
   self.story = story
   self._unlocked = unlocked
-  self._tog.isOnValue = is_select
+  self:set_select(is_select)
   if unlocked then
     UIUtil.set_text(self._txt_name_1, story.title_cfg.storytitle)
     UIUtil.set_text(self._txt_name_2, story.title_cfg.storytitle)
@@ -58,6 +58,18 @@ function M:refresh(story, is_select, index, unlocked, npc_id)
     self._state:SetState(state.locked)
   end
   self:refresh_red_dot()
+end
+
+function M:set_select(is_select)
+  local group = self._tog.group
+  local origin_allow_switch_off = group and group.allowSwitchOff
+  if group and not origin_allow_switch_off then
+    group.allowSwitchOff = true
+  end
+  self._tog.isOnValue = is_select
+  if group and not origin_allow_switch_off then
+    group.allowSwitchOff = false
+  end
 end
 
 function M:refresh_red_dot()

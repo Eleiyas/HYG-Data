@@ -5,7 +5,8 @@ local item_state = {
   not_can_make = 1,
   lock = 2,
   chef_level_lock = 3,
-  null = 4
+  cookware_lock = 4,
+  null = 5
 }
 local tag_state = {
   order = 0,
@@ -53,6 +54,9 @@ function M:refresh(cls_data, recipe_id, ingredient_volume_ui_type)
   elseif not cls_data.chef_level_unlocked then
     self._is_show_tag = false
     self._item_state = item_state.chef_level_lock
+  elseif cls_data.cookware_unlocked == false then
+    self._is_show_tag = false
+    self._item_state = item_state.cookware_lock
   elseif not cls_data.is_learned then
     self._item_state = item_state.lock
   elseif not cls_data.can_make then
@@ -107,6 +111,10 @@ function M:add_btn_click(call_back)
         need_lv = self.cfg.cheflevel or 0
       end
       UIUtil.show_tips_by_text_id("Cook_Recipe_Unlock_Level_Tips", need_lv)
+      return
+    end
+    if self._item_state == item_state.cookware_lock then
+      UIUtil.show_tips_by_text_id("Cook_Make_Unlock_Cookware_Tips")
       return
     end
     call_back(recipe_id)

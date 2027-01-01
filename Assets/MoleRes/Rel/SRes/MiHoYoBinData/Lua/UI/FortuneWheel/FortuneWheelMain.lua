@@ -65,6 +65,7 @@ function fortune_wheel_module:update_reward()
 end
 
 function fortune_wheel_module:get_player_reward_info()
+  self:update_reward()
   return self._player_reward
 end
 

@@ -12,7 +12,6 @@ function M:init()
   self._preview_helper = nil
   self._sorted_list = nil
   self._cur_index = 0
-  self._place_own_state = nil
   self._txt_name = nil
   self._txt_gird_num = nil
   self._list_blueprint_item = nil
@@ -30,6 +29,11 @@ function M:init()
   self._txt_create_time = nil
   self._txt_code = nil
   self._btn_copy_code = nil
+  self._txt_like_num = nil
+  self._txt_paste_num = nil
+  self._img_like = nil
+  self._img_paste = nil
+  self._trans_count_space = nil
 end
 
 function M:on_create()
@@ -308,14 +312,26 @@ function M:_refresh_time_and_code()
     local timestamp = self:_timestamp_of(entry)
     if 0 < timestamp then
       local year, month, day, hour, min = LuaTimeUtil.get_date_time_from_timestamp(timestamp)
-      UIUtil.set_text(self._txt_create_time, string.format("%d-%02d-%02d %02d:%02d", year, month, day, hour, min))
+      UIUtil.set_text(self._txt_create_time, UIUtil.get_text_by_id(self:_time_label_id()) .. string.format("%d-%02d-%02d %02d:%02d", year, month, day, hour, min))
     else
       UIUtil.set_text(self._txt_create_time, "")
     end
   end
   if not_null(self._txt_code) then
-    UIUtil.set_text(self._txt_code, self:_share_code_of(entry))
+    local share_code = self:_share_code_of(entry)
+    if string.is_valid(share_code) then
+      UIUtil.set_text(self._txt_code, UIUtil.get_text_by_id("Blueprint_UI_022") .. share_code)
+    else
+      UIUtil.set_text(self._txt_code, "")
+    end
   end
+end
+
+function M:_time_label_id()
+  if self:_type_state() == new_blueprint_module.INFO_TYPE_STATE.copied_detail then
+    return "Blueprint_UI_021"
+  end
+  return "Blueprint_UI_020"
 end
 
 function M:_on_btn_copy_code_click()
@@ -332,24 +348,26 @@ function M:_on_btn_copy_code_click()
 end
 
 function M:_on_btn_place_click()
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
+    return
+  end
   if not OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateSceneOverheadEdit) then
     UIUtil.show_tips_by_text_id("Blueprint_PlanetBuildNotUnlock")
     return
   end
-  if not level_module:cur_level_is_main() then
+  if not level_module:cur_level_is_main() or not player_module:is_local_player_scene_owner() then
     UIUtil.show_tips_by_text_id("Blueprint_UI_004")
     return
   end
-  local own_state = self:_query_own_state(self._cur_key)
-  if own_state == new_blueprint_module.custom_own_state.none then
-    UIUtil.show_tips_by_text_id("Blueprint_UI_009")
+  if new_blueprint_module:try_block_island_build_with_tip() then
     return
   end
-  if own_state == new_blueprint_module.custom_own_state.blocked then
-    UIUtil.show_tips_by_text_id("WorldEditor_BatchHold_ItemNotEnough_2")
+  if not world_editor_module:check_can_enter_world_editor() then
     return
   end
-  self._place_own_state = own_state
+  if new_blueprint_module:try_block_place_with_tip(self:_domain(), self._cur_key, self:_place_scene_type()) then
+    return
+  end
   local popup = UIUtil.get_confirm_popup()
   popup:set_texts(UIUtil.get_text_by_id("Blueprint_PlaceConfirm"), UIUtil.get_text_by_id("Blueprint_UI_011"), UIUtil.get_text_by_id("Common_No"), nil)
   popup:set_callbacks(pack(self, M._do_place))
@@ -357,28 +375,21 @@ function M:_on_btn_place_click()
 end
 
 function M:_do_place()
-  self:_cancel_tracking_if_needed()
-  if self._place_own_state == new_blueprint_module.custom_own_state.partial then
-    UIUtil.show_tips_by_text_id("Blueprint_UI_010")
-  end
-  local domain = self:_domain()
-  local fields = new_blueprint_module:build_blueprint_report_fields_by_key(domain, self._cur_key)
-  fields.access_method = new_blueprint_module.blueprint_use_access.handbook
-  CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.new_blueprint_use, "NewBlueprintUse", fields)
-  new_blueprint_module:set_place_report_ctx(domain, self._cur_key)
-  new_blueprint_module:set_blueprint_place_mode(true)
-  self:_begin_batch_hold(self._cur_key)
-  self:close_self()
-end
-
-function M:_cancel_tracking_if_needed()
-  local source_type = self:_tracking_source_type()
-  if source_type == nil then
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
     return
   end
-  if CsTrackingModuleUtil.IsTrackingByTrackType(tracking_module.track_type.feature, source_type, self._cur_key) then
-    tracking_module:set_tracking_by_track_type(tracking_module.track_type.feature, source_type, self._cur_key, false, true)
+  if new_blueprint_module:try_block_island_build_with_tip() then
+    return
   end
+  new_blueprint_module:request_place_session({
+    domain = self:_domain(),
+    key = self._cur_key,
+    origin = new_blueprint_module.place_origin.handbook,
+    follow_pointer = false,
+    access_method = new_blueprint_module.blueprint_use_access.handbook,
+    report_ctx = true,
+    locate_on_return = true
+  })
 end
 
 function M:_is_valid_key(key)
@@ -409,16 +420,12 @@ function M:_query_placeable(key)
   return CsNewBlueprintModuleUtil.GetBlueprintPlaceableCount(self:_domain(), key)
 end
 
-function M:_query_own_state(key)
-  return CsNewBlueprintModuleUtil.GetBlueprintOwnState(self:_domain(), key)
+function M:_place_scene_type()
+  return world_editor_module.edit_scene_type.outdoor
 end
 
 function M:_create_preview(key, world_pos, rotate)
   return CsNewBlueprintModuleUtil.CreateBlueprintPreview(self:_domain(), key, world_pos, rotate)
-end
-
-function M:_begin_batch_hold(key)
-  CsNewBlueprintModuleUtil.BeginBlueprintBatchHold(self:_domain(), key)
 end
 
 function M:_domain()
@@ -459,6 +466,29 @@ function M:_preview_rotate()
 end
 
 function M:_refresh_title_and_extra()
+end
+
+function M:_refresh_social_counts(data)
+  local like_count = data ~= nil and data.LikeCount or 0
+  local paste_count = data ~= nil and data.CopyCount or 0
+  self:_set_count_pair_active(self._img_like, self._txt_like_num, like_count)
+  self:_set_count_pair_active(self._img_paste, self._txt_paste_num, paste_count)
+  if not_null(self._trans_count_space) then
+    UIUtil.set_active(self._trans_count_space, 0 < like_count and 0 < paste_count)
+  end
+end
+
+function M:_set_count_pair_active(img, txt, count)
+  local visible = 0 < count
+  if not_null(img) then
+    UIUtil.set_active(img, visible)
+  end
+  if not_null(txt) then
+    UIUtil.set_active(txt, visible)
+    if visible then
+      UIUtil.set_text(txt, TextMapFormatUtil.FormatAbbreviation(count))
+    end
+  end
 end
 
 function M:_preview_framing_tuning()

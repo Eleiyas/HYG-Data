@@ -39,11 +39,9 @@ function M:__ctor()
   self._pre_state_machine_count = 0
   self._timeout = 60
   self._start_time = 0
-  self._lock_input = true
-  self._input_lock_released = false
 end
 
-function M:init(panel_class_name, guid, on_state_enter, on_state_ready, lock_input)
+function M:init(panel_class_name, guid, on_state_enter, on_state_ready)
   if guid == nil then
     Logger.LogError("[UIStateMachine]" .. panel_class_name .. " init, guid is nil")
     return
@@ -52,7 +50,6 @@ function M:init(panel_class_name, guid, on_state_enter, on_state_ready, lock_inp
   self._guid = guid
   self._on_state_enter = on_state_enter
   self._on_state_ready = on_state_ready
-  self._lock_input = lock_input
 end
 
 function M:set_state_machine_enable(enable)
@@ -88,10 +85,6 @@ function M:set_target_state(state, force_arrival)
   self._pending_force_arrival = false
   self._start_time = 0
   UIManagerInstance:register_state_machine(self._guid, self)
-  if self._lock_input then
-    self._input_lock_released = false
-    UIManagerInstance:register_input_lock(self._guid, self)
-  end
 end
 
 function M:bind_pre_state(pre_state_machine_guid, pre_state_machine_state)
@@ -222,29 +215,7 @@ function M:_on_target_state_achieved()
     self:set_target_state(pending, pending_force)
   else
     UIManagerInstance:unregister_state_machine(self._guid)
-    if self._lock_input and not self._input_lock_released then
-      UIManagerInstance:unregister_input_lock(self._guid)
-    end
-    self._input_lock_released = false
   end
-end
-
-function M:release_input_lock_early(expect_state)
-  expect_state = expect_state or EUIState.Show
-  if not self._state_machine_enable then
-    return
-  end
-  if not self._lock_input then
-    return
-  end
-  if self._input_lock_released then
-    return
-  end
-  if self._cur_state ~= expect_state then
-    return
-  end
-  self._input_lock_released = true
-  UIManagerInstance:unregister_input_lock(self._guid)
 end
 
 function M:is_res_loaded()

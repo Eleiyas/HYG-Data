@@ -23,6 +23,9 @@ function M:on_enable()
   if not is_null(self._trans_combo_effect) then
     UIUtil.set_active(self._trans_combo_effect, false)
   end
+  if not is_null(self.game_obj) then
+    self:inner_refresh()
+  end
 end
 
 function M:on_disable()
@@ -145,8 +148,12 @@ function M:inner_refresh()
     UIUtil.set_active(self._progress_bg_obj, show_long_press_item)
   end
   if show_long_press_item then
-    UIUtil.set_active(self._obj_amount, false)
-    UIUtil.set_active(self._icon, false)
+    if self._obj_amount then
+      UIUtil.set_active(self._obj_amount, false)
+    end
+    if self._icon then
+      UIUtil.set_active(self._icon, false)
+    end
     self:show()
     if player_controller_module:is_long_press_lock() then
       UIUtil.set_active(self._obj_lock, true)

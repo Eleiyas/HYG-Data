@@ -23,6 +23,8 @@ function M:init()
   self._tab_pending_cbs = {}
   self._tab_states = {}
   self._search_filter_panel = nil
+  self._closed_tab_ids = {}
+  self._handled_created_post_id = nil
 end
 
 function M:_reset_panel_state()
@@ -37,6 +39,7 @@ function M:_reset_panel_state()
   self._tab_pending_cbs = {}
   self._latest_search_tab_id = nil
   self._latest_search_token = nil
+  self._closed_tab_ids = {}
   if self._tab_states then
     for _, state in pairs(self._tab_states) do
       state.data_inited = false
@@ -60,6 +63,9 @@ end
 
 function M:on_open()
   base.on_open(self)
+  local last_created = little_corner_module:get_last_created_post()
+  self._handled_created_post_id = last_created and last_created.post_id
+  self:_refresh_tab_visibility()
   self:_select_default_tab()
   self:_refresh_fixed_ui()
   self:_refresh_lv_award_red_point()
@@ -67,7 +73,15 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  if self:_refresh_tab_visibility() then
+    self:_select_default_tab()
+  end
+  self:_refresh_tab_names()
   self:_refresh_category_tabs()
+  local last_created = little_corner_module:get_last_created_post()
+  if last_created and last_created.post_id ~= self._handled_created_post_id then
+    self:_on_create_post(last_created.post_id)
+  end
   self:_refresh_lv_award_red_point()
 end
 
@@ -94,6 +108,12 @@ function M:register_events()
   self:add_evt_listener(EventID.OnXhsFeedPostsUpdated, function(category)
     self:_on_feed_posts_updated(category)
   end)
+  self:add_evt_listener(EventID.OnXhsTagFeedPostsUpdated, function(tag_id)
+    self:_on_tag_feed_posts_updated(tag_id)
+  end)
+  self:add_evt_listener(EventID.OnXhsTagFeedActivityClosed, function(tag_id)
+    self:_on_festival_activity_closed(tag_id)
+  end)
   self:add_evt_listener(EventID.OnXhsFollowingFeedUpdated, function()
     self:_on_following_feed_updated()
   end)
@@ -117,6 +137,10 @@ function M:_add_ui_listener()
 end
 
 function M:_init_search_filter_panel()
+  if not little_corner_module.is_search_enabled then
+    UIUtil.set_active(self._rect_filter_group, false)
+    return
+  end
   self._search_filter_panel = self:add_panel("UI/LittleCorner/LittleCornerPostSearchOrFilterPanel", self._rect_filter_group)
   self._search_filter_panel:set_callbacks({
     on_search_submit = function(keyword)
@@ -216,6 +240,9 @@ function M:_on_sub_panel_clear()
 end
 
 function M:_current_tab_can_filter_or_search()
+  if not little_corner_module.is_search_enabled then
+    return false
+  end
   local behavior = little_corner_module:get_tab_behavior(self._active_tab)
   return behavior ~= nil and behavior.can_search
 end
@@ -263,6 +290,9 @@ function M:_collect_tab_category_id_list(tab_cfg)
 end
 
 function M:_request_search_for_tab(tab_cfg, state)
+  if not little_corner_module.is_search_enabled then
+    return
+  end
   state._search_token = (state._search_token or 0) + 1
   self._latest_search_tab_id = tab_cfg.id
   self._latest_search_token = state._search_token
@@ -270,6 +300,13 @@ function M:_request_search_for_tab(tab_cfg, state)
 end
 
 function M:_request_feed_for_tab(tab_cfg, is_first)
+  if little_corner_module:is_festival_tab(tab_cfg) then
+    local tag_id = little_corner_module:get_festival_tab_tag_id(tab_cfg)
+    if tag_id == 0 then
+      return false
+    end
+    return CsLittleCornerModuleUtil.GetXhsTagPost(is_first, tag_id) ~= false
+  end
   local category = self:_get_tab_feed_category(tab_cfg)
   return CsLittleCornerModuleUtil.GetXhsPost(is_first, category) ~= false
 end
@@ -283,7 +320,31 @@ function M:_select_default_tab()
   if category ~= nil and self:select_tab_by_category(category) then
     return
   end
-  self:on_tab_selected(self._tab_cfgs[1])
+  for _, cfg in ipairs(self._tab_cfgs) do
+    if self:_is_tab_visible(cfg) then
+      self:on_tab_selected(cfg)
+      return
+    end
+  end
+end
+
+function M:_is_tab_visible(tab_cfg)
+  return not self._closed_tab_ids[tab_cfg.id] and little_corner_module:is_tab_available(tab_cfg)
+end
+
+function M:_refresh_tab_visibility()
+  local active_hidden = false
+  for i, cfg in ipairs(self._tab_cfgs) do
+    local visible = self:_is_tab_visible(cfg)
+    local item = self._tab_items[i]
+    if item and not_null(item.game_obj) then
+      UIUtil.set_active(item.game_obj, visible)
+    end
+    if not visible and self._active_tab and self._active_tab.id == cfg.id then
+      active_hidden = true
+    end
+  end
+  return active_hidden
 end
 
 function M:select_tab_by_category(category)
@@ -291,7 +352,7 @@ function M:select_tab_by_category(category)
     return false
   end
   for _, cfg in ipairs(self._tab_cfgs) do
-    if self:_is_feed_tab(cfg) and self:_get_tab_feed_category(cfg) == category then
+    if self:_is_feed_tab(cfg) and self:_get_tab_feed_category(cfg) == category and self:_is_tab_visible(cfg) then
       self:on_tab_selected(cfg)
       return true
     end
@@ -309,6 +370,14 @@ function M:_refresh_category_tabs()
   end
 end
 
+function M:_refresh_tab_names()
+  for _, item in ipairs(self._tab_items) do
+    if not_null(item) then
+      item:refresh_name()
+    end
+  end
+end
+
 function M:_init_tabs()
   self._tab_cfgs = little_corner_module:get_sorted_tab_cfgs()
   for i, cfg in ipairs(self._tab_cfgs) do
@@ -322,7 +391,9 @@ function M:_init_tabs()
       data_inited = false
     }
     local index = i
-    local obj = self._list_item_binder:AddItem(0)
+    local template = little_corner_module.tab_item_template
+    local template_index = little_corner_module:is_festival_tab(cfg) and template.festival or template.normal
+    local obj = self._list_item_binder:AddItem(template_index)
     if not_null(obj) then
       local tab_item = self:add_panel(tab_item_cls, obj, {tab_cfg = cfg, panel = self})
       self._tab_items[index] = tab_item
@@ -393,6 +464,9 @@ function M:_ensure_post_list(tab_cfg, callback)
     pl:set_on_reach_bottom(function()
       self:_on_reach_bottom_for_tab(tab_id)
     end)
+    pl:set_on_reach_top(function()
+      self:_on_reach_top_for_tab(tab_id)
+    end)
     self._tab_post_lists[tab_id] = pl
     self._tab_loading[tab_id] = false
     if not_null(self._active_tab) and self._active_tab.id == tab_id then
@@ -433,6 +507,15 @@ function M:_request_tab_data(tab_cfg, is_first)
     state.is_loading = false
   end
   return is_dispatched
+end
+
+function M:_on_reach_top_for_tab(tab_id)
+  if not self._active_tab or self._active_tab.id ~= tab_id then
+    return
+  end
+  if self.holder and self.holder.on_post_list_reach_top then
+    self.holder:on_post_list_reach_top()
+  end
 end
 
 function M:_on_reach_bottom_for_tab(tab_id)
@@ -484,6 +567,10 @@ function M:_get_posts_for_tab_fast(tab_id, tab_cfg)
     if self:_is_tab_in_search_mode(tab_id) then
       return state.posts, true
     end
+    if little_corner_module:is_festival_tab(tab_cfg) then
+      local tag_id = little_corner_module:get_festival_tab_tag_id(tab_cfg, true)
+      return CsLittleCornerModuleUtil.GetTagFeedPosts(tag_id), false
+    end
     local category = self:_get_tab_feed_category(tab_cfg)
     return CsLittleCornerModuleUtil.GetCategoryFeedPosts(category), false
   elseif tab_cfg.type == tab_type.following then
@@ -516,19 +603,50 @@ function M:_on_feed_posts_updated(category)
     return
   end
   state.is_loading = false
-  if self._active_tab and self._active_tab.id == owner_tab_id then
-    local post_list = self._tab_post_lists[owner_tab_id]
-    if post_list then
-      post_list:refresh_list()
+  self:_refresh_tab_post_list(owner_tab_id)
+end
+
+function M:_on_tag_feed_posts_updated(tag_id)
+  for _, cfg in ipairs(self._tab_cfgs) do
+    if little_corner_module:is_festival_tab(cfg) and little_corner_module:get_festival_tab_tag_id(cfg, true) == tag_id then
+      local state = self._tab_states[cfg.id]
+      if state then
+        state.is_loading = false
+      end
+      self:_refresh_tab_post_list(cfg.id)
     end
   end
 end
 
+function M:_on_festival_activity_closed(tag_id)
+  for _, cfg in ipairs(self._tab_cfgs) do
+    if little_corner_module:is_festival_tab(cfg) and little_corner_module:get_festival_tab_tag_id(cfg, true) == tag_id then
+      self._closed_tab_ids[cfg.id] = true
+      local state = self._tab_states[cfg.id]
+      if state then
+        state.is_loading = false
+        state.data_inited = false
+      end
+    end
+  end
+  if self:_refresh_tab_visibility() then
+    self:_select_default_tab()
+    self:_refresh_category_tabs()
+  end
+end
+
 function M:_on_following_feed_updated()
-  if not self._active_tab or self._active_tab.type ~= tab_type.following then
+  local following_tab_cfg
+  for _, cfg in ipairs(self._tab_cfgs) do
+    if cfg.type == tab_type.following then
+      following_tab_cfg = cfg
+      break
+    end
+  end
+  if not following_tab_cfg then
     return
   end
-  local tab_id = self._active_tab.id
+  local tab_id = following_tab_cfg.id
   local state = self._tab_states[tab_id]
   state.is_loading = false
   state.has_more = CsLittleCornerModuleUtil.FollowingFeedHasMore
@@ -536,10 +654,7 @@ function M:_on_following_feed_updated()
   if not_null(posts) and posts.Count > 0 then
     state.page = state.page + 1
   end
-  local post_list = self._tab_post_lists[tab_id]
-  if post_list then
-    post_list:refresh_list()
-  end
+  self:_refresh_tab_post_list(tab_id)
 end
 
 function M:_on_search_result_updated(new_posts)
@@ -565,12 +680,7 @@ function M:_on_search_result_updated(new_posts)
   for i = 0, new_posts.Count - 1 do
     table.insert(state.posts, new_posts[i])
   end
-  if self._active_tab and self._active_tab.id == owner_tab_id then
-    local post_list = self._tab_post_lists[owner_tab_id]
-    if post_list then
-      post_list:refresh_list()
-    end
-  end
+  self:_refresh_tab_post_list(owner_tab_id)
 end
 
 function M:_on_post_deleted(post_id)
@@ -585,25 +695,24 @@ function M:_on_post_deleted(post_id)
       end
     end
   end
-  if self._active_tab then
-    local post_list = self._tab_post_lists[self._active_tab.id]
-    if post_list then
-      post_list:refresh_list()
-    end
+  for tab_id, _ in pairs(self._tab_post_lists) do
+    self:_refresh_tab_post_list(tab_id)
+  end
+end
+
+function M:_refresh_tab_post_list(tab_id)
+  local post_list = self._tab_post_lists[tab_id]
+  if post_list then
+    post_list:refresh_list()
   end
 end
 
 function M:_on_create_post(post_id)
-  if not self._active_tab then
-    return
-  end
-  local tab_id = self._active_tab.id
-  if self:_is_tab_in_search_mode(tab_id) then
-    return
-  end
-  local post_list = self._tab_post_lists[tab_id]
-  if post_list then
-    post_list:insert_item_at_top()
+  self._handled_created_post_id = post_id
+  for tab_id, post_list in pairs(self._tab_post_lists) do
+    if not self:_is_tab_in_search_mode(tab_id) then
+      post_list:insert_item_at_top(post_id)
+    end
   end
 end
 
@@ -619,7 +728,8 @@ function M:_refresh_lv_award_red_point()
   if is_null(self._red_point_lv_award) then
     return
   end
-  self._red_point_lv_award:ShowRedPoint(little_corner_module:get_little_corner_reward_red_dot_state())
+  local red_point_type, num = little_corner_module:get_little_corner_entrance_red_dot_state()
+  little_corner_module:apply_red_point(self._red_point_lv_award, red_point_type, num)
 end
 
 return M

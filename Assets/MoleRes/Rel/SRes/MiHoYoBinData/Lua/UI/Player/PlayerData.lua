@@ -65,6 +65,26 @@ function player_module:format_rename_cd_tips()
   return UIUtil.get_text_by_id("PLAYER_INFO_TIPS", hours)
 end
 
+function player_module:get_mainland_rename_cd_remain_sec()
+  local player_data = player_module:get_player_data()
+  if is_null(player_data) or is_null(player_data.playerServerData) then
+    return 0
+  end
+  local next_rename_time = tonumber(player_data.playerServerData.NextRenameMainlandTime) or 0
+  if next_rename_time <= 0 then
+    return 0
+  end
+  return math.max(0, next_rename_time - CsServerTimeModuleUtil.ServerUtcNowTimeStamp())
+end
+
+function player_module:format_mainland_rename_cd_tips()
+  local remain_sec = player_module:get_mainland_rename_cd_remain_sec()
+  if remain_sec <= 0 then
+    return nil
+  end
+  return UIUtil.get_text_by_id("Road_Name_Confirm12", UIUtil.format_left_time(remain_sec))
+end
+
 function player_module:sync_rename_nick_rsp(server_data)
   if is_null(server_data) then
     return
@@ -123,11 +143,32 @@ function player_module:get_cur_equip_tool_index()
     if not is_null(player_data) then
       self._cur_equip_tool_index = 0
       local cur_tool_guid = player_data:GetCurHandInItemGuid()
+      local cur_config_id = 0
+      if cur_tool_guid == 0 then
+        cur_config_id = CsToolUtil.GetCurrentToolConfigId(player_module:get_player_guid()) or 0
+      end
+      local config_fallback
       for i, v in pairs(all_tools) do
-        if cur_tool_guid ~= 0 and v.ItemGuid == cur_tool_guid or cur_tool_guid == 0 and v.BareSlot then
+        if cur_tool_guid ~= 0 and v.ItemGuid == cur_tool_guid then
           self._cur_equip_tool_index = i
           break
         end
+        if cur_tool_guid == 0 and cur_config_id ~= 0 and not v.BareSlot and v.ConfigId == cur_config_id then
+          if v.ItemGuid == 0 then
+            self._cur_equip_tool_index = i
+            config_fallback = nil
+            break
+          elseif config_fallback == nil then
+            config_fallback = i
+          end
+        end
+        if cur_tool_guid == 0 and cur_config_id == 0 and v.BareSlot then
+          self._cur_equip_tool_index = i
+          break
+        end
+      end
+      if self._cur_equip_tool_index == 0 and config_fallback then
+        self._cur_equip_tool_index = config_fallback
       end
     end
   end

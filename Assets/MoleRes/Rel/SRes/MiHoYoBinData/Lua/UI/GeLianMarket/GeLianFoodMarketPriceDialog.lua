@@ -73,16 +73,7 @@ function M:_ensure_price_items(count)
 end
 
 function M:_get_growth_days(crop_tag)
-  if not string.is_valid(crop_tag) then
-    return 0
-  end
-  local plant_cfg_table = ExcelDataUtil.get_table(typeof(BCropPlantCfg)) or {}
-  for _, plant_cfg in pairs(plant_cfg_table) do
-    if plant_cfg.name == crop_tag then
-      return plant_cfg.stageseedlingidlistLength or 0
-    end
-  end
-  return 0
+  return gelian_market_module:get_growth_days_by_tag(crop_tag)
 end
 
 function M:_reset_position()

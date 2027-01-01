@@ -14,8 +14,8 @@ function M:render(view_data)
   local is_expired = expire_time <= 0 or expire_time <= now
   self._state_group_expired:SetState(is_expired and ExpiredState.Expired or ExpiredState.NotExpired)
   if is_expired then
-    local ratio = gelian_market_module.sell_adapter.get_ordinary_discount_basis_points()
-    local ratio_text = string.format("%d%%", ratio)
+    local ratio = gelian_market_module.sell_util.get_ordinary_discount_basis_points()
+    local ratio_text = TextMapFormatUtil.FormatPercent(ratio / 100, 0)
     UIUtil.set_text_by_id(self._txt_info, "Market_CropUp_ExpiredInfo", ratio_text)
     return
   end

@@ -41,7 +41,7 @@ function M:_refresh_tag_item(data)
     return
   end
   self._tag_item:set_active(true)
-  self._tag_item:refresh(info, true)
+  self._tag_item:refresh(info, data.is_unlock ~= false)
 end
 
 function M:_refresh_stack_list(data)
@@ -66,8 +66,9 @@ function M:_refresh_stack_list(data)
     if entry and not is_null(entry.obj) and entry.panel then
       UIUtil.set_active(entry.obj, true)
       entry.panel:set_item_data(stack_data.cfg_id, stack_data.num, stack_data.server_data)
-      entry.panel:bind_item_info_btn(stack_data.cfg_id)
-      UIUtil.set_active(entry.panel._img_undonated, self:_should_show_mark(stack_data, info))
+      entry.panel:set_lustrous(cooking_module:is_stack_lustrous(stack_data.server_data))
+      entry.panel:bind_item_info_btn(stack_data.cfg_id, nil, nil, stack_data.server_data)
+      UIUtil.set_active(entry.panel._img_undonated, self:_should_show_mark(stack_data, info, data.check_rank ~= false))
     end
   end
   for i = count + 1, #self._stack_entries do
@@ -78,12 +79,15 @@ function M:_refresh_stack_list(data)
   end
 end
 
-function M:_should_show_mark(stack_data, info)
+function M:_should_show_mark(stack_data, info, check_rank)
   if is_null(stack_data) then
     return false
   end
   local sd = stack_data.server_data
   if not_null(sd) and sd.isProtectedItem then
+    return true
+  end
+  if cooking_module:is_stack_lustrous(sd) then
     return true
   end
   local cfg = item_module:get_cfg_by_id(stack_data.cfg_id)
@@ -92,6 +96,9 @@ function M:_should_show_mark(stack_data, info)
   end
   if item_module:is_animal(stack_data.cfg_id, cfg) and not CsGalleryModuleUtil.HasDonated(stack_data.cfg_id) then
     return true
+  end
+  if not check_rank then
+    return false
   end
   return self:_is_rank_mismatch(cfg, info)
 end

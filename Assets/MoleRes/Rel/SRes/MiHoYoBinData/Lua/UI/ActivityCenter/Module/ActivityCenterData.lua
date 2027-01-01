@@ -40,6 +40,11 @@ function activity_center_module:get_prefab_path(activity_id)
   return ui_cfg.uiprefab
 end
 
+function activity_center_module:is_activity_reward_list_plus_enabled(activity_id)
+  local ui_cfg = self:get_ui_cfg(activity_id)
+  return ui_cfg ~= nil and ui_cfg.rewardlistplus == true
+end
+
 function activity_center_module:is_tracker_reached(tracker_id)
   if tracker_id == nil or tracker_id == 0 then
     return true
@@ -123,16 +128,174 @@ function activity_center_module:get_category_by_activity_id(activity_id)
   return ui_cfg.tab
 end
 
+function activity_center_module:get_external_finish(activity_id)
+  local data = self:get_activity_by_id(activity_id)
+  if data == nil or data.Type ~= self.activity_type.jump then
+    return nil
+  end
+  local snapshot = data.ExternalFinish
+  if snapshot == nil or not snapshot.HasData then
+    return nil
+  end
+  return snapshot
+end
+
+function activity_center_module:can_claim_external_finish(activity_id)
+  local snapshot = self:get_external_finish(activity_id)
+  if snapshot == nil or snapshot.CanClaim ~= true then
+    return false
+  end
+  local data = self:get_activity_by_id(activity_id)
+  return data ~= nil and data.IsAdvance ~= true
+end
+
+function activity_center_module:is_external_finish_claimed(activity_id)
+  local snapshot = self:get_external_finish(activity_id)
+  return snapshot ~= nil and snapshot.State == self.external_finish_state.taken
+end
+
+function activity_center_module:get_external_finish_reward_list(activity_id)
+  local snapshot = self:get_external_finish(activity_id)
+  if snapshot == nil then
+    return nil
+  end
+  local count = snapshot.RewardCount or 0
+  if count <= 0 then
+    return nil
+  end
+  local list = {}
+  for index = 0, count - 1 do
+    list[#list + 1] = {
+      item_id = snapshot:GetRewardItemId(index),
+      count = snapshot:GetRewardItemCount(index)
+    }
+  end
+  return list
+end
+
+function activity_center_module:get_external_finish_status_text(snapshot)
+  if snapshot == nil or not snapshot.HasData then
+    return ""
+  end
+  local state = self.external_finish_state
+  local grant_mode = self.external_finish_grant_mode
+  local text_ids = self.external_finish_text_id
+  local cur_state = snapshot.State
+  if cur_state == state.locked then
+    local text = UIUtil.get_text_by_id(text_ids.locked)
+    local tips_id = self.external_finish_query_tips_id[snapshot.QueryStatus]
+    if tips_id ~= nil then
+    end
+    return text
+  end
+  if cur_state == state.unlocked then
+    if snapshot.GrantMode == grant_mode.claim then
+      return UIUtil.get_text_by_id(text_ids.unlocked_claim)
+    end
+    return UIUtil.get_text_by_id(text_ids.unlocked_mail)
+  end
+  if cur_state == state.taken then
+    if snapshot.IsSentByMail then
+      return UIUtil.get_text_by_id(text_ids.taken_mail)
+    end
+    return UIUtil.get_text_by_id(text_ids.taken_claimed)
+  end
+  if cur_state == state.expired then
+    return UIUtil.get_text_by_id(text_ids.expired)
+  end
+  return ""
+end
+
+function activity_center_module:get_mail_reward_data(activity_id)
+  local data = self:get_activity_by_id(activity_id)
+  if data == nil or data.Type ~= self.activity_type.mail_reward or not data.HasData then
+    return nil
+  end
+  return data
+end
+
+function activity_center_module:get_mail_reward_list(activity_id)
+  local data = self:get_mail_reward_data(activity_id)
+  if data == nil then
+    return nil
+  end
+  local count = data.RewardCount or 0
+  if count <= 0 then
+    return nil
+  end
+  local list = {}
+  for index = 0, count - 1 do
+    list[#list + 1] = {
+      item_id = data:GetRewardItemId(index),
+      count = data:GetRewardItemCount(index)
+    }
+  end
+  return list
+end
+
+function activity_center_module:can_take_mail_reward(activity_id)
+  local data = self:get_mail_reward_data(activity_id)
+  return data ~= nil and data.CanClaim == true
+end
+
+local function _has_dismissed_temp_preheat()
+  local d1 = CsActivityCenterModuleUtil.GetActivityById(80030)
+  if d1 ~= nil and d1.IsAdvance and red_point_module:is_recorded(red_point_module.red_point_type.activity_preheat_new_year_sprint_seen) then
+    return true
+  end
+  local d2 = CsActivityCenterModuleUtil.GetActivityById(80036)
+  if d2 ~= nil and d2.IsAdvance and red_point_module:is_recorded(red_point_module.red_point_type.activity_preheat_valentine_seen) then
+    return true
+  end
+  return false
+end
+
+local function _aggregate_temp_red_dot_by_ids(ids)
+  local best = RedPointType.None
+  for _, id in ipairs(ids) do
+    local t = activity_center_module:get_red_dot_type(id)
+    if t == RedPointType.GiftRP then
+      return RedPointType.GiftRP
+    elseif t == RedPointType.StrongRP then
+      best = RedPointType.StrongRP
+    elseif t == RedPointType.NewRp and best == RedPointType.None then
+      best = RedPointType.NewRp
+    end
+  end
+  return best
+end
+
 function activity_center_module:get_red_dot_type(activity_id)
+  if activity_id == 80030 or activity_id == 80036 then
+    local data = CsActivityCenterModuleUtil.GetActivityById(activity_id)
+    if data ~= nil and data.IsAdvance and CsActivityCenterModuleUtil.GetRedDotType(activity_id) == RedPointType.StrongRP then
+      local rp_enum = activity_id == 80030 and red_point_module.red_point_type.activity_preheat_new_year_sprint_seen or red_point_module.red_point_type.activity_preheat_valentine_seen
+      return red_point_module:is_recorded(rp_enum) and RedPointType.None or RedPointType.StrongRP
+    end
+  end
   return CsActivityCenterModuleUtil.GetRedDotType(activity_id)
 end
 
 function activity_center_module:get_any_red_dot_type_by_tab_category(category)
+  if _has_dismissed_temp_preheat() and CsActivityCenterModuleUtil.GetAnyRedDotTypeByTabCategory(category) == RedPointType.StrongRP then
+    return _aggregate_temp_red_dot_by_ids(self:get_ids_by_category(category))
+  end
   return CsActivityCenterModuleUtil.GetAnyRedDotTypeByTabCategory(category)
 end
 
 function activity_center_module:get_any_red_dot_type()
+  if _has_dismissed_temp_preheat() and CsActivityCenterModuleUtil.GetAnyRedDotType() == RedPointType.StrongRP then
+    return _aggregate_temp_red_dot_by_ids(self:get_visible_activity_ids())
+  end
   return CsActivityCenterModuleUtil.GetAnyRedDotType()
+end
+
+function activity_center_module:get_phone_app_red_dot_type()
+  if _has_dismissed_temp_preheat() and CsActivityCenterModuleUtil.GetPhoneAppRedDotType() == RedPointType.StrongRP then
+    local t = self:get_any_red_dot_type()
+    return t == RedPointType.NewRp and RedPointType.None or t
+  end
+  return CsActivityCenterModuleUtil.GetPhoneAppRedDotType()
 end
 
 function activity_center_module:get_task_name_and_desc(task_id)
@@ -144,6 +307,37 @@ function activity_center_module:get_task_name_and_desc(task_id)
     return "", ""
   end
   return step_cfg.name_l10n:ToString(), step_cfg.desc_l10n:ToString()
+end
+
+local activity_reward_list_cache = {}
+local EMPTY_ACTIVITY_REWARD_LIST = {}
+
+function activity_center_module:get_activity_reward_list(activity_id)
+  if activity_id == nil or activity_id <= 0 then
+    return EMPTY_ACTIVITY_REWARD_LIST
+  end
+  local cached = activity_reward_list_cache[activity_id]
+  if cached ~= nil then
+    return cached
+  end
+  local ui_cfg = self:get_ui_cfg(activity_id)
+  if ui_cfg == nil or not string.is_valid(ui_cfg.rewardlist) then
+    return EMPTY_ACTIVITY_REWARD_LIST
+  end
+  local reward_list = {}
+  for entry in string.gmatch(ui_cfg.rewardlist, "([^;]+)") do
+    local normalized_entry = string.gsub(entry, "%s+", "")
+    local item_id_text, count_text = string.match(normalized_entry, "^(%d+),(%d+)$")
+    local item_id = tonumber(item_id_text)
+    local count = tonumber(count_text)
+    if item_id ~= nil and 0 < item_id and count ~= nil and 0 < count then
+      reward_list[#reward_list + 1] = {item_id = item_id, count = count}
+    else
+      Logger.LogWarning(string.format("[ActivityCenter] activity=%s RewardList invalid entry: '%s'", tostring(activity_id), tostring(entry)))
+    end
+  end
+  activity_reward_list_cache[activity_id] = reward_list
+  return reward_list
 end
 
 local EMPTY_REWARD_ID_LIST = {}

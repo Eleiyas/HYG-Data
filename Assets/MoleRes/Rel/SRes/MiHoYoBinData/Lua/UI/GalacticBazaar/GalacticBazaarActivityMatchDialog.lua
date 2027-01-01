@@ -1,6 +1,9 @@
 local M = G.Class("GalacticBazaarActivityMatchDialog", G.UIWindow)
 local base = G.UIWindow
 local galactic_bazaar_activity_match_person_cls = "UI/GalacticBazaar/GalacticBazaarActivityMatchPersonItem"
+local DANCE_ACTIVITY_ID = 1
+local APPRAISAL_ACTIVITY_ID = 2
+local dance_select_music_page_cls = "UI/GalacticBazaar/GalacticBazaarDanceSelectMusicPage"
 
 function M:init()
   base.init(self)
@@ -64,6 +67,14 @@ function M:_add_btn_listener()
   end)
   self:bind_callback(self._btn_start, pack(self, M._on_btn_start))
   self:bind_callback(self._btn_quit, pack(self, M._on_btn_quit))
+  self:bind_callback(self._btn_change_song, pack(self, M._on_btn_change_song))
+end
+
+function M:_on_btn_change_song()
+  if not CsSceneActivityModuleUtil.IsLocalPlayerDanceMatchLeader(self._activity_id) then
+    return
+  end
+  UIManagerInstance:open(dance_select_music_page_cls)
 end
 
 function M:_on_btn_start()
@@ -102,9 +113,9 @@ function M:_on_btn_quit()
 end
 
 function M:refresh_view()
-  if self._activity_id == 1 then
+  if self._activity_id == DANCE_ACTIVITY_ID then
     self._activity_type_state:SetState(0)
-  elseif self._activity_id == 2 then
+  elseif self._activity_id == APPRAISAL_ACTIVITY_ID then
     self._activity_type_state:SetState(1)
   end
   local raw_person_list = CsSceneActivityModuleUtil.GetActivityMatchPlayerInfoList(self._activity_id)
@@ -126,7 +137,12 @@ function M:refresh_view()
     self:close_self()
     return
   end
-  UIUtil.set_text(self._tst_matching, total_count .. "/" .. player_capacity)
+  UIUtil.set_text(self._tst_matching, TextMapFormatUtil.FormatInteger(total_count) .. "/" .. TextMapFormatUtil.FormatInteger(player_capacity))
+  local match_leader_uid = 0
+  if self._activity_id == DANCE_ACTIVITY_ID then
+    match_leader_uid = CsSceneActivityModuleUtil.GetDanceMatchLeaderUid(self._activity_id)
+  end
+  self:_refresh_activity_dynamic_info()
   local person_count = #person_list
   if player_capacity > person_count then
     for i = person_count + 1, player_capacity do
@@ -134,8 +150,34 @@ function M:refresh_view()
     end
   end
   galactic_bazaar_module:generate_and_refreshitems(self, self._person_pool, person_list, self._trans_item, self._trans_content, galactic_bazaar_activity_match_person_cls, function(item, data)
-    item:_refresh_view(data, self._activity_id)
+    item:_refresh_view(data, self._activity_id, match_leader_uid)
   end)
+end
+
+function M:_refresh_activity_dynamic_info()
+  if self._activity_id == DANCE_ACTIVITY_ID then
+    self:_refresh_dance_song_info()
+    return
+  end
+  UIUtil.set_active(self._btn_change_song, false)
+  if self._activity_id == APPRAISAL_ACTIVITY_ID then
+    self:_refresh_appraisal_theme_info()
+  end
+end
+
+function M:_refresh_appraisal_theme_info()
+  UIUtil.set_text_with_dynamic_sprite(self._txt_dynamic, CsSceneActivityModuleUtil.GetCurAppraisalCompetitionTitle())
+end
+
+function M:_refresh_dance_song_info()
+  local music_id = CsSceneActivityModuleUtil.GetDanceMatchMusicId(self._activity_id)
+  local music_cfg = galactic_bazaar_module:get_dance_music_diffi_cfg(music_id, 0)
+  UIUtil.set_text(self._txt_dynamic, galactic_bazaar_module:get_dance_music_name(music_id))
+  if music_cfg and string.is_valid(music_cfg.theme) then
+    UIUtil.set_image(self._img_song, music_cfg.theme, self:get_load_proxy())
+  end
+  self._txt_song_diffcult_state:SetState(CsSceneActivityModuleUtil.GetDanceMatchDifficulty(self._activity_id))
+  UIUtil.set_active(self._btn_change_song, CsSceneActivityModuleUtil.IsLocalPlayerDanceMatchLeader(self._activity_id))
 end
 
 return M

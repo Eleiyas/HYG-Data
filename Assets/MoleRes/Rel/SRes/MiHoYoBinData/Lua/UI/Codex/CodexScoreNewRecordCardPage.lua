@@ -127,7 +127,7 @@ function M:_refresh_icon(curr_data)
     return
   end
   local icon_id = curr_data.IdCfg.id or 0
-  item_module:set_item_big_icon_with_prismatic(self._img_icon_dynamic, 0, item_module:get_cfg_by_id(icon_id), self:get_load_proxy(), self._img_icon_dynamic_prismatic)
+  item_module:set_item_big_icon(self._img_icon_dynamic, 0, item_module:get_cfg_by_id(icon_id), self:get_load_proxy())
 end
 
 function M:_refresh_type_state(curr_data, is_creature)

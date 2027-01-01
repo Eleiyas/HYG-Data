@@ -177,11 +177,11 @@ function M:_get_destructible_count()
   if not player_guid or player_guid == 0 then
     return -1
   end
-  local ok, tool_info = EntityUtil.try_get_avatar_hand_tool_info(player_guid)
-  if not ok or is_null(tool_info) or tool_info.MakeGuid == nil or 0 >= tool_info.MakeGuid then
+  local make_guid = EntityUtil.get_avatar_hand_tool_make_guid(player_guid)
+  if make_guid == nil or make_guid <= 0 then
     return -1
   end
-  return CsUIUtil.GetItemRemainUseTimesByMakeGuid(tool_info.MakeGuid)
+  return CsUIUtil.GetItemRemainUseTimesByMakeGuid(make_guid)
 end
 
 function M:_get_max_use_times(item_id)

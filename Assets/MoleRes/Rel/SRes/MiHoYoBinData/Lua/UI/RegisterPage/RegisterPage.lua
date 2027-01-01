@@ -50,6 +50,7 @@ function M:on_enable()
   self._register_succeed = false
   UIUtil.set_active(self._panels_obj, true)
   self:show_panel(panel_type.register)
+  self:_refresh_title()
   CsHYGGlobalPostProcessManagerUtil.EnableBlur(0, 0.4)
 end
 
@@ -87,11 +88,14 @@ end
 
 function M:register_events()
   base.register_events(self)
-  self:add_lua_listener(lua_event_module.event_type.on_player_title_change, function()
-    UIUtil.set_active(self._btn_title, social_module.pre_title == "")
-    UIUtil.set_active(self.btn_title_re, social_module.pre_title ~= "")
-    UIUtil.set_text(self._txt_title, social_module:parse_display_title(social_module.pre_title, social_module.after_title))
-  end)
+  self:add_evt_listener(EventID.LuaOnPlayerTitleChange, pack(self, M._refresh_title))
+end
+
+function M:_refresh_title()
+  local title = social_module:get_self_display_title()
+  UIUtil.set_active(self._btn_title, title == "")
+  UIUtil.set_active(self.btn_title_re, title ~= "")
+  UIUtil.set_text(self._txt_title, title)
 end
 
 function M:bind_input_action()

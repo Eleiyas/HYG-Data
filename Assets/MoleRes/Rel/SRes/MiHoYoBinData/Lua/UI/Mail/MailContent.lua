@@ -41,21 +41,24 @@ function M:_add_btn_listener()
   self:bind_callback(self._button_take, pack(self, M._on_btn_take_reward))
 end
 
-function M:refresh_view(mail_data)
-  self._mail_data = mail_data
+function M:refresh_view(mail_vm)
+  self._mail_vm = mail_vm
   self:_read_mail()
-  UIUtil.set_text(self._txt_title, self._mail_data.text_data.title)
-  self._txt_content.text = mails_module:format_mail_content(self._mail_data.text_data)
-  local send_dt = TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(self._mail_data.send_time):ToLocalTime()
+  UIUtil.set_text(self._txt_title, self._mail_vm.raw.text_data.title)
+  self._txt_content.text = mails_module:format_mail_content(self._mail_vm.raw.text_data)
+  local send_dt = TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(self._mail_vm.recv_time):ToLocalTime()
   UIUtil.set_text(self._txt_time, TextMapFormatUtil.FormatDateYMD(send_dt) .. " " .. string.format("%02d:%02d:%02d", send_dt.Hour, send_dt.Minute, send_dt.Second))
-  local mail_has_reward_not_taken = mails_module:mail_has_reward_not_taken(self._mail_data)
+  local mail_has_reward_not_taken = mail_full_module:vm_has_reward_not_taken(self._mail_vm)
   UIUtil.set_active(self._button_delete, not mail_has_reward_not_taken)
-  UIUtil.set_text(self._txt_from, self._mail_data.text_data.sender)
-  UIUtil.set_active(self._button_take, not self._mail_data.attachment.is_taken and mails_module:mail_has_rewards(self._mail_data))
+  UIUtil.set_text(self._txt_from, self._mail_vm.raw.text_data.sender)
+  UIUtil.set_active(self._button_take, not self._mail_vm.is_taken and mail_full_module:vm_has_rewards(self._mail_vm))
   self:_refresh_attachment()
 end
 
 function M:_on_click_content(url)
+  if mails_module:try_block_mail_with_tip() then
+    return
+  end
   self:_lock_url_input()
   if string.find(url, "^external:") then
     local real_url = string.sub(url, #"external:" + 1)
@@ -90,24 +93,24 @@ function M:_unlock_url_input()
 end
 
 function M:_refresh_attachment()
-  local has_attachment = mails_module:mail_has_rewards(self._mail_data)
+  local has_attachment = mail_full_module:vm_has_rewards(self._mail_vm)
   UIUtil.set_active(self._trans_gift_list, has_attachment)
   if has_attachment == false then
     return
   end
-  local count = #self._mail_data.attachment.item_list
+  local count = #self._mail_vm.rewards
   Logger.Log("[MailContent] RewardCount:" .. tostring(count))
   self._scroll_view_gift:Init(pack(self, M._refresh_attachment_item), count)
 end
 
 function M:_refresh_attachment_item(trans, index)
   UIUtil.set_active(trans, true)
-  local has_attachment = mails_module:mail_has_rewards(self._mail_data)
+  local has_attachment = mail_full_module:vm_has_rewards(self._mail_vm)
   if has_attachment == false then
     return
   end
   index = index + 1
-  local attachment_item_data = self._mail_data.attachment.item_list[index]
+  local attachment_item_data = self._mail_vm.rewards[index]
   if attachment_item_data == nil then
     return
   end
@@ -117,50 +120,56 @@ function M:_refresh_attachment_item(trans, index)
     mail_reward = self:add_panel(self._mail_reward_cls, trans)
     self._mail_rewards[instance_id] = mail_reward
   end
-  mail_reward:refresh_view(attachment_item_data, self._mail_data.attachment.is_taken)
+  mail_reward:refresh_view(attachment_item_data, self._mail_vm.is_taken)
 end
 
 function M:_on_delete()
-  if self._mail_data == nil then
+  if mails_module:try_block_mail_with_tip() then
     return
   end
-  local mail_has_reward_not_taken = mails_module:mail_has_reward_not_taken(self._mail_data)
+  if self._mail_vm == nil then
+    return
+  end
+  local mail_has_reward_not_taken = mail_full_module:vm_has_reward_not_taken(self._mail_vm)
   if mail_has_reward_not_taken then
     return
   end
   local popup = UIUtil.get_confirm_popup()
   popup:set_texts(UIUtil.get_text_by_id("CONFIRM_DELETE_MAIL"), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), nil)
   popup:set_callbacks(function()
-    local id_list = {
-      self._mail_data.mail_id
-    }
-    mails_module:del_mail_req(id_list)
+    mail_full_module:delete({
+      self._mail_vm
+    })
   end)
   popup:show()
 end
 
 function M:_read_mail()
-  if mails_module == nil or self._mail_data == nil then
+  if mails_module == nil or self._mail_vm == nil then
     return
   end
-  if not self._mail_data.is_read then
-    local id_list = {
-      self._mail_data.mail_id
-    }
-    mails_module:read_mail_req(id_list)
+  if not self._mail_vm.is_read then
+    mail_full_module:mark_read({
+      self._mail_vm
+    })
   end
 end
 
 function M:_on_btn_take_reward()
-  if is_null(self._mail_data) then
+  if mails_module:try_block_mail_with_tip() then
     return
   end
-  local id_list = {}
-  table.insert(id_list, self._mail_data.mail_id)
-  if not self._mail_data.is_read then
-    mails_module:read_mail_req(id_list)
+  if is_null(self._mail_vm) then
+    return
   end
-  mails_module:take_mail_attachment_req(id_list)
+  if not self._mail_vm.is_read then
+    mail_full_module:mark_read({
+      self._mail_vm
+    })
+  end
+  mail_full_module:take_reward({
+    self._mail_vm
+  })
 end
 
 return M

@@ -1,8 +1,18 @@
 local M = {}
 local DETAIL_STATE_DEFAULT = 0
 local DETAIL_STATE_TIPS = 1
+local DETAIL_STATE_CHILD_DEFAULT = 2
+local DETAIL_STATE_CHILD_TIPS = 3
 local DETAIL_STATE_GROUP_PATH = "state_Group"
 local DETAIL_BUTTON_PATH = "Name/Btn_Help_Dark"
+
+local function _calc_detail_state(setting_entry, has_detail)
+  local is_child = setting_entry.IsChildEntry == true
+  if is_child then
+    return has_detail and DETAIL_STATE_CHILD_TIPS or DETAIL_STATE_CHILD_DEFAULT
+  end
+  return has_detail and DETAIL_STATE_TIPS or DETAIL_STATE_DEFAULT
+end
 
 function M:_bind_setting_detail_button(item_go, setting_entry)
   if is_null(item_go) or setting_entry == nil then
@@ -14,7 +24,7 @@ function M:_bind_setting_detail_button(item_go, setting_entry)
     return
   end
   local detail_data = setting_entry.detailData
-  state_group:SetState(detail_data ~= nil and DETAIL_STATE_TIPS or DETAIL_STATE_DEFAULT)
+  state_group:SetState(_calc_detail_state(setting_entry, detail_data ~= nil))
   if detail_data == nil then
     return
   end

@@ -28,7 +28,7 @@ function M:_show_process_bar(is_show)
 end
 
 function M:_on_update_ui(msg)
-  if msg and msg.isPreDownload then
+  if msg and (msg.isPreDownload or msg.isPackageDownload or msg.isVoiceTopUp) then
     return
   end
   self._b_all_complete = msg.allComplete
@@ -76,10 +76,22 @@ function M:_on_all_complete()
 end
 
 function M:_on_click_enter()
+  if CsDownloadManagerUtil.IsPreDownloading() and not CsDownloadManagerUtil.IsInGamePreDownloadEnabled() then
+    local popup = UIUtil.get_confirm_popup()
+    popup:set_texts(UIUtil.get_text_by_id("Pre_Download_Tips_01"), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), nil)
+    popup:set_callbacks(function()
+      CsDownloadManagerUtil.PausePreDownloadWithReason(PreDownloadReportEnum.pause_reason.enter_game)
+      self.holder:on_predownload_paused()
+      self:_do_click_enter()
+    end)
+    popup:show()
+    return
+  end
   self:_do_click_enter()
 end
 
 function M:_do_click_enter()
+  self.holder:on_click_enter_game()
   EventCenter.Broadcast(EventID.ClickToEnter, nil)
 end
 

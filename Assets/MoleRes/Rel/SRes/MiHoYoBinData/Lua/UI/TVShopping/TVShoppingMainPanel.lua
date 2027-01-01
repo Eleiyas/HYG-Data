@@ -1,7 +1,9 @@
 local M = G.Class("TVShoppingMainPanel", G.UIPanel)
 local base = G.UIPanel
 local tab_cls_name = "UI/TVShopping/TVShoppingTab"
+local top_tab_cls_name = "UI/TVShopping/TVShoppingTopTab"
 local coin_item_view_cls = common_ui_module.common_coin_item_view_cls
+local FAV_BUBBLE_DURATION = 5
 
 function M:init()
   base.init(self)
@@ -9,6 +11,7 @@ function M:init()
   self._top_tab_toggles = {}
   self._top_tab_data = nil
   self._on_top_tab_click = nil
+  self._fav_bubble_generation = 0
 end
 
 function M:on_create()
@@ -28,6 +31,12 @@ end
 function M:on_enable()
   base.on_enable(self)
   self._tab_type = self:get_extra_data().tab_type
+  self:_hide_fav_bubble()
+end
+
+function M:on_disable()
+  base.on_disable(self)
+  self:_hide_fav_bubble()
 end
 
 function M:update_coin_by_main_tab(main_tab_id)
@@ -65,10 +74,9 @@ function M:_on_favorite_tog(is_on)
     self:_change_panel(TVShoppingSubPanelType.ListPanel, extra_data)
     UIUtil.set_text_by_id(self._txt_page_title, "TVShopping_btn_6")
     self:_refresh_favor_limit_text()
-    self:_refresh_favor_empty_text()
     if not is_null(self._btn_introduction) then
-      UIUtil.set_active(self._btn_introduction, true)
-      self._cur_introduction_id = 19
+      UIUtil.set_active(self._btn_introduction, false)
+      self._cur_introduction_id = nil
     end
   end
 end
@@ -78,13 +86,21 @@ function M:_on_update_tvshopping(evt_str)
   if evt_str == "TVShopEventStateChanged" then
     self:_refresh_tab()
   end
+  if evt_str == "TVShopGoodsNotify" or evt_str == "TVShopGoodsDelta_GoodsRead" or evt_str == "TVShopGoodsDelta_DailyIncrementalRefresh" then
+    self:_refresh_tab_red_dot()
+  end
+  if evt_str == "TVShopFavoriteAddLocal" then
+    local count = math.min(tvshop_module:get_favorite_count() + 1, tvshop_module:get_favorite_limit())
+    self:_show_fav_bubble(count)
+  elseif evt_str == "TVShopFavoriteNotify" and self._fav_bubble_timer ~= nil then
+    self:_refresh_fav_bubble_text(tvshop_module:get_favorite_count())
+  end
   if not is_null(self._toggle_favorite) and self._toggle_favorite.isOn then
-    self:_refresh_favor_empty_text()
     self:_refresh_favor_limit_text()
   end
 end
 
-function M:_refresh_tab(main_tab_id)
+function M:_refresh_tab(main_tab_id, prefer_page_id)
   main_tab_id = main_tab_id or self._cur_main_tab_id or 1
   local sub_tabs = tvshop_module:get_sub_tabs_by_main(main_tab_id)
   local valid_count = 0
@@ -106,11 +122,20 @@ function M:_refresh_tab(main_tab_id)
     self._tab_list[i]:set_active(false)
   end
   if 0 < valid_count and self._tab_list[1] ~= nil then
+    local select_idx = 1
+    if prefer_page_id ~= nil then
+      for i = 1, valid_count do
+        if self._tab_list[i]:get_page_id() == prefer_page_id then
+          select_idx = i
+          break
+        end
+      end
+    end
     for i = 1, #self._tab_list do
       self._tab_list[i]:set_toggle_ison_without_notify(false)
     end
-    self._tab_list[1]:set_toggle_ison(true)
-    self:_on_click_tab(self._tab_list[1]:get_page_id(), true)
+    self._tab_list[select_idx]:set_toggle_ison(true)
+    self:_on_click_tab(self._tab_list[select_idx]:get_page_id(), true)
   end
   self._toggle_favorite.transform:SetAsLastSibling()
 end
@@ -126,7 +151,7 @@ function M:hide_level2_tabs()
   self:_hide_favor_info()
 end
 
-function M:show_level2_tabs(main_tab_id)
+function M:show_level2_tabs(main_tab_id, prefer_page_id)
   self._cur_main_tab_id = main_tab_id
   if not is_null(self._trans_tog_parent) then
     UIUtil.set_active(self._trans_tog_parent.gameObject, true)
@@ -134,7 +159,7 @@ function M:show_level2_tabs(main_tab_id)
   if not is_null(self._toggle_favorite) then
     UIUtil.set_active(self._toggle_favorite.gameObject, true)
   end
-  self:_refresh_tab(main_tab_id)
+  self:_refresh_tab(main_tab_id, prefer_page_id)
 end
 
 function M:show_top_tabs(level1_tabs, on_click)
@@ -145,31 +170,23 @@ function M:show_top_tabs(level1_tabs, on_click)
   self._on_top_tab_click = on_click
   UIUtil.set_active(self._trans_top_tabs_root.gameObject, true)
   for i, tab_data in ipairs(level1_tabs) do
-    local tog_obj = self._top_tab_toggles[i]
-    if tog_obj == nil then
-      tog_obj = GameObject.Instantiate(self._trans_tab_tog.gameObject, self._trans_top_tabs_root)
-      self._top_tab_toggles[i] = tog_obj
+    local top_tab = self._top_tab_toggles[i]
+    if top_tab == nil then
+      local tog_obj = GameObject.Instantiate(self._trans_tab_tog.gameObject, self._trans_top_tabs_root)
+      top_tab = self:add_panel(top_tab_cls_name, tog_obj, {
+        binder = self.binder
+      })
+      self._top_tab_toggles[i] = top_tab
     end
-    UIUtil.set_active(tog_obj, true)
-    local txt = UIUtil.find_text(tog_obj.transform, "txt_title")
-    if not_null(txt) then
-      UIUtil.set_text(txt, tab_data.name)
-    end
-    local time_limit = UIUtil.find_gameobject(tog_obj.transform, "Icon_TimeLimit")
-    if not_null(time_limit) then
-      UIUtil.set_active(time_limit, tab_data.is_event == true)
-    end
-    local toggle = UIUtil.find_toggle_ex(tog_obj.transform, "")
-    if not_null(toggle) then
-      self.binder:BindViewCallback(toggle, function(is_on)
-        if is_on and self._on_top_tab_click then
-          self._on_top_tab_click(tab_data)
-        end
-      end)
-    end
+    top_tab:set_active(true)
+    top_tab:refresh_data(self._tab_type, tab_data, function(clicked)
+      if self._on_top_tab_click then
+        self._on_top_tab_click(clicked)
+      end
+    end)
   end
   for i = #level1_tabs + 1, #self._top_tab_toggles do
-    UIUtil.set_active(self._top_tab_toggles[i], false)
+    self._top_tab_toggles[i]:set_active(false)
   end
   UIUtil.set_active(self._trans_tab_tog.gameObject, false)
 end
@@ -182,10 +199,7 @@ end
 
 function M:select_top_tab(index)
   if self._top_tab_toggles[index] then
-    local toggle = UIUtil.find_toggle_ex(self._top_tab_toggles[index].transform, "")
-    if not_null(toggle) then
-      toggle.isOn = true
-    end
+    self._top_tab_toggles[index]:set_toggle_ison(true)
   end
 end
 
@@ -208,6 +222,11 @@ end
 function M:_refresh_tab_red_dot()
   for i = 1, #self._tab_list do
     self._tab_list[i]:refresh_red_dot()
+  end
+  for i = 1, #self._top_tab_toggles do
+    if self._top_tab_toggles[i].is_active then
+      self._top_tab_toggles[i]:refresh_red_dot()
+    end
   end
 end
 
@@ -279,12 +298,64 @@ end
 function M:_refresh_favor_limit_text()
 end
 
-function M:_refresh_favor_empty_text()
+function M:_show_fav_bubble(count)
+  if is_null(self._obj_bag_type) or is_null(self._toggle_favorite) then
+    return
+  end
+  if not self._toggle_favorite.gameObject.activeInHierarchy then
+    return
+  end
+  local is_showing = self._fav_bubble_timer ~= nil and self._obj_bag_type.activeSelf
+  self:_stop_fav_bubble_timer()
+  self._fav_bubble_generation = self._fav_bubble_generation + 1
+  local generation = self._fav_bubble_generation
+  self:_refresh_fav_bubble_text(count)
+  if not is_showing then
+    UIUtil.set_active(self._obj_bag_type, false)
+    CsCoroutineManagerUtil.InvokeNextFrame(function()
+      if generation ~= self._fav_bubble_generation or self._fav_bubble_timer == nil or is_null(self._obj_bag_type) then
+        return
+      end
+      UIUtil.set_active(self._obj_bag_type, true)
+    end)
+  end
+  self._fav_bubble_timer = CsTimerManagerUtil.StartTimer(FAV_BUBBLE_DURATION, function()
+    if generation ~= self._fav_bubble_generation then
+      return
+    end
+    self._fav_bubble_timer = nil
+    self:_hide_fav_bubble()
+  end)
+end
+
+function M:_refresh_fav_bubble_text(count)
+  if is_null(self._txt_fav_count) then
+    return
+  end
+  UIUtil.set_text_by_id(self._txt_fav_count, "TVShopping_FavorLimitShort", count, tvshop_module:get_favorite_limit())
+end
+
+function M:_hide_fav_bubble()
+  self._fav_bubble_generation = self._fav_bubble_generation + 1
+  self:_stop_fav_bubble_timer()
+  if not_null(self._obj_bag_type) then
+    UIUtil.set_active(self._obj_bag_type, false)
+  end
+end
+
+function M:_stop_fav_bubble_timer()
+  if self._fav_bubble_timer == nil then
+    return
+  end
+  CsTimerManagerUtil.StopTimer(self._fav_bubble_timer)
+  self._fav_bubble_timer = nil
+end
+
+function M:set_favor_empty_visible(visible)
   if is_null(self._trans_emptystate) then
     return
   end
-  local count = tvshop_module:get_favorite_count()
-  UIUtil.set_active(self._trans_emptystate, count == 0)
+  UIUtil.set_active(self._trans_emptystate, visible)
 end
 
 return M

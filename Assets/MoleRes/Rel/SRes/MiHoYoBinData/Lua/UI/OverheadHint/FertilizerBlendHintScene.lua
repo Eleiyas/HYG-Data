@@ -23,7 +23,6 @@ function M:add_fertilizer_blend_hint(guid)
     self:remove_hint_item(guid)
     return
   end
-  self:change_state(EUIState.Show)
   local fertilizer_blend_state = fertilizer_blend_module:get_fertilizer_blend_state(guid)
   local cls = self:add_hint_item(guid)
   cls:refresh(guid, fertilizer_blend_state)

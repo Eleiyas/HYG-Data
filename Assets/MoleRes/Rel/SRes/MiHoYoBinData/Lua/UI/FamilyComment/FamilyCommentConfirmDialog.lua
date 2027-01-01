@@ -13,6 +13,11 @@ function M:on_enable()
   self._on_confirm = data.on_confirm
   self._on_cancel = data.on_cancel
   self._confirmed = false
+  local has_content_text = string.is_valid(data.content_text_id)
+  if has_content_text then
+    UIUtil.set_text_by_id(self._text_confirm, data.content_text_id)
+  end
+  UIUtil.set_active(self._text_tomorrow, data.show_tomorrow)
 end
 
 function M:bind_input_action()
@@ -36,9 +41,8 @@ function M:_on_confirm_click()
   end
   self._confirmed = true
   local callback = self._on_confirm
-  if callback and callback() == false then
-    self._confirmed = false
-    return
+  if callback then
+    callback()
   end
   self:close_self()
 end

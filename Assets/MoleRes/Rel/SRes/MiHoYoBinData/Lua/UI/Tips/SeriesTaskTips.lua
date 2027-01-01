@@ -25,7 +25,7 @@ function M:update(deltaTime)
   if self._show_time > 0 then
     self._show_time = self._show_time - deltaTime
     if self._show_time <= 0 then
-      self:close_self()
+      self.binder:PlayExitAnim(pack(self, M.close_self))
     end
   end
 end

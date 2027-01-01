@@ -19,32 +19,6 @@ function M:has_reward_items()
   return false
 end
 
-function M:_has_tag_num_reward()
-  local sub_type_cfg = self:get_sub_type_cfg()
-  if not sub_type_cfg then
-    return false
-  end
-  local maintype = sub_type_cfg.maintype
-  if not maintype then
-    return false
-  end
-  local tag = codex_module:get_main_tag(maintype)
-  if not tag or tag == "" then
-    return false
-  end
-  local cs_list = CsCodexModuleUtil.GetTagNumRewardListByTag(tag)
-  if is_null(cs_list) then
-    return false
-  end
-  for i = 0, cs_list.Count - 1 do
-    local rd = cs_list[i]
-    if rd.IsUnlocked and not rd.IsRewardTaken then
-      return true
-    end
-  end
-  return false
-end
-
 function M:_get_reindex_comparator()
   local data_tbl = self._item_id_to_data_tbl
   local cache = {}

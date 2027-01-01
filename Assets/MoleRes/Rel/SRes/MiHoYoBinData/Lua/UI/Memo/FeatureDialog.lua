@@ -62,12 +62,13 @@ end
 
 function M:_refresh_data()
   self._cur_tracking_data = tracking_module:get_track_data_by_track_type(tracking_module.track_type.feature)
-  local ids = list_to_table((LocalDataUtil.get_value(typeof(CS.JumpCfg), 1) or {}).sourceCfgIds)
+  local entries = list_to_table((LocalDataUtil.get_value(typeof(CS.JumpCfg), 1) or {}).sourceInfos)
   self._source_cfg_ids = {}
-  local source_cfg
-  for _, id in ipairs(ids) do
+  local source_cfg, id
+  for _, entry in ipairs(entries) do
+    id = entry.sourceCfgId
     source_cfg = ExcelDataUtil.get_value(typeof(BSourceCfg), id)
-    if not is_null(source_cfg) then
+    if not is_null(source_cfg) and entry:IsConditionPass() then
       if source_cfg.openstatecfgid > 0 then
         if CsOpenStateModuleUtil.GetConditionIsUnlock(source_cfg.openstatecfgid) then
           table.insert(self._source_cfg_ids, id)

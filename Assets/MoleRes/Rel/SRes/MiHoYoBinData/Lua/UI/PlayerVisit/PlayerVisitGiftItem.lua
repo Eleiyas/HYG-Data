@@ -34,7 +34,7 @@ function M:set_info(data)
   item_module:set_item_cls(self._item_cls, data.gift.item_id, data.gift.item_num, self:get_load_proxy())
   self:set_receive(data.is_receive)
   UIUtil.set_text(self._txt_name, data.gift.sender_nickname)
-  UIUtil.set_text(self._txt_time, os.date("%Y.%m.%d", data.gift.put_time))
+  UIUtil.set_text(self._txt_time, TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(data.gift.put_time):ToLocalTime()))
   local avatar_id = data.gift.sender_avatar_id
   local avatar_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), avatar_id)
   if avatar_cfg and avatar_cfg.respath then

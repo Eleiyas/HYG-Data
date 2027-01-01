@@ -11,15 +11,6 @@ local function _get_dispatch_staff_cfg(slot_type)
   return ExcelDataUtil.get_value(typeof(BDispatchStaffCfg), cfg_id)
 end
 
-local function _get_type_tags(slot_type)
-  local cfg = _get_dispatch_staff_cfg(slot_type)
-  local tags = {}
-  for tag in string.gmatch(cfg.dispatchstafftag, "([^,]+)") do
-    table.insert(tags, tonumber(tag))
-  end
-  return tags
-end
-
 function M:init()
   base.init(self)
   self.config.prefab_path = "UI/Dispatch/DispatchPacketPage"
@@ -185,10 +176,11 @@ function M:_finish_put_in(item_data, item_guid, item_num)
   if not self:_put_in_selected_slot(item_guid, item_num) then
     return
   end
+  local bag_type = self._cur_slot_type
   self:_select_empty_slot_after_put_in()
   self:clear_all_select_item_data()
   self:set_item_select_state(0)
-  self:_refresh_bag_after_put_in(item_data)
+  self:_refresh_bag_after_put_in(bag_type, item_data)
 end
 
 function M:_on_btn_info()
@@ -208,8 +200,7 @@ function M:_put_in_selected_slot(item_guid, item_num)
   return true
 end
 
-function M:_refresh_bag_after_put_in(changed_item_data)
-  local bag_type = self.common_bag_panel.cur_tog_type
+function M:_refresh_bag_after_put_in(bag_type, changed_item_data)
   local remain_count = self.common_bag_panel:get_stack_remain_count(changed_item_data.server_data)
   if 0 < remain_count then
     self.common_bag_panel:change_item_data(bag_type, changed_item_data.server_data)
@@ -449,13 +440,19 @@ function M:select_item(item_cls)
     self._last_selected_item:un_select()
   end
   if item_cls then
-    item_cls:select()
     local old_slot_type = self._cur_slot_type
     local extra_data = item_cls:get_extra_data()
-    self._cur_slot_type = extra_data and extra_data.slot_type or slot_type_enum.food
+    local new_slot_type = extra_data and extra_data.slot_type or slot_type_enum.food
+    self._cur_slot_type = new_slot_type
     self._last_selected_item = item_cls
-    if old_slot_type ~= self._cur_slot_type then
-      self:_refresh_bag_by_slot_type()
+    item_cls:select()
+    if old_slot_type ~= new_slot_type then
+      local tog_cls = self.common_bag_panel.all_togs[new_slot_type]
+      if not is_null(tog_cls) then
+        tog_cls:set_is_on(true)
+      else
+        Logger.LogWarning(string.format("DispatchBag select_item: all_togs[%s] not ready", tostring(new_slot_type)))
+      end
     end
   end
 end
@@ -539,7 +536,7 @@ function M:get_special_interaction_id()
 end
 
 function M:on_bag_item_change(item)
-  local bag_type = self.common_bag_panel.cur_tog_type
+  local bag_type = self._cur_slot_type
   self.common_bag_panel:change_item_data(bag_type, item)
   self.common_bag_panel:refresh_cur_show_data()
   self.common_bag_panel:refresh_bag()
@@ -547,7 +544,7 @@ function M:on_bag_item_change(item)
 end
 
 function M:on_bag_item_add(item)
-  local bag_type = self.common_bag_panel.cur_tog_type
+  local bag_type = self._cur_slot_type
   local add_items = {item}
   add_items = self.common_bag_panel:replace_item_data(add_items)
   if 0 < #add_items then
@@ -610,17 +607,6 @@ function M:_select_empty_slot_after_put_in()
     return
   end
   self:_clear_selected_slot()
-end
-
-function M:_refresh_bag_by_slot_type()
-  local tags = _get_type_tags(self._cur_slot_type)
-  self.common_bag_panel:set_filter_item_tags(tags)
-  self.common_bag_panel:refresh_cur_show_data()
-  if is_null(self.common_bag_panel.game_obj) then
-    return
-  end
-  self.common_bag_panel:refresh_bag()
-  self.common_bag_panel:set_select_item_index(0)
 end
 
 return M

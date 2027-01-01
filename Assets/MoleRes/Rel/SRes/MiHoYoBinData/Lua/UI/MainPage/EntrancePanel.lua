@@ -13,6 +13,12 @@ local VOICE_DOWNLOAD_FINISH_TEXT_ID = "Voice_Download_Finish_Tip"
 local ENTRANCE_PANEL_DEBUG = true
 local AI_QUEUE_APPRAISAL_GAMEPLAY_TYPE = 3
 local AI_QUEUE_APPRAISAL_ACTIVITY_ID = 2
+local MENU_WHEEL_LONG_PRESS_MS = 350
+local ACCOMPANYING_BTN_TIPS_LOAD_STATE = {
+  None = 0,
+  Loading = 1,
+  Loaded = 2
+}
 
 local function _log_entrance_diag(self, stage, extra)
   if not ENTRANCE_PANEL_DEBUG then
@@ -36,6 +42,7 @@ function M:init()
   self._npc_star_explore_together_panel = nil
   self._star_coin_tip_count = 0
   self._star_island_info_dirty = false
+  self._star_island_reward_dirty = false
   self._ai_state_tip = nil
   self._ai_state_tip_loading = false
   self._star_friend_item = nil
@@ -58,7 +65,8 @@ function M:init()
   self._theme_season_tip_coroutine = nil
   self._spring_notice_panel = nil
   self._accompanying_btn_tips = nil
-  self._accompanying_btn_tips_loading = false
+  self._accompanying_btn_tips_load_state = ACCOMPANYING_BTN_TIPS_LOAD_STATE.None
+  self._menu_wheel_cd_holder = {}
 end
 
 function M:on_create()
@@ -103,24 +111,23 @@ function M:_ensure_spring_notice_panel()
 end
 
 function M:_bind_callbacks()
-  self:bind_callback(self._btn_star_core, pack_with_3c(self, M._on_btn_star_core_click))
+  self:bind_callback(self._btn_star_core, pack_with_entrance_3c(self, M._on_btn_star_core_click, FunctionEntranceType.LucaHeart))
   self:bind_callback(self._btn_camera, pack(self, M._enter_photograph))
   self:bind_callback(self._btn_mobile, pack(self, M._on_btn_mobile))
-  self:bind_callback(self._btn_open_ai_assistant, pack_with_3c(self, M._on_btn_ai_assistant_click))
-  self:bind_callback(self._btn_na_luo_letter, pack(self, M._on_btn_na_luo_letter_click))
-  self:bind_callback(self._btn_exit, pack_with_3c(self, M._on_btn_exit_click))
-  self:bind_callback(self._btn_jump_to_friend, pack_with_3c(self, M._on_btn_jump_to_friend_click))
-  self:bind_callback(self._btn_close_online, pack_with_3c(self, M._on_btn_close_online_click))
-  self:bind_callback(self._btn_online_authority, pack_with_3c(self, M._on_btn_online_authority_click))
+  self:bind_callback(self._btn_na_luo_letter, pack_with_entrance_3c(self, M._on_btn_na_luo_letter_click, FunctionEntranceType.NaLuoLetter, false))
+  self:bind_callback(self._btn_exit, pack(self, M._on_btn_exit_btn_click))
+  self:bind_callback(self._btn_jump_to_friend, pack_with_entrance_3c(self, M._on_btn_jump_to_friend_click, FunctionEntranceType.FriendSystem))
+  self:bind_callback(self._btn_close_online, pack(self, M._on_btn_close_online_click))
+  self:bind_callback(self._btn_online_authority, pack_with_entrance_3c(self, M._on_btn_online_authority_click, FunctionEntranceType.OnlineAuthority))
   if not_null(self._btn_view_apply) then
     self:bind_callback(self._btn_view_apply, pack_with_3c(self, self._on_btn_view_apply_click))
   end
   if not_null(self._btn_bp_gift_tip) then
     self:bind_callback(self._btn_bp_gift_tip, pack_with_3c(self, M._on_btn_bp_gift_tip_click))
   end
-  self:bind_callback(self._btn_action, pack(self, M._on_btn_action_click))
-  self:bind_callback(self._btn_open_input, pack(self, M._on_btn_chat_click))
-  self:bind_callback(self._btn_dance_match, pack(self, M._on_btn_dance_match_click))
+  self:bind_callback(self._btn_action, pack_with_entrance_3c(self, M._on_btn_action_click, FunctionEntranceType.ChatAction, false))
+  self:bind_callback(self._btn_open_input, pack_with_entrance_3c(self, M._on_btn_chat_click, FunctionEntranceType.MainChat, false))
+  self:bind_callback(self._btn_dance_match, pack_with_entrance_3c(self, M._on_btn_dance_match_click, FunctionEntranceType.DanceMatch, false))
 end
 
 function M:on_enable()
@@ -141,10 +148,14 @@ function M:on_enable()
 end
 
 function M:refresh()
+  if is_null(self.game_obj) then
+    return
+  end
   self:_set_left_btn_state(0)
   CsPlayerVisitModuleUtil.SocialPlayerQueryMainlandPermissionReq(player_module:get_player_uid())
   self:_refresh_bag_btn_ui()
   self:refresh_edit_btn()
+  self:refresh_island_edit_btn()
   self:_refresh_task_btn()
   self:_refresh_luca_btn()
   self:_refresh_exit_btn_show_state()
@@ -161,8 +172,6 @@ function M:refresh()
   self:_refresh_quit_cur_player_behavior_btn_state()
   self.holder:refresh_ability_availability()
   self:_refresh_chat_btn_state()
-  self:_refresh_ai_assistant_btn()
-  self:_refresh_ai_assistant_red_point()
   self:_refresh_na_luo_letter_btn()
   self:_refresh_camera_btn()
   self:_refresh_slot_button()
@@ -176,6 +185,7 @@ function M:refresh()
     end
   end
   self:_refresh_star_island_info()
+  self:_refresh_star_island_reward_list()
   self:_show_friend_tips()
   self:_refresh_galactic_bazaar_btn()
   self:refresh_island_energy_on_init()
@@ -185,11 +195,20 @@ function M:refresh()
 end
 
 function M:refresh_edit_btn()
-  local is_show = GameSceneUtility.IsCurrentScenePlayerHome() and OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateHomeDecoration) and not CsInteractionUtil.IsFeastInEnjoyProgress()
+  local is_show = GameSceneUtility.IsCurrentScenePlayerHome() and OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateHomeDecoration) and not CsInteractionUtil.IsFurnitureEditForbidden()
   if is_show then
     self:show_button(FunctionEntranceType.Edit)
   else
     self:hide_button(FunctionEntranceType.Edit)
+  end
+end
+
+function M:refresh_island_edit_btn()
+  local is_show = level_module:cur_level_is_main() and player_module:is_local_player_scene_owner() and OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateSceneOverheadEdit)
+  if is_show then
+    self:show_button(FunctionEntranceType.IslandEdit)
+  else
+    self:hide_button(FunctionEntranceType.IslandEdit)
   end
 end
 
@@ -218,6 +237,7 @@ function M:on_disable()
   CsSocialModuleUtil.ClearFriendTipsInfoQueue()
   galactic_bazaar_module:set_match_state(false)
   self._pending_guide_unlock_anim = nil
+  CoolDownManagerIns:unregister(self._menu_wheel_cd_holder)
 end
 
 function M:register_events()
@@ -264,6 +284,9 @@ function M:register_events()
     self:_refresh_mobile_social_red_point()
     self:_show_friend_tips()
   end)
+  self:add_evt_listener(EventID.OnPasserByDelRecvSignalRecordNotify, function()
+    self:_refresh_mobile_social_red_point()
+  end)
   self:add_lua_listener(lua_event_module.event_type.show_bp_gift_tip, pack(self, M._on_show_bp_gift_tip))
   self:add_lua_listener(lua_event_module.event_type.refresh_chat_red_state, function()
     self:_check_new_chat_audio()
@@ -275,6 +298,10 @@ function M:register_events()
     self:_show_new_apply_tip(UIUtil.get_text_by_id("SOCIAL_FRIEND_NEWFRIEND_INFORMATION"))
   end)
   self:add_lua_listener(lua_event_module.event_type.on_mails_update, function()
+    red_point_util:mark_mobile_red_point_state_dirty("mail")
+    self:_schedule_red_point_refresh()
+  end)
+  self:add_lua_listener(lua_event_module.event_type.letter_update, function()
     red_point_util:mark_mobile_red_point_state_dirty("mail")
     self:_schedule_red_point_refresh()
   end)
@@ -308,7 +335,6 @@ function M:register_events()
   self:add_evt_listener(EventID.WorldLockData.OnOccupiedNpcChangedForLua, pack(self, M.refresh_npc_house_order_btn))
   self:add_evt_listener(EventID.Performance.OnRollerBrushEnterTPS, pack(self, M._on_roller_brush_enter_tps))
   self:add_evt_listener(EventID.Performance.OnRollerBrushExitTPS, pack(self, M._on_roller_brush_exit_tps))
-  self:add_evt_listener(EventID.AIAssistantUnreadUpdate, pack(self, M._refresh_ai_assistant_red_point))
   self:add_evt_listener(EventID.NaLuoLetterVisibilityUpdate, pack(self, M._refresh_na_luo_letter_btn))
   self:add_evt_listener(EventID.OnGatherLoadUpdate, pack(self, M._refresh_social_bag_load))
   self:add_evt_listener(EventID.LuaAfterConstructionSiteStateChange, function()
@@ -367,13 +393,13 @@ function M:register_events()
       end)
     end
   end)
-  self:add_evt_listener(EventID.SpringFestivalDailyRefreshNotify, function(logic_day)
+  self:add_lua_listener(lua_event_module.event_type.spring_festival_daily_notice_show, function(logic_day)
     self:_ensure_spring_notice_panel()
     if self._spring_notice_panel and not is_null(self._spring_notice_panel.game_obj) and self._spring_notice_panel.on_daily_refresh_notify then
       self._spring_notice_panel:on_daily_refresh_notify(logic_day)
       return
     end
-    Logger.Log("[SpringFestivalNotice] daily_refresh notify before notice panel ready")
+    Logger.Log("[SpringFestivalNotice] daily_notice show before notice panel ready")
   end)
   self:add_evt_listener(EventID.OnActivityListChanged, function()
     self:_ensure_spring_notice_panel()
@@ -432,6 +458,12 @@ function M:register_events()
       self:_refresh_star_island_info()
     end
   end)
+  self:add_evt_listener(EventID.LuaOpenNewMaterialStarTip, function()
+    self:_refresh_star_island_reward_list()
+  end)
+  self:add_lua_listener(lua_event_module.event_type.on_get_item_common_dialog_wait_close_closed, function()
+    self:_refresh_star_island_reward_list()
+  end)
   self:add_evt_listener(EventID.OnReqLeaveIsland, function()
     self:_on_btn_exit_click()
   end)
@@ -489,6 +521,11 @@ function M:register_events()
   self:add_lua_listener(lua_event_module.event_type.on_season_daily_mission_update, pack(self, M._refresh_theme_season_btn))
   self:add_lua_listener(lua_event_module.event_type.on_season_daily_mission_changed, pack(self, M._refresh_theme_season_btn))
   self:add_evt_listener(EventID.OnCodexSeasonNumRewardUpdate, pack(self, M._refresh_theme_season_btn))
+  self:add_evt_listener(EventID.OnEmergencySwitchStateChanged, function()
+    self:_refresh_activity_center_btn()
+    self:_refresh_theme_season_btn()
+    self:_refresh_gacha_btn()
+  end)
   self:add_lua_listener(lua_event_module.event_type.refresh_gallery_coin_panel, pack(self, M._refresh_gallery_coin_panel))
   self:add_evt_listener(EventID.LuaMutualBenefitStateChanged, function(type)
     self:_ensure_accompanying_btn_tips()
@@ -505,21 +542,21 @@ end
 
 function M:bind_input_action()
   base.bind_input_action(self)
-  self:bind_input_and_fun(ActionType.Act.Map, pack_with_3c(self, M._press_map))
+  self:bind_input_and_fun(ActionType.Act.Map, pack_with_entrance_3c(self, M._press_map, FunctionEntranceType.Map))
   self:bind_input_and_btn(ActionType.Act.Photograph, self._btn_camera)
   self:bind_input_and_fun(ActionType.Act.OpenPhone, pack(self, M._on_quick_open_mobile))
   self:bind_input_and_btn(ActionType.Act.OpenChatAction, self._btn_action)
   self:bind_input_and_btn(ActionType.Act.OpenChat, self._btn_open_input)
-  self:bind_input_and_btn(ActionType.Act.AiAssistant, self._btn_open_ai_assistant)
   self:bind_input_and_fun(ActionType.Act.Y, self._on_y_btn)
   self:bind_input_and_fun(ActionType.Act.StarFriend, self._on_star_friend_btn)
   self:bind_input_and_fun(ActionType.Act.Eat, self.on_eat_shortcut)
   self:bind_input_and_fun(ActionType.Act.ToolWheel, pack_with_3c(self, M._on_press_tool_wheel))
-  self:bind_input_and_fun(ActionType.Act.MenuWheel, pack_with_3c(self, M._on_press_menu_wheel), ActionType.EType.ButtonLongPressed)
+  self:bind_input_and_fun(ActionType.Act.MenuWheel, pack(self, M._on_menu_wheel_pressed), ActionType.EType.ButtonPressed)
+  self:bind_input_and_fun(ActionType.Act.MenuWheel, pack(self, M._on_menu_wheel_released), ActionType.EType.ButtonReleased)
   self:bind_input_and_fun(ActionType.Act.GroundSwitch, pack_with_3c(self, M._on_press_ground_switch))
-  self:bind_input_and_fun(ActionType.Act.GuideHandBook, pack_with_3c(self, M._on_press_guide_hand_book))
-  self:bind_input_and_fun(ActionType.Act.GuideHandBookJoystick, pack_with_3c(self, M._on_press_guide_hand_book), ActionType.EType.ButtonLongPressed)
-  self:bind_input_and_fun(ActionType.Act.OpenTaskJoystick, pack_with_entrance_3c(self, M._press_task, FunctionEntranceType.Task), ActionType.EType.ButtonReleased)
+  self:bind_input_and_fun(ActionType.Act.GuideHandBook, pack_with_entrance_3c(self, M._on_press_guide_hand_book, FunctionEntranceType.Tutorial))
+  self:bind_input_and_fun(ActionType.Act.GuideHandBookJoystick, pack_with_entrance_3c(self, M._on_press_guide_hand_book, FunctionEntranceType.Tutorial), ActionType.EType.ButtonLongPressed)
+  self:bind_input_and_fun(ActionType.Act.OpenTask, pack_with_entrance_3c(self, M._press_task, FunctionEntranceType.Task))
 end
 
 function M:_on_press_guide_hand_book()
@@ -535,6 +572,15 @@ end
 
 function M:_on_press_menu_wheel()
   lua_event_module:send_event(lua_event_module.event_type.on_menu_wheel_down)
+end
+
+function M:_on_menu_wheel_pressed()
+  CoolDownManagerIns:unregister(self._menu_wheel_cd_holder)
+  CoolDownManagerIns:register(self._menu_wheel_cd_holder, MENU_WHEEL_LONG_PRESS_MS / 1000, pack_with_3c(self, M._on_press_menu_wheel))
+end
+
+function M:_on_menu_wheel_released()
+  CoolDownManagerIns:unregister(self._menu_wheel_cd_holder)
 end
 
 function M:_on_press_ground_switch()
@@ -582,6 +628,9 @@ function M:_check_new_chat_audio()
 end
 
 function M:_request_hud_tip(kind, show, hide, on_end)
+  if self._is_activity_matching and (kind == HUD_TIP_KIND_FRIEND or kind == HUD_TIP_KIND_VOICE) then
+    return
+  end
   local request = {
     kind = kind,
     show = show,
@@ -674,6 +723,9 @@ function M:_has_hud_tip(kind)
 end
 
 function M:_show_friend_tips()
+  if self._is_activity_matching then
+    return
+  end
   if self:_has_hud_tip(HUD_TIP_KIND_FRIEND) then
     return
   end
@@ -832,8 +884,8 @@ local btn_callback_map = {
   [FunctionEntranceType.Lemi] = "_on_btn_lemi_click",
   [FunctionEntranceType.Evaluate] = "_press_evaluate_btn",
   [FunctionEntranceType.Edit] = "_press_edit_btn",
+  [FunctionEntranceType.IslandEdit] = "_press_island_edit_btn",
   [FunctionEntranceType.NpcHouseOrder] = "_press_npc_house_order_btn",
-  [FunctionEntranceType.Task] = "_press_task",
   [FunctionEntranceType.GalacticBazaar] = "_on_btn_galactic_bazaar_click",
   [FunctionEntranceType.ThemeSeason] = "_on_btn_theme_season_click",
   [FunctionEntranceType.ActivityCenter] = "_on_btn_activity_center_click",
@@ -849,9 +901,6 @@ local btn_redpoint_map = {
   end,
   [FunctionEntranceType.GalacticBazaar] = function(rp)
     rp:ShowRedPoint(RedPointUtil:get_galacti_bazaar_reward_red_point_state())
-  end,
-  [FunctionEntranceType.Task] = function(rp)
-    rp:ShowRedPoint(red_point_util:memo_red_point_state())
   end,
   [FunctionEntranceType.ActivityCenter] = function(rp)
     rp:ShowRedPoint(activity_center_module:get_any_red_dot_type())
@@ -877,12 +926,21 @@ end
 
 function M:_bind_button_input(item)
   local action = item:get_input_action()
-  if action then
-    self:bind_input_and_btn(action, item:get_btn())
-    if self.holder then
-      self.holder._input_actions_dirty = true
-    end
+  if not action then
+    return
   end
+  local btn = item:get_btn()
+  if is_null(btn) then
+    return
+  end
+  local id = action * 100 + ActionType.EType.ButtonPressed
+  local data = self.input_action_bind_btns[id]
+  if data then
+    data.obj = btn.gameObject
+    data.button = btn
+    return
+  end
+  self:bind_input_and_btn(action, btn)
 end
 
 function M:_refresh_button_redpoint(button_id)
@@ -930,6 +988,7 @@ function M:show_button(button_id)
   local item = self._common_btn_items[button_id]
   if item then
     item:set_active(true)
+    self:_bind_button_input(item)
   else
     local obj = UIUtil.load_prefab_set_parent(self._trans_common_btn.gameObject, self._obj_top_line1.transform)
     item = self:add_panel(entrance_btn_item_cls, obj)
@@ -992,6 +1051,7 @@ function M:_refresh_common_btn_text()
   for _, item in pairs(self._common_btn_items) do
     item:refresh_text()
   end
+  self:_refresh_theme_season_btn()
 end
 
 function M:get_hud_button_trans(button_id)
@@ -1016,29 +1076,6 @@ end
 
 function M:_refresh_camera_btn()
   UIUtil.set_active(self._btn_camera, OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateCamera))
-end
-
-function M:_refresh_ai_assistant_btn()
-  if GlobalVars and GlobalVars.BlockAIAssistant then
-    UIUtil.set_active(self._btn_open_ai_assistant, false)
-    return
-  end
-  local is_open = OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStatePosterGirl)
-  UIUtil.set_active(self._btn_open_ai_assistant, is_open)
-end
-
-function M:_refresh_ai_assistant_red_point()
-  if is_null(self._ai_assistant_red_point) then
-    return
-  end
-  local rp_type = RedPointType.None
-  if self._btn_open_ai_assistant and self._btn_open_ai_assistant.gameObject.activeSelf then
-    local ai_data = CsAIAssistantModuleUtil.AiData
-    if not is_null(ai_data) and ai_data.HasUnreadMessage then
-      rp_type = RedPointType.WeakRP
-    end
-  end
-  self._ai_assistant_red_point:ShowRedPoint(rp_type)
 end
 
 function M:_refresh_na_luo_letter_btn()
@@ -1067,7 +1104,7 @@ function M:_refresh_evaluate_btn()
 end
 
 function M:_refresh_companion_star_state(data)
-  if CsCompanionStarModuleUtil.companionStarUnlock and not CsBattlePassUtil.IsInBPScene() then
+  if CsCompanionStarModuleUtil.companionStarUnlock then
     self:show_button(FunctionEntranceType.CompanionStar)
   else
     self:hide_button(FunctionEntranceType.CompanionStar)
@@ -1075,7 +1112,7 @@ function M:_refresh_companion_star_state(data)
 end
 
 function M:_refresh_lemi_btn()
-  if OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateMilestone) and (CsBattlePassUtil.IsInBPScene() or level_module:cur_level_is_main()) then
+  if OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateMilestone) and level_module:cur_level_is_main() then
     self:show_button(FunctionEntranceType.Lemi)
     self:_refresh_lemi_slider()
   else
@@ -1095,7 +1132,7 @@ function M:_refresh_lemi_slider()
 end
 
 function M:_refresh_activity_center_btn()
-  if activity_center_module:is_unlocked() then
+  if activity_center_module:is_unlocked() and not activity_center_module:is_activity_center_entry_hidden() then
     self:show_button(FunctionEntranceType.ActivityCenter)
   else
     self:hide_button(FunctionEntranceType.ActivityCenter)
@@ -1141,8 +1178,8 @@ function M:_refresh_online_state()
     self._online_anim:SetTrigger("add")
   end
   self._cur_online_count = count
-  UIUtil.set_text(self._txt_online_num, "<size=28px>" .. count .. "</size>/" .. social_module:get_visitor_limit())
-  UIUtil.set_text(self._txt_online_num_two, "<size=28px>" .. count .. "</size>/" .. social_module:get_visitor_limit())
+  UIUtil.set_text(self._txt_online_num, tostring(count) .. "/" .. social_module:get_visitor_limit())
+  UIUtil.set_text(self._txt_online_num_two, tostring(count) .. "/" .. social_module:get_visitor_limit())
   local is_owner = is_public or player_module:is_local_player_scene_owner()
   UIUtil.set_active(self._btn_close_online, not is_owner)
   if is_owner then
@@ -1181,6 +1218,9 @@ function M:_refresh_social_bag_load()
 end
 
 function M:_refresh_mobile_btn()
+  if self._is_activity_matching then
+    UIUtil.set_active(self._obj_new_apply_tip, false)
+  end
   UIUtil.set_active(self._btn_mobile, OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateMobilePhone) and not self._is_activity_matching)
   red_point_util:mark_mobile_red_point_state_dirty()
   self:_refresh_mobile_red_point()
@@ -1188,13 +1228,8 @@ function M:_refresh_mobile_btn()
 end
 
 function M:_refresh_task_btn()
-  local is_show = OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateTaskBoard)
   self:_refresh_mobile_btn()
-  if is_show then
-    self:show_button(FunctionEntranceType.Task)
-  else
-    self:hide_button(FunctionEntranceType.Task)
-  end
+  self:hide_button(FunctionEntranceType.Task)
 end
 
 function M:_schedule_red_point_refresh()
@@ -1298,33 +1333,46 @@ function M:_refresh_star_island_info()
     self._coin_icon = ExcelDataUtil.get_value(typeof(BItemCfg), back_bag_module.coin_type.star_sea_coin).icon
     self._box_icon = ExcelDataUtil.get_value(typeof(BStarIslandIconCfg), 9).icon
     UIUtil.set_image(self._img_icon, self._coin_icon, self:get_load_proxy())
-    if not_null(island_data) then
-      self._island_coin_progress = island_data.TokenProgress
-      self._island_box_progress = island_data.ChestProgress
-      local total = self._island_box_progress.Goal + self._island_coin_progress.Goal
-      local reward_list = {}
-      for i = 1, self._island_coin_progress.Goal do
-        local data = {
-          type = 0,
-          index = i,
-          is_get = i <= self._island_coin_progress.Current,
-          is_new = i > self._get_reward_count
-        }
-        table.insert(reward_list, data)
-      end
-      self._get_reward_count = self._island_coin_progress.Current
-      galactic_bazaar_module:generate_and_refreshitems(self.holder, self._reward_list_pool, reward_list, self._trans_reward_item, self._trans_reward_content, self._reward_item_cls, function(item, data)
-        item:set_data(data)
-      end)
-    end
   else
     self._star_coin_tip_count = 0
     self._star_island_info_dirty = false
+    self._star_island_reward_dirty = false
     UIUtil.set_active(self._trans_star_island, false)
     if self._npc_star_explore_together_panel ~= nil then
       self._npc_star_explore_together_panel:change_state(EUIState.Hide)
     end
   end
+end
+
+function M:_refresh_star_island_reward_list()
+  if not CsStarSeaUtil.IsCurrentSceneMaterialStar() then
+    return
+  end
+  if self:_is_island_info_blocked() then
+    self._star_island_reward_dirty = true
+    return
+  end
+  local island_data = CsStarExplorePrepareModuleUtil.GetCurIslandData()
+  if is_null(island_data) then
+    return
+  end
+  self._star_island_reward_dirty = false
+  self._island_coin_progress = island_data.TokenProgress
+  self._island_box_progress = island_data.ChestProgress
+  local reward_list = {}
+  for i = 1, self._island_coin_progress.Goal do
+    local data = {
+      type = 0,
+      index = i,
+      is_get = i <= self._island_coin_progress.Current,
+      is_new = i > self._get_reward_count
+    }
+    table.insert(reward_list, data)
+  end
+  self._get_reward_count = self._island_coin_progress.Current
+  galactic_bazaar_module:generate_and_refreshitems(self.holder, self._reward_list_pool, reward_list, self._trans_reward_item, self._trans_reward_content, self._reward_item_cls, function(item, data)
+    item:set_data(data)
+  end)
 end
 
 function M:_is_island_info_blocked()
@@ -1337,9 +1385,12 @@ function M:_try_show_star_island_info()
   end
   if self._star_island_info_dirty then
     self:_refresh_star_island_info()
-    return
+  else
+    UIUtil.set_active(self._trans_star_island, true)
   end
-  UIUtil.set_active(self._trans_star_island, true)
+  if self._star_island_reward_dirty then
+    self:_refresh_star_island_reward_list()
+  end
 end
 
 function M:_refresh_aqi_panel()
@@ -1379,10 +1430,6 @@ function M:_refresh_gallery_coin_panel()
     is_auto_update = is_show == true,
     coin_anim_time = 0
   })
-end
-
-function M:_on_btn_ai_assistant_click()
-  UIManagerInstance:open("UI/AIAssistant/AIAssistantPage", nil)
 end
 
 function M:_on_btn_na_luo_letter_click()
@@ -1452,9 +1499,6 @@ function M:_press_bag()
 end
 
 function M:_press_map()
-  if GameplayUtilities_Avatar.UIDefaultValidatePlayerStates() == false then
-    return
-  end
   CsMap3DManagerUtil.OpenMapUI()
   local params = {}
   params.opreate_type = "1"
@@ -1473,28 +1517,24 @@ function M:_press_edit_btn()
   CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.enter_furnish, "EnterFurnish", {})
 end
 
+function M:_press_island_edit_btn()
+  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseIslandBuild) then
+    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+    return
+  end
+  world_editor_module:enter_world_editor()
+end
+
 function M:_on_btn_star_core_click()
   UINavigatorIns.open_luca_heart_page()
 end
 
 function M:_enter_photograph(action)
-  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchClosePhotoCamera) then
-    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
-    return
-  end
-  if GameplayUtilities_Avatar.PhotographyUIValidateState() then
-    UINavigatorIns.enter_photograph()
-  else
-    UIUtil.show_tips_by_text_id("Common_Page_Lock_Tip")
-  end
+  UINavigatorIns.enter_photograph()
 end
 
 function M:_on_btn_lemi_click()
-  if CsBattlePassUtil.IsInBPScene() then
-    le_mi_achievement_module:open_le_mi_achieve_page({show_daily = true})
-  else
-    le_mi_achievement_module:open_le_mi_achieve_page()
-  end
+  le_mi_achievement_module:open_le_mi_achieve_page()
 end
 
 function M:on_exit_shortcut()
@@ -1509,6 +1549,21 @@ function M:on_eat_shortcut()
   else
     UIUtil.show_tips_by_text_id("Cook_Quick_Eat_Empty_Tips")
   end
+end
+
+function M:_check_3c_with_tip()
+  if GameplayUtilities_Avatar.UIDefaultValidatePlayerStates() then
+    return true
+  end
+  UIUtil.show_tips_by_text_id("Common_Page_Lock_Tip")
+  return false
+end
+
+function M:_on_btn_exit_btn_click()
+  if not self:_check_3c_with_tip() then
+    return
+  end
+  self:_on_btn_exit_click()
 end
 
 function M:_on_btn_exit_click()
@@ -1546,13 +1601,13 @@ function M:_on_btn_exit_click()
     local data = {}
     if CsNpcUtil.HasHangoutActiveGameplay() then
       data = {
-        info = UIUtil.get_text_by_id("StarSettlement_Island_Tips", star_explore_module:get_encounter_npc_name()),
-        npc_head = star_explore_module:get_encounter_npc_head(),
+        content = UIUtil.get_text_by_id("StarSettlement_Island_Tips", star_explore_module:get_encounter_npc_name()),
+        icon = star_explore_module:get_encounter_npc_head(),
         yes_callback = function()
           star_explore_module:open_material_star_explore_page()
         end
       }
-      UIManagerInstance:open("UI/StarExplore/StarExploreNpcTipsPopup", data)
+      UIManagerInstance:open("UI/CommonUI/CommonIconConfirmDialog", data)
     else
       star_explore_module:open_material_star_explore_page()
     end
@@ -1573,7 +1628,7 @@ function M:_on_btn_exit_theme_season()
 end
 
 function M:_refresh_galactic_bazaar_btn()
-  if GameSceneUtility.CurInAllGalacticBazaar() and galactic_bazaar_module:get_is_first_galactic_bazaar_board() and not CsBattlePassUtil.IsInBPScene() then
+  if GameSceneUtility.CurInAllGalacticBazaar() and galactic_bazaar_module:get_is_first_galactic_bazaar_board() then
     self:show_button(FunctionEntranceType.GalacticBazaar)
   else
     self:hide_button(FunctionEntranceType.GalacticBazaar)
@@ -1621,7 +1676,7 @@ end
 
 function M:_refresh_theme_season_btn()
   theme_season_module:update_season_time_state()
-  if theme_season_module:is_season_active() then
+  if theme_season_module:is_season_active() and not theme_season_module:is_theme_season_entry_hidden() then
     self:show_button(FunctionEntranceType.ThemeSeason)
     local season_id = theme_season_module:get_cur_season_id()
     local item = self._common_btn_items[FunctionEntranceType.ThemeSeason]
@@ -1639,19 +1694,33 @@ function M:_try_show_theme_season_entry_tip(item, season_id)
   if not item or is_null(item._trans_tip_group) then
     return
   end
-  if not GameSceneUtility.IsCurrentSceneReady() then
-    UIUtil.set_active(item._trans_tip_group, false)
-    return
-  end
-  local text_id, text_arg, kind, id = theme_season_module:get_hud_entry_tip(season_id)
-  if text_id == nil then
-    if is_null(self._theme_season_tip_coroutine) then
-      UIUtil.set_active(item._trans_tip_group, false)
-    end
-    return
-  end
   if not is_null(self._theme_season_tip_coroutine) then
     return
+  end
+  UIUtil.set_active(item._trans_tip_group, false)
+  if theme_season_module:get_hud_entry_tip(season_id) == nil or UIIdleDetectManagerIns == nil then
+    return
+  end
+  UIIdleDetectManagerIns:enqueue_after_daily_process_transaction("theme_season_entry_tip", function()
+    return self:_execute_theme_season_entry_tip()
+  end)
+end
+
+function M:_execute_theme_season_entry_tip()
+  local item = self._common_btn_items and self._common_btn_items[FunctionEntranceType.ThemeSeason]
+  if not item or is_null(item._trans_tip_group) or not is_null(self._theme_season_tip_coroutine) then
+    return true
+  end
+  if not theme_season_module:is_season_active() or theme_season_module:is_theme_season_entry_hidden() then
+    return true
+  end
+  local _, _, is_main_active = UIManagerInstance:get_main_page_state()
+  if not (is_main_active and self.is_active) or not GameSceneUtility.IsCurrentSceneReady() then
+    return false
+  end
+  local text_id, text_arg, kind, id = theme_season_module:get_hud_entry_tip(theme_season_module:get_cur_season_id())
+  if text_id == nil then
+    return true
   end
   theme_season_module:mark_hud_entry_tip(kind, id)
   if not is_null(item._txt_tip) then
@@ -1664,6 +1733,7 @@ function M:_try_show_theme_season_entry_tip(item, season_id)
       UIUtil.set_active(item._trans_tip_group, false)
     end
   end)
+  return true
 end
 
 function M:_on_btn_theme_season_click()
@@ -1679,6 +1749,9 @@ function M:_on_btn_activity_center_click()
 end
 
 function M:_on_btn_close_online_click()
+  if not self:_check_3c_with_tip() then
+    return
+  end
   local popup = UIUtil.get_confirm_popup()
   local tips_text
   local is_owner = player_module:is_local_player_scene_owner()
@@ -1732,17 +1805,11 @@ function M:_on_btn_view_apply_click()
 end
 
 function M:_on_btn_action_click()
-  if GameplayUtilities_Avatar.UIValidateState(StateTags.Tags.state_system_reaction) == false then
-    return
-  end
   UIUtil.set_active(self._obj_new_action_tip, false)
   UIManagerInstance:open("UI/ChatAction/ChatActionDialog")
 end
 
 function M:_on_btn_chat_click()
-  if GameplayUtilities_Avatar.UIValidateState(StateTags.Tags.state_system_mainchat) == false then
-    return
-  end
   UIUtil.set_active(self._obj_new_action_tip, false)
   UIManagerInstance:open("UI/MainChat/MainChatDialog")
   lua_event_module:send_event(lua_event_module.event_type.set_main_chat_action_state, false)
@@ -1933,8 +2000,7 @@ function M:_on_ai_state_tip_click(gameplay_type)
     pos = pos,
     total = total,
     is_ready = is_ready,
-    coordinator = self._ai_state_tip,
-    anchor_trans = not is_null(self._ai_state_tip_root) and self._ai_state_tip_root.transform or nil
+    coordinator = self._ai_state_tip
   })
 end
 
@@ -1988,7 +2054,7 @@ function M:_is_gacha_hud_lock_config_exists()
 end
 
 function M:_refresh_gacha_btn()
-  local is_show = self:_is_gacha_hud_lock_config_exists() and OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateCurioGacha)
+  local is_show = self:_is_gacha_hud_lock_config_exists() and OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateCurioGacha) and not gacha_module:is_gacha_entry_hidden()
   if is_show then
     self:show_button(FunctionEntranceType.Gacha)
     gacha_module:request_query_by_entrance()
@@ -2010,17 +2076,18 @@ function M:_ensure_accompanying_btn_tips()
     self:_set_accompanying_btn_tips_state(EUIState.Hide)
     return
   end
-  if self._accompanying_btn_tips_loading then
+  if self._accompanying_btn_tips_load_state == ACCOMPANYING_BTN_TIPS_LOAD_STATE.Loading then
     return
   end
   if self._accompanying_btn_tips then
     self:_set_accompanying_btn_tips_state(EUIState.Show)
     return
   end
-  self._accompanying_btn_tips_loading = true
+  self._accompanying_btn_tips_load_state = ACCOMPANYING_BTN_TIPS_LOAD_STATE.Loading
   self._accompanying_btn_tips = self:add_panel_async(accompanying_btn_tips_cls, nil, self._trans_top_line_1_left, function(loaded_panel)
-    self._accompanying_btn_tips_loading = false
+    self._accompanying_btn_tips_load_state = ACCOMPANYING_BTN_TIPS_LOAD_STATE.Loaded
     if is_null(loaded_panel) then
+      self._accompanying_btn_tips_load_state = ACCOMPANYING_BTN_TIPS_LOAD_STATE.None
       return
     end
     if not self.is_active or not CsGameplayUtilitiesReactionUtil.IsInMutualBenefitTrain() then
@@ -2032,7 +2099,7 @@ function M:_ensure_accompanying_btn_tips()
 end
 
 function M:_set_accompanying_btn_tips_state(state)
-  if is_null(self._accompanying_btn_tips) then
+  if self._accompanying_btn_tips_load_state ~= ACCOMPANYING_BTN_TIPS_LOAD_STATE.Loaded or is_null(self._accompanying_btn_tips) then
     return
   end
   self._accompanying_btn_tips:change_state(state)

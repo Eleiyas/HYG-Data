@@ -26,6 +26,9 @@ function M:on_create()
   self._reward_item = item_module:init_item_cls(UIUtil.find_rect_trans(self._obj_reward_item, "content"), item_module.quality_ui_type.def)
   self._locked_reward_item = item_module:init_item_cls(UIUtil.find_rect_trans(self._obj_locked_reward_item, "content"), item_module.quality_ui_type.def)
   self:bind_callback(self._btn_get_reward, function()
+    if companion_star_module:try_block_stellar_bay_with_tip() then
+      return
+    end
     if not CsGameplayUtilitiesWorldUtil.IsSelfWorld() then
       UIUtil.show_tips_by_text_id("NpcStar_Online_ProhibitedReceive")
       return
@@ -107,6 +110,9 @@ function M:refresh()
       local item = self._title_togs[i]
       item:set_active(true)
       item:refresh(story, self._cur_select_story_index == i, i, favour_lv >= story.favor_lv, self.npc_id)
+    end
+    for i = 1, #self.all_story do
+      self._title_togs[i]:set_select(i == self._cur_select_story_index)
     end
     self:_refresh_select()
   end

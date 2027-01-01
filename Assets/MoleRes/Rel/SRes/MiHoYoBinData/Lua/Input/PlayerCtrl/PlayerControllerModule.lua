@@ -1,7 +1,7 @@
 player_controller_module = player_controller_module or {}
 require("Input/PlayerCtrl/PlayerControllerModuleInteraction")
 require("Input/PlayerCtrl/ClickAndLongPressFlow")
-player_controller_module.press_time = 0.4
+player_controller_module.press_time = 0.3
 player_controller_module.click_and_long_press_behavior = {
   press_down = 1,
   short_press = 2,
@@ -31,6 +31,7 @@ function player_controller_module:init()
   self._cur_ui_ctrl_mode_items = nil
   self._is_use_prop_in_cd = false
   self._gallery_data = {}
+  self._gameplay_interact_data = {}
 end
 
 function player_controller_module:add_event()
@@ -44,6 +45,7 @@ function player_controller_module:add_event()
   self._events[EventID.LuaRemovePrimaryKeyOption] = pack(self, self._handle_lua_remove_primary_key_option)
   self._events[EventID.ChangeUIControlMode] = pack(self, self._on_ui_ctrl_mode_change)
   self._events[EventID.onCloseFastRunUI] = pack(self, self._close_run_toggle)
+  self._events[EventID.OnSouvenirSlotRefreshed] = pack(self, self._on_souvenir_slot_refreshed)
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
   end
@@ -70,6 +72,7 @@ function player_controller_module:_on_ui_ctrl_mode_change(mode)
     self._last_ui_ctrl_mode = self._cur_ui_ctrl_mode
     self._cur_ui_ctrl_mode = type(mode) == "number" and mode or mode
     self:_init_ui_ctrl_mode_item()
+    self:_reconcile_gameplay_interact_slots()
     player_controller:refresh_ui_ctrl_mode()
     player_controller:refresh_ui()
   end
@@ -96,6 +99,7 @@ function player_controller_module:_create_base_interaction_item(add_data)
     entity_guid = add_data.targetGuid,
     is_locked = add_data.isLock,
     action_type = add_data.interactShowType,
+    gameplay_interact_cfg_id = add_data.gameplayInteractCfgId,
     tag = add_data.tag,
     press_time = (add_data.pickOpt == PickOpt.LongPress or add_data.pickOpt == PickOpt.ClickAndLongPress) and player_controller_module.press_time or 0,
     sort_index = add_data.sortIndex
@@ -463,6 +467,284 @@ end
 
 function player_controller_module:get_gallery_interaction_data()
   return self._gallery_data
+end
+
+local lock_tip_text_id = {
+  [1] = "Guest_Permission_Fail",
+  [2] = "Guest_Permission_Ownership_Denied",
+  [3] = "User_Permission_AlwaysDenied",
+  [4] = "SpringFestival_Activity_NotStartYet"
+}
+
+function player_controller_module:get_lock_tip_text_id(tip_type)
+  return lock_tip_text_id[tip_type or 0] or "Guest_Permission_Fail"
+end
+
+local gameplay_interact_item_slots
+
+local function get_gameplay_interact_item_slots()
+  if gameplay_interact_item_slots == nil then
+    gameplay_interact_item_slots = {
+      PlayerCtrlUIItem.GameplayInteract1,
+      PlayerCtrlUIItem.GameplayInteract2,
+      PlayerCtrlUIItem.GameplayInteract3,
+      PlayerCtrlUIItem.GameplayInteract4 or 3626528469,
+      PlayerCtrlUIItem.GameplayInteract5 or 3563815773
+    }
+  end
+  return gameplay_interact_item_slots
+end
+
+local gameplay_interact_touch_slot_index = {
+  [10] = 1,
+  [11] = 2,
+  [20] = 3,
+  [15] = 4,
+  [14] = 5
+}
+local gameplay_interact_pc_slot_count = 5
+local gameplay_interact_touch_slot_count = 5
+
+function player_controller_module:_get_gameplay_interact_slot_count()
+  if InputManagerIns:is_touch() then
+    return gameplay_interact_touch_slot_count
+  end
+  return gameplay_interact_pc_slot_count
+end
+
+function player_controller_module:_collect_gameplay_interact_data()
+  local list = {}
+  local slot_count = self:_get_gameplay_interact_slot_count()
+  self._gameplay_interact_data = self._gameplay_interact_data or {}
+  for i = 1, slot_count do
+    local data = self._gameplay_interact_data[i]
+    if data then
+      table.insert(list, data)
+    end
+  end
+  return list
+end
+
+function player_controller_module:_count_gameplay_interact_data()
+  return #self:_collect_gameplay_interact_data()
+end
+
+function player_controller_module:_remove_gameplay_interact_by_num_arg(num_arg)
+  local removed = false
+  local slot_count = self:_get_gameplay_interact_slot_count()
+  self._gameplay_interact_data = self._gameplay_interact_data or {}
+  for i = 1, slot_count do
+    local data = self._gameplay_interact_data[i]
+    if data and data.numArg == num_arg then
+      self._gameplay_interact_data[i] = nil
+      removed = true
+    end
+  end
+  return removed
+end
+
+function player_controller_module:_assign_gameplay_interact_slots(candidates)
+  table.sort(candidates, function(a, b)
+    return (a.sort_index or 0) > (b.sort_index or 0)
+  end)
+  local slots = {}
+  local overflow = {}
+  local pending = {}
+  local slot_count = self:_get_gameplay_interact_slot_count()
+  for _, data in ipairs(candidates) do
+    local touch_slot = PlayerControlConfig.GetGameplayInteractTouchSlot(data.gameplay_interact_cfg_id)
+    local index = gameplay_interact_touch_slot_index[touch_slot]
+    if index and slot_count >= index and slots[index] == nil then
+      slots[index] = data
+    else
+      table.insert(pending, data)
+    end
+  end
+  if InputManagerIns:is_touch() then
+    for _, data in ipairs(pending) do
+      table.insert(overflow, data)
+    end
+  else
+    for _, data in ipairs(pending) do
+      local placed = false
+      for i = 1, slot_count do
+        if slots[i] == nil then
+          slots[i] = data
+          placed = true
+          break
+        end
+      end
+      if not placed then
+        table.insert(overflow, data)
+      end
+    end
+  end
+  local item_slots = get_gameplay_interact_item_slots()
+  for i = 1, slot_count do
+    if slots[i] and not self:is_ctrl_ui_item_active(item_slots[i]) then
+      table.insert(overflow, slots[i])
+      slots[i] = nil
+    end
+  end
+  self._gameplay_interact_data = slots
+  return overflow
+end
+
+function player_controller_module:has_gameplay_interact_btn_cfg(cfg_id)
+  return PlayerControlConfig.HasGameplayInteractBtnCfg(cfg_id)
+end
+
+function player_controller_module:should_use_gameplay_interact_item(cfg_id)
+  return self:has_gameplay_interact_btn_cfg(cfg_id)
+end
+
+function player_controller_module:_sort_interact_data()
+  table.sort(self._interact_data, function(a, b)
+    return (a.sort_index or 0) > (b.sort_index or 0)
+  end)
+end
+
+function player_controller_module:_reconcile_gameplay_interact_slots()
+  local source = {}
+  for _, data in ipairs(self._interact_data) do
+    table.insert(source, data)
+  end
+  for _, data in ipairs(self._long_pick_data) do
+    table.insert(source, data)
+  end
+  for _, data in ipairs(self:_collect_gameplay_interact_data()) do
+    table.insert(source, data)
+  end
+  local candidates = {}
+  self._interact_data = {}
+  self._long_pick_data = {}
+  for _, data in ipairs(source) do
+    if self:has_gameplay_interact_btn_cfg(data.gameplay_interact_cfg_id) then
+      table.insert(candidates, data)
+    elseif data.is_long_pick then
+      table.insert(self._long_pick_data, data)
+    else
+      table.insert(self._interact_data, data)
+    end
+  end
+  local overflow = self:_assign_gameplay_interact_slots(candidates)
+  for _, data in ipairs(overflow) do
+    if data.is_long_pick then
+      table.insert(self._long_pick_data, data)
+    else
+      table.insert(self._interact_data, data)
+    end
+  end
+  self:_sort_interact_data()
+  lua_event_module:send_event(lua_event_module.event_type.interaction_list_refresh)
+end
+
+function player_controller_module:_append_overflow_interaction(data)
+  if data == nil then
+    return
+  end
+  if data.is_long_pick then
+    table.insert(self._long_pick_data, data)
+    return
+  end
+  table.insert(self._interact_data, data)
+  self:_sort_interact_data()
+end
+
+function player_controller_module:get_gameplay_interact_item_type_by_slot(slot_index)
+  return get_gameplay_interact_item_slots()[slot_index]
+end
+
+function player_controller_module:get_gameplay_interact_slot_index(item_type)
+  local slots = get_gameplay_interact_item_slots()
+  for i, slot_type in ipairs(slots) do
+    if slot_type == item_type then
+      return i
+    end
+  end
+  return nil
+end
+
+function player_controller_module:get_gameplay_interact_data_by_item(item_type)
+  local index = self:get_gameplay_interact_slot_index(item_type)
+  if index == nil then
+    return nil
+  end
+  return self._gameplay_interact_data[index]
+end
+
+function player_controller_module:_press_gameplay_interact_data(data)
+  if data == nil then
+    return
+  end
+  if data.is_locked and not data.lock_pass_through then
+    local tip_id = self:get_lock_tip_text_id(data.lock_tip_type)
+    UIUtil.show_tips_by_text_id(tip_id)
+    return
+  end
+  if data.ui_style == self.special_ui_style.luck_bag_exchange_tip then
+    UIUtil.show_tips_by_text_id("SpringFestival_PlayerCantExchange")
+    return
+  end
+  if data.is_click_and_long_press then
+    click_and_long_press_flow:begin(data, nil, "shortcut")
+    return
+  end
+  CsUIUtil.OnOptionItemClick(data.arg_type, data.numArg)
+end
+
+function player_controller_module:press_gameplay_interact_by_item(item_type)
+  self:_press_gameplay_interact_data(self:get_gameplay_interact_data_by_item(item_type))
+end
+
+function player_controller_module:get_gameplay_interact_icon(cfg_id, show_type)
+  local path = PlayerControlConfig.GetGameplayInteractIcon(cfg_id)
+  if string.is_valid(path) then
+    return path
+  end
+  return self:get_interact_icon(show_type)
+end
+
+function player_controller_module:get_gameplay_interact_shortcut_action(cfg_id)
+  if self:is_joystick() then
+    return PlayerControlConfig.GetGameplayInteractJoypadAction(cfg_id)
+  end
+  return PlayerControlConfig.GetGameplayInteractKeyMouseAction(cfg_id)
+end
+
+local gameplay_interact_slot_fallback_actions
+
+local function get_gameplay_interact_slot_fallback_actions()
+  if gameplay_interact_slot_fallback_actions == nil then
+    gameplay_interact_slot_fallback_actions = {
+      ActionType.Act.Alpha1,
+      ActionType.Act.Alpha2,
+      ActionType.Act.Alpha3,
+      ActionType.Act.Alpha4,
+      ActionType.Act.Alpha5
+    }
+  end
+  return gameplay_interact_slot_fallback_actions
+end
+
+function player_controller_module:get_gameplay_interact_shortcut_action_by_slot(slot_index)
+  local data = self._gameplay_interact_data and self._gameplay_interact_data[slot_index]
+  if data == nil then
+    return nil
+  end
+  local action = self:get_gameplay_interact_shortcut_action(data.gameplay_interact_cfg_id)
+  if action == nil or action == 0 then
+    action = get_gameplay_interact_slot_fallback_actions()[slot_index]
+  end
+  return action
+end
+
+function player_controller_module:press_gameplay_interact_by_slot(slot_index)
+  self:_press_gameplay_interact_data(self._gameplay_interact_data and self._gameplay_interact_data[slot_index])
+end
+
+function player_controller_module:get_gameplay_interact_shortcut_cfg(cfg_id)
+  return PlayerControlConfig.GetGameplayInteractShortCutConfig(cfg_id)
 end
 
 function player_controller_module:is_ctrl_ui_item_active(type)

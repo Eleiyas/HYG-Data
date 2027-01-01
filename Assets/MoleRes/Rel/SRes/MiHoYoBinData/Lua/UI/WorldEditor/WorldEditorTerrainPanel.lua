@@ -24,7 +24,6 @@ function M:on_create()
   self._slider_brush_size.maxValue = MAX_BRUSH_SIZE
   self._slider_brush_size.value = 1
   self._is_mouse_active = nil
-  self._l1_press_consumed = false
   self._cache_mode_setting = {
     [world_editor_module.edit_type.mountain] = self._toggle_brush,
     [world_editor_module.edit_type.river] = self._toggle_brush,
@@ -45,7 +44,6 @@ function M:on_enable()
   UIUtil.set_text_by_id(self._txt_brush_size, "WorldEditor_BrushSize_Format", math.floor(self._slider_brush_size.value))
   self:_refresh_operate_name_texts()
   self._is_mouse_active = nil
-  self._l1_press_consumed = false
 end
 
 function M:on_disable()
@@ -74,11 +72,10 @@ function M:bind_input_action()
   self:bind_input_and_fun(ActionType.Act.Alpha4, function()
     self:_select_operate_toggle(self._toggle_cursor)
   end)
-  self:bind_input_and_fun(ActionType.Act.L1, M._on_gamepad_prev_operate, ActionType.EType.ButtonReleased)
-  self:bind_input_and_fun(ActionType.Act.R1, M._on_gamepad_next_operate, ActionType.EType.ButtonReleased)
-  self:bind_input_and_fun(ActionType.Act.L1, M._on_gamepad_l1_pressed, ActionType.EType.ButtonPressed)
-  self:bind_input_and_fun(ActionType.Act.WorldEditorBrushExpand, M._on_gamepad_brush_expand, ActionType.EType.ButtonPressed)
-  self:bind_input_and_fun(ActionType.Act.WorldEditorBrushShrink, M._on_gamepad_brush_shrink, ActionType.EType.ButtonPressed)
+  self:bind_input_and_fun(ActionType.Act.L1, M._on_gamepad_prev_operate)
+  self:bind_input_and_fun(ActionType.Act.R1, M._on_gamepad_next_operate)
+  self:bind_input_and_fun(ActionType.Act.WorldEditorExpandBrush, M._on_gamepad_brush_expand, ActionType.EType.ButtonPressed)
+  self:bind_input_and_fun(ActionType.Act.WorldEditorShrinkBrush, M._on_gamepad_brush_shrink, ActionType.EType.ButtonPressed)
 end
 
 local function is_landable(item)
@@ -134,10 +131,6 @@ local function step_brush_value(cur, delta, min_v, max_v)
   return v
 end
 
-local function should_switch_on_release(consumed)
-  return not consumed
-end
-
 function M:_select_operate_toggle(toggle)
   if not is_toggle_selectable(toggle) then
     return false
@@ -179,16 +172,7 @@ function M:_on_gamepad_next_operate()
 end
 
 function M:_on_gamepad_prev_operate()
-  if not should_switch_on_release(self._l1_press_consumed) then
-    self._l1_press_consumed = false
-    return
-  end
   return self:_step_operate_toggle(-1)
-end
-
-function M:_on_gamepad_l1_pressed()
-  self._l1_press_consumed = false
-  return false
 end
 
 function M:_on_gamepad_brush_expand()
@@ -200,7 +184,6 @@ function M:_on_gamepad_brush_shrink()
 end
 
 function M:_step_brush_size(delta)
-  self._l1_press_consumed = true
   local slider = self._slider_brush_size
   if not slider.gameObject.activeInHierarchy then
     return

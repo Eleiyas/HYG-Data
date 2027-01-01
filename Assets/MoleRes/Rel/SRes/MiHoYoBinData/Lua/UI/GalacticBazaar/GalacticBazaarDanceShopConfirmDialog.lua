@@ -5,6 +5,7 @@ function M:init()
   base.init(self)
   self.config.prefab_path = "UI/TVShopping/TVShoppingConfirmDialog"
   self.config.type = EUIType.Dialog
+  self._is_confirm = false
 end
 
 function M:on_create()
@@ -16,6 +17,7 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self._is_confirm = false
   UIUtil.set_text_by_id(self._info_text, "BazzarStore_Claim_Reward")
   local content = self:get_extra_data()
   local raw_data = content.data
@@ -60,9 +62,13 @@ function M:_add_ui_listener()
 end
 
 function M:_on_yes_button_click()
+  if self._is_confirm then
+    return
+  end
   local content = self:get_extra_data()
   local raw_data = content.data
   if raw_data then
+    self._is_confirm = true
     self:close_self()
     CsSceneActivityModuleUtil.BazzarShopGoodsBuyReq(raw_data.id, 1)
   end

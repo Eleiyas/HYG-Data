@@ -357,6 +357,7 @@ function M:_add_ui_listener()
     self:bind_callback(self._btn_search, pack(self, M._on_btn_search))
   end
   if not_null(self._input_search) then
+    self._input_search.characterLimit = search_engine.MAX_KEYWORD_LEN
     self:bind_value_change_action(self._input_search, pack(self, M._on_input_changed))
     self._input_submit_listener = pack(self, M._on_input_submit)
     self._input_search.onSubmit:AddListener(self._input_submit_listener)
@@ -502,13 +503,16 @@ function M:_should_ignore_search_submit()
 end
 
 function M:_on_input_changed(text)
+  if not_null(self._input_search) and self._input_search.IsBatchAppending then
+    return
+  end
+  if search_engine.is_input_too_long(text) then
+    self:_refresh_input_state(input_state.has_text)
+    self:dismiss_panels()
+    return
+  end
   text = normalize_text(text)
   if string.is_valid(text) then
-    local filtered = search_engine.filter_input(text)
-    if filtered ~= text and not_null(self._input_search) then
-      self._input_search.text = filtered
-      return
-    end
     self:_refresh_input_state(input_state.has_text)
     if self._suggestion_panel then
       self._suggestion_panel:refresh(text)
@@ -551,6 +555,19 @@ function M:_fill_input_without_search(keyword)
 end
 
 function M:_execute_search(keyword)
+  if search_engine.is_input_too_long(keyword) then
+    local display_keyword = search_engine.clip_for_display(keyword)
+    self._last_keyword = display_keyword
+    UIManagerInstance:open(result_page_class, {
+      keyword = display_keyword,
+      results = {},
+      context = self._context
+    })
+    if self._on_search_callback then
+      self._on_search_callback(display_keyword, {}, self._context)
+    end
+    return
+  end
   keyword = normalize_text(keyword)
   if not string.is_valid(keyword) then
     self:_on_btn_clear()

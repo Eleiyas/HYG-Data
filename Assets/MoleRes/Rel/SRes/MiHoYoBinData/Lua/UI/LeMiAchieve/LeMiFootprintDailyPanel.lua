@@ -11,13 +11,14 @@ local MAX_LERP_ROUNDS = 3
 
 function M:init()
   base.init(self)
+  self.config.prefab_path = "UI/LeMiAchieve/LeMiFootprintDailyPanel"
   self._category_list = nil
 end
 
 function M:on_create()
   base.on_create(self)
   self._category_list = self:_build_category_list()
-  self:_cache_slot_fields()
+  self:_create_daily_items()
   self._slider1 = self:add_panel("UI/LeMiAchieve/LeMiFootprintDailySlider", self._obj_slider1.gameObject)
   self._slider2 = self:add_panel("UI/LeMiAchieve/LeMiFootprintDailySlider", self._obj_slider2.gameObject)
   UIUtil.set_active(self._obj_slider2, false)
@@ -26,6 +27,7 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self:_try_request_health_step_count_authorization()
   self._cur_progress = 0
   self._ring_lerp = nil
   self._slider1_locked = false
@@ -35,8 +37,24 @@ function M:on_enable()
   if self._has_bubble then
     self._hide_bubble_cd = 1
   end
+  self._animator_reward:SetTrigger("normal")
   self:_play_animator_trigger("normal")
   self:_play_spine("idle", true)
+end
+
+function M:_try_request_health_step_count_authorization()
+  if not ApplicationUtil.IsMobilePlatform() then
+    return
+  end
+  if not CsLeMiAchievementModuleUtil.IsHealthStepCountPlayerCfgEnabled() then
+    return
+  end
+  local red_point_type = red_point_module.red_point_type.lemi_footprint_health_step_authorization_requested
+  if red_point_module:is_recorded(red_point_type) then
+    return
+  end
+  red_point_module:record(red_point_type)
+  le_mi_achievement_module:request_health_step_count_authorization()
 end
 
 function M:on_disable()
@@ -45,6 +63,8 @@ function M:on_disable()
   self._ring_lerp = nil
   self._slider1_locked = false
   self._wait_slider_start_event = false
+  self._wait_reward_change_event = false
+  self._wait_reward_enable_event = false
 end
 
 function M:update(dt)
@@ -102,7 +122,11 @@ end
 function M:register_events()
   base.register_events(self)
   self:add_lua_listener(lua_event_module.event_type.claim_foot_step_reward_rsp, pack(self, M._on_refresh_reward))
+  self:add_lua_listener(lua_event_module.event_type.foot_step_data_notify, pack(self, M._refresh_aqibao_state))
+  self:add_lua_listener(lua_event_module.event_type.foot_step_archpor_node_notify, pack(self, M._refresh_aqibao_state))
   self:add_evt_listener(EventID.AnimationEventTrigger, pack(self, M._on_animation_event))
+  self:add_evt_listener(EventID.Setting.OnHealthStepCountChanged, pack(self, M._refresh_health_step_count))
+  self:add_evt_listener(EventID.Setting.OnHealthStepCountEnabledChanged, pack(self, M._refresh_health_step_count))
 end
 
 function M:_on_animation_event(event_name)
@@ -110,26 +134,33 @@ function M:_on_animation_event(event_name)
     self._wait_slider_start_event = false
     self:_start_ring_lerp()
     for i = 1, SLOT_COUNT do
-      local btn = self._bubble_btns[i]
-      if btn then
-        UIUtil.set_active(btn, false)
+      local item = self._daily_items[i]
+      if item then
+        item:set_bubble_active(false)
       end
     end
+  elseif event_name == "achieveend_change" and self._wait_reward_change_event then
+    self._wait_reward_change_event = false
+    self:_refresh_red_point()
+    self:_refresh_reward()
+  elseif event_name == "achieveend_change2" and self._wait_reward_enable_event then
+    self._wait_reward_enable_event = false
+    self._btn_reward.interactable = le_mi_achievement_module:get_foot_step_red_point_state()
   end
 end
 
 function M:_add_ui_listener()
   self:bind_callback(self._btn_reward, pack(self, M._on_btn_reward_click))
   self:bind_callback(self._btn_empty, pack(self, M._on_btn_empty_click))
-  for i = 1, SLOT_COUNT do
-    self:bind_callback(self._state_btns[i], function()
-      self:_on_state_btn_click(i)
-    end)
-  end
+  self:bind_callback(self._btn_aqibao_state, pack(self, M._on_btn_aqibao_state_click))
+end
+
+function M:_on_btn_aqibao_state_click()
+  UIManagerInstance:open("UI/LeMiAchieve/LeMiFootprintCountDialog", {category = 6})
 end
 
 function M:_on_btn_reward_click()
-  if self._ring_lerp or self._has_bubble or self._wait_slider_start_event then
+  if self._ring_lerp or self._has_bubble or self._wait_slider_start_event or self._wait_reward_change_event or self._wait_reward_enable_event then
     return
   end
   if not le_mi_achievement_module:get_foot_step_red_point_state() then
@@ -177,8 +208,7 @@ function M:_refresh_empty_tips()
   UIUtil.set_text_by_id(self._text_empty_desc, "LeMiFootprintDailyPanel_text_desc_8", UIUtil.get_text_by_id(cfg.titletext))
 end
 
-function M:_on_state_btn_click(slot_index)
-  local behaviorid = self._category_list and self._category_list[slot_index]
+function M:on_daily_item_click(behaviorid)
   if behaviorid == nil then
     return
   end
@@ -187,16 +217,28 @@ end
 
 function M:_refresh_view(exclude_unread)
   self:_refresh_ring(exclude_unread)
-  self:_refresh_state_buttons()
-  self:_refresh_energy_bubbles()
+  self:_refresh_daily_items()
   self:_refresh_red_point()
   self:_refresh_reward()
+  self:_refresh_health_step_count()
 end
 
-function M:_on_refresh_reward()
+function M:_refresh_health_step_count()
+  local enabled = le_mi_achievement_module:is_health_step_count_enabled()
+  UIUtil.set_active(self._text_foot_num, enabled)
+  if enabled then
+    UIUtil.set_text(self._text_foot_num, UIUtil.get_text_by_id("LemiFootPrint_HealthStep") .. TextMapFormatUtil.FormatInteger(le_mi_achievement_module:get_current_step_count()))
+  end
+end
+
+function M:_on_refresh_reward(ret_code)
+  if ret_code ~= 0 then
+    return
+  end
   self:_refresh_ring(false, true)
-  self:_refresh_red_point()
-  self:_refresh_reward()
+  self._wait_reward_change_event = true
+  self._btn_reward.interactable = false
+  self._animator_reward:SetTrigger("change")
 end
 
 function M:_calc_ring_progress(exclude_unread)
@@ -266,47 +308,26 @@ function M:_apply_two_layer_state(has_reward)
   end
 end
 
-function M:_refresh_state_buttons()
+function M:_refresh_daily_items()
+  self._has_bubble = false
   for i = 1, SLOT_COUNT do
-    local state_group = self._states[i]
-    if state_group then
+    local item = self._daily_items[i]
+    if item then
       local behaviorid = self._category_list and self._category_list[i]
       local type_data = behaviorid and le_mi_achievement_module:get_foot_step_type_distance(behaviorid)
-      local is_slow = type_data and type_data.IsSlow or false
-      state_group:SetState(is_slow and 1 or 0)
+      local distance = behaviorid and le_mi_achievement_module:get_unread_distance(behaviorid) or 0
+      item:refresh(behaviorid, i, type_data and type_data.IsSlow or false, distance)
+      self._has_bubble = self._has_bubble or 0 < distance
     end
   end
+  self:_refresh_aqibao_state()
 end
 
-function M:_refresh_energy_bubbles()
-  self._has_bubble = false
-  local slot_idx = 0
-  if self._category_list then
-    for i = 1, SLOT_COUNT do
-      local behaviorid = self._category_list[i]
-      local distance = behaviorid and le_mi_achievement_module:get_unread_distance(behaviorid) or 0
-      if 0 < distance and slot_idx < SLOT_COUNT then
-        slot_idx = slot_idx + 1
-        local btn = self._bubble_btns[slot_idx]
-        if btn then
-          self._has_bubble = true
-          UIUtil.set_active(btn, true)
-          local cfg = ExcelDataUtil.get_value(typeof(BBehaviorInfoCfg), behaviorid)
-          if cfg then
-            UIUtil.set_image(self._bubble_icons[slot_idx], cfg.icon, self:get_load_proxy())
-            UIUtil.set_text_by_id(self._bubble_descs[slot_idx], cfg.titletext)
-          end
-          UIUtil.set_text(self._bubble_nums[slot_idx], "+" .. TextMapFormatUtil.FormatInteger(distance))
-        end
-      end
-    end
-  end
-  for i = slot_idx + 1, SLOT_COUNT do
-    local btn = self._bubble_btns[i]
-    if btn then
-      UIUtil.set_active(btn, false)
-    end
-  end
+function M:_refresh_aqibao_state()
+  local foot_step_data = le_mi_achievement_module:get_foot_step_data()
+  local archpor_data = foot_step_data and foot_step_data.ArchporNodeData
+  local is_resting = archpor_data and archpor_data.DailyItemLimit > 0 and archpor_data.DailyItemCount >= archpor_data.DailyItemLimit
+  self._state_aqibao:SetState(is_resting and 1 or 0)
 end
 
 function M:_refresh_red_point()
@@ -319,15 +340,27 @@ function M:_refresh_red_point()
 end
 
 function M:_refresh_reward()
-  local num, config_id = le_mi_achievement_module:get_foot_step_ring_reward_num()
-  UIUtil.set_text(self._text_reward_num, num)
-  if config_id and 0 < config_id then
-    item_module:set_item_icon(self._img_reward, config_id, nil, nil, self:get_load_proxy())
+  local rewards = le_mi_achievement_module:get_foot_step_ring_reward_list()
+  local reward = rewards[1]
+  if reward then
+    UIUtil.set_text(self._text_reward_num, reward.num)
+    item_module:set_item_big_icon(self._img_reward, reward.configid, nil, self:get_load_proxy())
+  end
+  local reward_2 = rewards[2]
+  UIUtil.set_active(self._img_reward_2, reward_2 ~= nil)
+  if reward_2 then
+    UIUtil.set_text(self._text_reward_num_2, reward_2.num)
+    item_module:set_item_big_icon(self._img_reward_2, reward_2.configid, nil, self:get_load_proxy())
   end
   local has_reward = le_mi_achievement_module:get_foot_step_red_point_state()
   if self._btn_reward then
     local is_animating = self._has_bubble or self._wait_slider_start_event or self._ring_lerp
-    self._btn_reward.interactable = has_reward and not is_animating
+    local can_interact = has_reward and not is_animating
+    if can_interact and not self._btn_reward.interactable and not self._wait_reward_enable_event then
+      self._wait_reward_enable_event = true
+      self._animator_reward:SetTrigger("change2")
+    end
+    self._btn_reward.interactable = can_interact and not self._wait_reward_enable_event
   end
 end
 
@@ -368,49 +401,18 @@ function M:_build_category_list()
   return le_mi_achievement_module:get_behavior_category_list()
 end
 
-function M:_cache_slot_fields()
-  self._state_btns = {
-    self._btn_state_01,
-    self._btn_state_02,
-    self._btn_state_03,
-    self._btn_state_04,
-    self._btn_state_05
+function M:_create_daily_items()
+  local trans_list = {
+    self._trans_state_01,
+    self._trans_state_02,
+    self._trans_state_03,
+    self._trans_state_04,
+    self._trans_state_05
   }
-  self._states = {
-    self._state_01,
-    self._state_02,
-    self._state_03,
-    self._state_04,
-    self._state_05
-  }
-  self._bubble_btns = {
-    self._btn_bubble_01,
-    self._btn_bubble_02,
-    self._btn_bubble_03,
-    self._btn_bubble_04,
-    self._btn_bubble_05
-  }
-  self._bubble_icons = {
-    self._bubble_icon_01,
-    self._bubble_icon_02,
-    self._bubble_icon_03,
-    self._bubble_icon_04,
-    self._bubble_icon_05
-  }
-  self._bubble_nums = {
-    self._bubble_num_01,
-    self._bubble_num_02,
-    self._bubble_num_03,
-    self._bubble_num_04,
-    self._bubble_num_05
-  }
-  self._bubble_descs = {
-    self._bubble_desc_01,
-    self._bubble_desc_02,
-    self._bubble_desc_03,
-    self._bubble_desc_04,
-    self._bubble_desc_05
-  }
+  self._daily_items = {}
+  for i = 1, SLOT_COUNT do
+    self._daily_items[i] = self:add_panel("UI/LeMiAchieve/LeMiFootprintDailyItem", trans_list[i])
+  end
 end
 
 function M:_play_animator_trigger(trigger_name)

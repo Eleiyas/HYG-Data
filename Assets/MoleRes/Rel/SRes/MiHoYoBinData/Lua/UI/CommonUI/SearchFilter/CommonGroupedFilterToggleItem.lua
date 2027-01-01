@@ -27,6 +27,7 @@ function M:refresh(args)
   self._item_key = args.key
   self._change_callback = args.on_change
   self._swatch_color = args.color
+  self._swatch_icon_path = args.swatch_icon_path
   self:set_active(true)
   local label = args.label or ""
   local count_text = tostring(args.count or 0)
@@ -83,7 +84,21 @@ function M:_refresh_icon(icon_target, icon_path)
 end
 
 function M:_refresh_color_swatch(color)
-  if is_null(self._img_color) or color == nil then
+  if is_null(self._img_color) then
+    return
+  end
+  if self._default_swatch_sprite == nil then
+    self._default_swatch_sprite = self._img_color.sprite or false
+  end
+  if string.is_valid(self._swatch_icon_path) then
+    UIUtil.set_image(self._img_color, self._swatch_icon_path, self:get_load_proxy())
+    UIUtil.set_image_color(self._img_color, "#FFFFFF")
+    return
+  end
+  if self._default_swatch_sprite and self._img_color.sprite ~= self._default_swatch_sprite then
+    self._img_color.sprite = self._default_swatch_sprite
+  end
+  if color == nil then
     return
   end
   UIUtil.set_image_color(self._img_color, color)

@@ -1,7 +1,11 @@
 local M = G.Class("ChefLevelAwardPage", G.UIWindow)
 local base = G.UIWindow
 local level_item_cls = "UI/Cooking/ChefLevelAwardItem"
-local level_state = {normal = 0, max = 1}
+local level_state = {
+  normal = 0,
+  max = 1,
+  condition_locked = 2
+}
 
 function M:init()
   base.init(self)
@@ -21,6 +25,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_ui_listener()
   self:_init_scroll()
   self:_init_level_list()
@@ -109,12 +114,33 @@ function M:_refresh(scroll_to_top)
   else
     UIUtil.set_text(self._txt_exp, string.format("%s/%s", exp, need_exp))
   end
-  self._ui_state_group_level:SetState(is_max_level and level_state.max or level_state.normal)
+  self._ui_state_group_level:SetState(self:_get_level_state(level, exp, need_exp))
   self:_refresh_level_list(level, exp, need_exp)
   if scroll_to_top then
     self:_scroll_to_top()
   end
   self:_refresh_red_dot()
+end
+
+function M:_get_condition_blocked_level(level, exp, need_exp)
+  if need_exp <= 0 or exp < need_exp then
+    return 0
+  end
+  local next_level = level + 1
+  if CsCookModuleUtil.IsChefLevelConditionLocked(next_level) then
+    return next_level
+  end
+  return 0
+end
+
+function M:_get_level_state(level, exp, need_exp)
+  if need_exp <= 0 then
+    return level_state.max
+  end
+  if 0 < self:_get_condition_blocked_level(level, exp, need_exp) then
+    return level_state.condition_locked
+  end
+  return level_state.normal
 end
 
 function M:_scroll_to_top()
@@ -202,12 +228,13 @@ function M:_refresh_level_list(current_level, exp, need_exp)
       progress = 1
     end
   end
+  local blocked_level = self:_get_condition_blocked_level(current_level, exp, need_exp)
   for i, cfg in ipairs(cfgs) do
     local item = self._level_items[i]
     if item == nil then
       break
     end
-    item:refresh(cfg, current_level, total)
+    item:refresh(cfg, current_level, total, blocked_level)
     item:set_active(true)
     if (cfg.cheflevel or 0) == current_level then
       item:set_slider(progress)

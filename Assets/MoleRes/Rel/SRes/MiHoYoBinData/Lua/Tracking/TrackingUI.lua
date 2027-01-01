@@ -50,6 +50,18 @@ function tracking_module:set_tracking_ui_title(track_data, img_icon, txt_title, 
       UIUtil.set_image(img_icon, icon_name, load_proxy)
       is_show_feature_icon = true
     end
+  elseif track_data.source_type == tracking_module.data_source_type.theme_season_daily_task then
+    local icon_name = theme_season_module:get_season_daily_mission_icon_path()
+    if string.is_valid(icon_name) then
+      UIUtil.set_image(img_icon, icon_name, load_proxy)
+      is_show_feature_icon = true
+    end
+  elseif track_data.source_type == tracking_module.data_source_type.luca_heart and item_module:has_cfg_by_id(track_data.source_id) then
+    local cfg = item_module:get_cfg_by_id(track_data.source_id)
+    if cfg and string.is_valid(cfg.icon) then
+      UIUtil.set_image(img_icon, cfg.icon, load_proxy)
+      is_show_feature_icon = true
+    end
   end
   UIUtil.set_text(txt_title, title_str)
   return is_show_feature_icon
@@ -66,11 +78,11 @@ function tracking_module:feature_jump_by_tracking_data(tracking_data)
       order_id = tracking_data.source_id
     })
   elseif tracking_data.source_type == tracking_module.data_source_type.mitaicobuild then
-    UIManagerInstance:open("UI/MiTai/MiTaiCoBuildBoxPage", {
-      orderId = tracking_data.source_id
-    })
+    UIManagerInstance:open("UI/MiTai/MiTaiCoBuildBoxPage", tracking_data.source_id)
   elseif tracking_data.source_type == tracking_module.data_source_type.companion_star then
-    companion_star_module:open_detail_by_npc_id(tracking_data.source_id)
+    if CsGameplayUtilitiesPlayerUtil.IsLocalPlayerSceneOwner() then
+      companion_star_module:open_detail_by_npc_id(tracking_data.source_id)
+    end
   elseif tracking_data.source_type == tracking_module.data_source_type.lemi_achievement then
     le_mi_achievement_module:open_le_mi_achieve_page({
       achieve_id = tracking_data.source_id

@@ -13,9 +13,10 @@ function M:_refresh_download()
     return
   end
   if not_null(self._txt_name) then
-    UIUtil.set_text(self._txt_name, CsDownloadManagerUtil.GetPreDownloadVersion() .. UIUtil.get_text_by_id("Pre_Download_Tips_03"))
+    UIUtil.set_text(self._txt_name, UIUtil.get_text_by_id("Pre_Download_Tips_04"))
   end
   self:_update_download_state()
+  CsDownloadManagerUtil.ReportPreDownloadEntryExpose(PreDownloadReportEnum.entry_source.setting)
 end
 
 function M:_init_download_list()
@@ -30,6 +31,7 @@ function M:_init_download_list()
   self._dl_state_group = UIUtil.find_ui_state_group(self._list_download_trans, "state_group")
   self._txt_name = UIUtil.find_text(self._list_download_trans, "txt_name")
   self._txt_info = UIUtil.find_text(self._list_download_trans, "txt_info")
+  self._txt_state = UIUtil.find_text(self._list_download_trans, "txt_state")
   self._slider_progress = UIUtil.find_slider(self._list_download_trans, "progress")
   self._dl_btn_start = UIUtil.find_button_ex(self._list_download_trans, "Contral/btn_start")
   self._dl_btn_resume = UIUtil.find_button_ex(self._list_download_trans, "Contral/btn_resume")
@@ -59,44 +61,66 @@ function M:_update_download_state()
   end
   if CsDownloadManagerUtil.IsPreDownloadComplete() then
     self:_set_download_state(DL_STATE_COMPLETE)
-  elseif CsDownloadManagerUtil.IsPreDownloading() then
+  elseif self:_is_predownload_active() then
     self:_set_download_state(DL_STATE_DOWNLOADING)
   elseif CsDownloadManagerUtil.IsPreDownloadPaused() then
     self:_set_download_state(DL_STATE_PAUSED)
   else
     self:_set_download_state(DL_STATE_NOT_STARTED)
   end
-  self:_refresh_download_info(CsDownloadManagerUtil.GetCurrentProgress(), CsDownloadManagerUtil.GetCurrentDownloadedSize(), CsDownloadManagerUtil.GetCurrentTotalSize())
+  self:_refresh_download_info_from_manager()
+end
+
+function M:_is_predownload_active()
+  return CsDownloadManagerUtil.IsPreDownloading() or CsDownloadManagerUtil.IsPreDownloadSuspended()
+end
+
+function M:_refresh_download_info_from_manager()
+  self:_refresh_download_info(CsDownloadManagerUtil.GetPreDownloadProgress(), CsDownloadManagerUtil.GetPreDownloadDownloadedSize(), CsDownloadManagerUtil.GetPreDownloadTotalSize())
 end
 
 function M:_on_dl_start()
-  if CsDownloadManagerUtil.IsPreDownloading() then
+  if self:_is_predownload_active() then
     return
   end
-  CsDownloadManagerUtil.StartPreDownload()
+  if not CsDownloadManagerUtil.TryStartPreDownloadFrom(PreDownloadReportEnum.entry_source.setting) then
+    return
+  end
   self:_set_download_state(DL_STATE_DOWNLOADING)
-  self:_refresh_download_info(0, 0, 0)
+  self:_refresh_download_info_from_manager()
 end
 
 function M:_on_dl_pause()
-  if not CsDownloadManagerUtil.IsPreDownloading() then
+  if not self:_is_predownload_active() then
     return
   end
-  CsDownloadManagerUtil.PausePreDownload()
+  CsDownloadManagerUtil.PausePreDownloadWithReason(PreDownloadReportEnum.pause_reason.manual)
   self:_set_download_state(DL_STATE_PAUSED)
-  self:_refresh_download_info(CsDownloadManagerUtil.GetCurrentProgress(), CsDownloadManagerUtil.GetCurrentDownloadedSize(), CsDownloadManagerUtil.GetCurrentTotalSize())
+  self:_refresh_download_info_from_manager()
 end
 
 function M:_on_dl_resume()
-  if CsDownloadManagerUtil.IsPreDownloading() then
+  if self:_is_predownload_active() then
     return
   end
-  CsDownloadManagerUtil.StartPreDownload()
+  if not CsDownloadManagerUtil.TryStartPreDownloadFrom(PreDownloadReportEnum.entry_source.setting) then
+    return
+  end
   self:_set_download_state(DL_STATE_DOWNLOADING)
-  self:_refresh_download_info(CsDownloadManagerUtil.GetCurrentProgress(), CsDownloadManagerUtil.GetCurrentDownloadedSize(), CsDownloadManagerUtil.GetCurrentTotalSize())
+  self:_refresh_download_info_from_manager()
 end
 
 function M:_on_dl_delete()
+  local popup = UIUtil.get_confirm_popup()
+  popup:set_style(ConfirmPopupStyle.NormalWithoutClose)
+  popup:set_texts(UIUtil.get_text_by_id("Pre_Download_Tips_09"), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), nil)
+  popup:set_callbacks(function()
+    self:_do_dl_delete()
+  end, nil)
+  popup:show()
+end
+
+function M:_do_dl_delete()
   if not CsDownloadManagerUtil.DeletePreDownloadFiles() then
     return
   end
@@ -121,6 +145,10 @@ function M:_on_dl_progress_update(msg)
     self:_show_download_confirm(pending_size)
     return
   end
+  if msg.failed then
+    self:_on_dl_failed(msg)
+    return
+  end
   if self._select_tab_index ~= self._download_tab_index then
     return
   end
@@ -132,6 +160,30 @@ function M:_on_dl_progress_update(msg)
   elseif CsDownloadManagerUtil.IsPreDownloading() then
     self:_set_download_state(DL_STATE_DOWNLOADING)
   end
+  if msg.totalSize and msg.totalSize > 0 then
+    self:_refresh_download_info(msg.process, msg.downloadedSize, msg.totalSize)
+  else
+    self:_refresh_download_info_from_manager()
+  end
+end
+
+function M:_on_dl_failed(msg)
+  local text_key = msg.failedTextKey
+  if not string.is_valid(text_key) then
+    text_key = "Download_Failed_Tip"
+  end
+  UIUtil.show_tips(UIUtil.get_text_by_id(text_key))
+  if self._select_tab_index ~= self._download_tab_index then
+    return
+  end
+  if is_null(self._dl_state_group) then
+    return
+  end
+  if msg.diskSpaceInsufficient then
+    self:_set_download_state(DL_STATE_SPACE_LOW)
+  else
+    self:_set_download_state(DL_STATE_PAUSED)
+  end
   self:_refresh_download_info(msg.process, msg.downloadedSize, msg.totalSize)
 end
 
@@ -139,6 +191,11 @@ function M:_set_download_state(state)
   self._download_state = state
   if not_null(self._dl_state_group) then
     self._dl_state_group:SetState(state)
+  end
+  if state == DL_STATE_PAUSED then
+    UIUtil.set_text_by_id(self._txt_state, "Pre_Download_Tips_08")
+  else
+    UIUtil.set_text(self._txt_state, "")
   end
 end
 
@@ -153,20 +210,20 @@ function M:_refresh_download_info(process, downloaded_size, total_size)
     return
   end
   if self._download_state == DL_STATE_COMPLETE then
-    UIUtil.set_text(self._txt_info, self:_format_download_mb(total_size))
-  elseif self._download_state == DL_STATE_DOWNLOADING or self._download_state == DL_STATE_PAUSED then
-    if 0 < total_size then
-      UIUtil.set_text(self._txt_info, string.format("%s/%s", self:_format_download_mb(downloaded_size), self:_format_download_mb(total_size)))
-    else
-      UIUtil.set_text(self._txt_info, "")
-    end
+    UIUtil.set_text(self._txt_info, self:_format_info_size(total_size))
+  elseif 0 < total_size then
+    UIUtil.set_text(self._txt_info, string.format("%s/%s", self:_format_info_size(downloaded_size), self:_format_info_size(total_size)))
   else
     UIUtil.set_text(self._txt_info, "")
   end
 end
 
-function M:_format_download_mb(size)
-  return string.format("%.1fMB", math.max(0, size or 0) / 1048576)
+function M:_format_info_size(size)
+  size = math.max(0, size or 0)
+  if 1073741824 <= size then
+    return string.format("%.2fGB", size / 1073741824)
+  end
+  return string.format("%.1fMB", size / 1048576)
 end
 
 function M:_format_download_size(size)
@@ -189,9 +246,8 @@ function M:_show_download_confirm(total_size)
     CsDownloadManagerUtil.ConfirmPreDownload()
   end, function()
     self._predownload_confirm_popup_open = false
-    EventCenter.Broadcast(EventID.onCancelPreDownload)
-    self:_set_download_state(DL_STATE_NOT_STARTED)
-    self:_refresh_download_info(0, 0, 0)
+    CsDownloadManagerUtil.CancelPreDownload(PreDownloadReportEnum.cancel_reason.confirm_refused)
+    self:_update_download_state()
   end, function()
     self._predownload_confirm_popup_open = false
   end)

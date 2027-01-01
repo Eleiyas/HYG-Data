@@ -41,7 +41,17 @@ end
 
 function M:register_events()
   base.register_events(self)
-  self:add_evt_listener(EventID.WorldEdit.LuaUI.LimboOrInventoryUpdated, pack(self, M._on_furniture_changed))
+  self._on_furniture_changed_merged, self._on_furniture_changed_ctrl = FuncMergeUtil.new(pack(self, M._on_furniture_changed), {same_frame = true, leading = false})
+  self:add_evt_listener(EventID.WorldEdit.LuaUI.LimboOrInventoryUpdated, self._on_furniture_changed_merged)
+end
+
+function M:unregister_events()
+  if self._on_furniture_changed_ctrl then
+    self._on_furniture_changed_ctrl:dispose()
+    self._on_furniture_changed_ctrl = nil
+    self._on_furniture_changed_merged = nil
+  end
+  base.unregister_events(self)
 end
 
 function M:bind_callbacks()
@@ -53,11 +63,17 @@ end
 
 function M:on_more_clicked()
   self._animator_detail_panel.enabled = true
+  local is_folded
   if self._state_list.CurState ~= 0 then
     self._state_list:SetState(0)
     self._detail_panel:refresh(self.order)
+    is_folded = false
   else
     self._state_list:SetState(1)
+    is_folded = true
+  end
+  if self._detail_panel._focus_sm then
+    self._detail_panel._focus_sm:refresh()
   end
 end
 
@@ -85,19 +101,20 @@ function M:refresh_ui(furniture_list)
     self._detail_panel:refresh(self.order)
   end
   self:_refresh_recommend_tips("in", furniture_list)
-  self:_refresh_problem_indicators(furniture_list)
-  self:_refresh_submit_animation(furniture_list)
+  local can_submit = self:_refresh_problem_indicators(furniture_list)
+  self:_refresh_submit_animation(furniture_list, can_submit)
 end
 
 function M:_on_furniture_changed()
+  if not self.is_active then
+    return
+  end
   local furniture_list = dic_to_list_table(RuntimeWorldEditor.Current.eicEntityEditHandler.sceneEntities)
   self:refresh_ui(furniture_list)
 end
 
 function M:on_submit_clicked()
   local can_submit, is_too_much, blocking_furns, missing_essentials = self:_check_design_problems()
-  local has_door_problem = blocking_furns and blocking_furns.Count > 0
-  local has_too_much_problem = is_too_much
   if can_submit then
     self:_submit_edit()
     return
@@ -106,24 +123,26 @@ function M:on_submit_clicked()
   if missing_essentials then
     table.insert(problem_descs, UIUtil.get_text_by_id("NpcHouse_Order_Problem_MissingEssentials"))
   end
-  if has_door_problem then
+  if blocking_furns and blocking_furns.Count > 0 then
     table.insert(problem_descs, UIUtil.get_text_by_id("NpcHouse_Order_Problem_EntranceBlocked"))
   end
-  if has_too_much_problem then
+  if is_too_much then
     table.insert(problem_descs, UIUtil.get_text_by_id("NpcHouse_Order_Problem_TooManyItems"))
   end
-  local dialog_data = {
-    problems = problem_descs,
-    can_submit = can_submit,
-    confirm_callback = function()
-      if can_submit then
-        self:_submit_edit()
-      end
-    end,
-    cancel_callback = function()
-    end
-  }
-  UIManagerInstance:open("UI/MiYouZhu/MiYouZhuFurnitureEditConfirmDialog", dialog_data)
+  local info_start = UIUtil.get_text_by_id("NpcHouse_Order_SubmitConfirm_Start") or ""
+  local info_end = UIUtil.get_text_by_id("NpcHouse_Order_SubmitConfirm_Error") or ""
+  local problem_text = table.concat(problem_descs, "\n")
+  local info
+  if 0 < #problem_descs then
+    info = string.format([[
+%s
+%s
+%s]], info_start, problem_text, info_end)
+  end
+  local popup = UIUtil.get_confirm_popup()
+  popup:set_only_cancel(true)
+  popup:set_texts(info, nil, UIUtil.get_text_by_id("Common_Cancel"), UIUtil.get_text_by_id("NpcHouse_Order_SubmitConfirm_Title"))
+  popup:show()
 end
 
 function M:_set_delivery_state(state)
@@ -149,9 +168,12 @@ function M:_get_current_edit_star(furniture_list)
   return npc_house_order_module:get_star_count_by_score(self.order.OrderCfgId, score)
 end
 
-function M:_refresh_submit_animation(furniture_list)
+function M:_refresh_submit_animation(furniture_list, can_submit)
   local current_star = self:_get_current_edit_star(furniture_list)
-  local is_first_three_star = not is_null(self.order) and self.order.HistoryMaxStar < three_star_level and current_star >= three_star_level
+  if can_submit == nil then
+    can_submit = select(1, self:_check_design_problems(furniture_list))
+  end
+  local is_first_three_star = not is_null(self.order) and can_submit and self.order.HistoryMaxStar < three_star_level and current_star >= three_star_level
   local state = is_first_three_star and delivery_state.first_three_star or delivery_state.normal
   self:_set_delivery_state(state)
 end
@@ -194,14 +216,23 @@ end
 
 function M:_refresh_problem_indicators(furniture_list)
   local can_submit, is_too_much, blocking_furns, missing_essentials = self:_check_design_problems(furniture_list)
-  if blocking_furns and blocking_furns.Count > 0 then
-    UIUtil.show_tips_by_text_id("NpcHouse_Order_Problem_EntranceBlocked")
-    return
+  local has_blocking = blocking_furns and blocking_furns.Count > 0
+  if has_blocking then
+    if not self._is_blocking_tip_shown then
+      UIUtil.show_tips_by_text_id("NpcHouse_Order_Problem_EntranceBlocked")
+      self._is_blocking_tip_shown = true
+    end
+    if self._is_too_much_tip_shown and not is_too_much then
+      self._is_too_much_tip_shown = false
+    end
+    return can_submit
   end
-  if is_too_much then
+  if is_too_much and not self._is_too_much_tip_shown then
     UIUtil.show_tips_by_text_id("NpcHouse_Order_Problem_TooManyItems")
-    return
   end
+  self._is_blocking_tip_shown = false
+  self._is_too_much_tip_shown = is_too_much
+  return can_submit
 end
 
 function M:_check_design_problems(furniture_list)
@@ -221,15 +252,46 @@ function M:reset_enable_state()
   if self._detail_panel then
     self._detail_panel:set_show_optional(false)
   end
+  self._is_blocking_tip_shown = false
+  self._is_too_much_tip_shown = false
   self._is_first_enable = true
   self:set_animator_enable(true)
 end
 
 function M:set_animator_enable(enable)
   self._animator_detail_panel.enabled = enable
+  if enable then
+    self._animator_detail_panel:Rebind()
+  end
   self._animator_help.enabled = enable
   self._animator_todo.enabled = enable
   self._top_score_panel:set_animator_enable(enable)
+end
+
+function M:replay_open_anim()
+  if not is_null(self._state_list) then
+    self._state_list:SetState(self._state_list.CurState)
+  end
+end
+
+function M:is_steady_shown()
+  local sm = self._state_machine
+  if is_null(sm) then
+    return self.is_active
+  end
+  local target = sm._target_state
+  return sm._cur_state == EUIState.Show and (target == nil or target == EUIState.Show)
+end
+
+function M:is_order_list_expanded()
+  return not is_null(self._state_list) and self._state_list.CurState == 0
+end
+
+function M:get_focus_machine()
+  if is_null(self._detail_panel) then
+    return nil
+  end
+  return self._detail_panel:get_focus_machine()
 end
 
 return M

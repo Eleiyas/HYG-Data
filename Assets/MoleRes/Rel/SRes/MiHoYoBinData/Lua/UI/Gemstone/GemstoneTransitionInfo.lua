@@ -9,6 +9,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:bind_callback(self._btn_bg, function()
     self:close_self(true)
   end)

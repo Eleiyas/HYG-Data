@@ -27,6 +27,9 @@ function M:_refresh_grid_scroller(item_count)
     return
   end
   local group_count = #self._display_groups
+  if not is_null(self._btn_filter) then
+    UIUtil.set_active(self._btn_filter, 0 < group_count)
+  end
   scroller:SetNodeCount(group_count)
   for i = 1, group_count do
     local node_index = i - 1
@@ -34,6 +37,7 @@ function M:_refresh_grid_scroller(item_count)
     scroller:ExpandNode(node_index, 0)
   end
   scroller:RebindAllVisibleItems()
+  self:_refresh_title_heights(scroller)
   if self._is_init or self._is_reload_grid_scroller then
     scroller:MoveToNode(0)
   end
@@ -46,6 +50,20 @@ function M:_refresh_grid_scroller(item_count)
   else
     self:_select_item(select_index)
   end
+end
+
+function M:refresh_bag()
+  base.refresh_bag(self)
+  UIUtil.set_active(self._obj_is_empty, #self._lst_cur_show_data <= 0)
+end
+
+function M:_refresh_title_heights(scroller)
+  for _, title_item in pairs(self._title_items) do
+    if not is_null(title_item.binder) then
+      LayoutRebuilder.ForceRebuildLayoutImmediate(title_item.binder.transform)
+    end
+  end
+  scroller:Refresh()
 end
 
 function M:grid_scroller_refresh_current()
@@ -80,6 +98,7 @@ function M:_on_grouped_node_init(node_trans, node_index)
   end
   local group = self._display_groups[node_index + 1]
   title_item:set_title(group and group.title or "")
+  title_item:render_desc(group)
 end
 
 function M:_on_grouped_item_bind(item_trans, node_index, item_index)
@@ -120,6 +139,7 @@ function M:_on_grouped_item_bind(item_trans, node_index, item_index)
     if item_data.dynamic_lock_state ~= dynamic_lock_state then
       item_data.dynamic_lock_state = dynamic_lock_state
     end
+    item_data.is_new_tag_visible = self:_check_new_tag_visible(item_data.server_data.ConfigId)
   end
   cls:set_extra_data(item_data)
   cls:refresh()

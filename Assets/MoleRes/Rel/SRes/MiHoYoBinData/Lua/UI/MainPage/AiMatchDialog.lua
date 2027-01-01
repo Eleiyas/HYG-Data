@@ -15,7 +15,6 @@ local DIALOG_BUTTON_STATE = {
   APPRAISAL_QUEUE = 1,
   APPRAISAL_MATCH = 2
 }
-local PANEL_ANCHOR_OFFSET = Vector3(-64, -80, 0)
 
 function M:init()
   base.init(self)
@@ -34,7 +33,6 @@ function M:init()
     pool = {},
     active = {}
   }
-  self._anchor_trans = nil
 end
 
 function M:on_create()
@@ -81,7 +79,6 @@ function M:on_enable()
   self._total = data.total or 0
   self._is_ready = data.is_ready or false
   self._coordinator = data.coordinator
-  self:_align_to_anchor(data.anchor_trans)
   if self._coordinator then
     self._connection_epoch = self._coordinator:get_connection_epoch()
     self._connection_suspended = self._coordinator:is_connection_suspended()
@@ -91,30 +88,7 @@ function M:on_enable()
   self:_refresh_view()
 end
 
-function M:_align_to_anchor(anchor_trans)
-  self._anchor_trans = anchor_trans
-  self:_apply_anchor_alignment()
-  CsCoroutineManagerUtil.InvokeNextFrame(function()
-    if not is_null(self.game_obj) and self.is_active then
-      self:_apply_anchor_alignment()
-    end
-  end)
-end
-
-function M:_apply_anchor_alignment()
-  local anchor_trans = self._anchor_trans
-  if is_null(anchor_trans) or is_null(self._player_items_obj) then
-    return
-  end
-  local panel_trans = self._player_items_obj.transform.parent
-  if is_null(panel_trans) or is_null(panel_trans.parent) then
-    return
-  end
-  UIUtil.align_local_to_anchor(panel_trans, anchor_trans, "xy", PANEL_ANCHOR_OFFSET)
-end
-
 function M:on_disable()
-  self._anchor_trans = nil
   self._exit_popup_token = self._exit_popup_token + 1
   if self._exit_queue_popup_guid then
     UIManagerInstance:close(self._exit_queue_popup_guid)
@@ -233,11 +207,23 @@ function M:_refresh_view()
       self._state_group_type:SetState(DIALOG_TYPE_STATE.APPRAISAL)
     end
   end
+  self:_refresh_appraisal_theme()
   if self:_is_match_mode() then
     self:_refresh_match_mode()
   else
     self:_refresh_queue_mode()
   end
+end
+
+function M:_refresh_appraisal_theme()
+  if is_null(self._txt_appraisal) then
+    return
+  end
+  local theme = ""
+  if self._gameplay_type == AI_QUEUE_GAMEPLAY_APPRAISAL then
+    theme = CsSceneActivityModuleUtil.GetCurAppraisalCompetitionTitle() or ""
+  end
+  UIUtil.set_text_with_dynamic_sprite(self._txt_appraisal, theme)
 end
 
 function M:_refresh_queue_mode()
@@ -250,7 +236,7 @@ function M:_refresh_queue_mode()
     end
   end
   if not is_null(self._btn_wait_txt) then
-    UIUtil.set_text(self._btn_wait_txt, UIUtil.get_text_by_id("AiQueue_Status_Queuing") .. " " .. UIUtil.get_text_by_id("AiQueue_Position_Ordinal", self._pos, self._total))
+    UIUtil.set_text(self._btn_wait_txt, UIUtil.get_text_by_id("AiQueue_AheadPlayerCount", self._pos - 1))
   end
   if not is_null(self._btn_exit_queue) then
     self._btn_exit_queue.interactable = projection == nil or projection.can_exit_queue
@@ -263,7 +249,7 @@ function M:_refresh_queue_mode()
   if AiQueueConfig.is_duo(self._gameplay_type) then
     local item1 = self:_get_or_create_item(1)
     if item1 then
-      local has_queuing_partner = self._total > 1 and (self._total % 2 == 0 or self._pos < self._total)
+      local has_queuing_partner = 1 < self._total and (self._total % 2 == 0 or self._pos < self._total)
       if has_queuing_partner then
         item1:set_guest_queuing()
       else

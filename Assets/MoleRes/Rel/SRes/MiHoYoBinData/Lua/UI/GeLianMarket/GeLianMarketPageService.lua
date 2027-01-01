@@ -1,10 +1,6 @@
 local M = G.Class("GeLianMarketPageService", "UIFramework/UIPageService")
 local base = G.UIPageService
-M.Port = {
-  LeftArea = 1,
-  RightArea = 2,
-  MainPage = 3
-}
+M.Port = {LeftArea = 1, RightArea = 2}
 M.PortMethods = {
   [M.Port.LeftArea] = {
     "show_buttons",
@@ -74,10 +70,6 @@ end
 
 function M:enter_sell(payload, complete)
   local request_id = self:_begin_request()
-  local main_page = self:require_port(M.Port.MainPage)
-  if main_page ~= nil then
-    main_page.set_state_group_sale()
-  end
   local left_area, right_area = self:_require_areas(complete)
   if left_area == nil then
     return
@@ -111,6 +103,12 @@ function M:enter_return_rank(payload, complete)
 end
 
 function M:enter_leave_message(payload, complete)
+  if gelian_market_module:try_block_crop_market_with_tip() then
+    if complete ~= nil then
+      complete(false)
+    end
+    return
+  end
   self:_enter_social_mode(M.Mode.LeaveMessage, "show_leave_message", payload, complete)
 end
 

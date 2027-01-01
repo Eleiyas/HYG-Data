@@ -25,6 +25,7 @@ local LegacyFriendApplyInteractTypes = {
   [InteractType.apply_visit_player_current_scene] = true
 }
 local DEFAULT_HEAD_RESPATH = "UI/CoffeeRpUI/Img_Chat_Avatar0"
+local HEAD_STATE = {has_head = 0, no_head = 1}
 
 function M:init()
   base.init(self)
@@ -216,16 +217,33 @@ function M:_refresh_apply_text(name)
 end
 
 function M:_refresh_head_icon()
-  local respath
-  if self._avatar_id and self._avatar_id ~= 0 then
-    local head_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), self._avatar_id)
-    respath = head_cfg and head_cfg.respath or nil
+  local respath = self:_get_head_respath()
+  local has_head = respath ~= nil
+  if not has_head then
+    Logger.Log("[HUDSocialConfirmUI] 取不到头像，切无头像版。uid=" .. tostring(self._extra_data.uid) .. " avatar_id=" .. tostring(self._avatar_id))
   end
-  if not string.is_valid(respath) then
-    Logger.LogWarning("[HUDSocialConfirmUI] 取不到头像，用兜底图。uid=" .. tostring(self._extra_data.uid) .. " avatar_id=" .. tostring(self._avatar_id))
-    respath = DEFAULT_HEAD_RESPATH
+  self:_set_head_state(has_head)
+  if has_head then
+    UIUtil.set_image(self._img_head, respath, self:get_load_proxy())
+  elseif is_null(self._ui_state_group) then
+    UIUtil.set_image(self._img_head, DEFAULT_HEAD_RESPATH, self:get_load_proxy())
   end
-  UIUtil.set_image(self._img_icon, respath, self:get_load_proxy())
+end
+
+function M:_get_head_respath()
+  if not self._avatar_id or self._avatar_id == 0 then
+    return nil
+  end
+  local head_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), self._avatar_id)
+  local respath = head_cfg and head_cfg.respath or nil
+  return string.is_valid(respath) and respath or nil
+end
+
+function M:_set_head_state(has_head)
+  if is_null(self._ui_state_group) then
+    return
+  end
+  self._ui_state_group:SetState(has_head and HEAD_STATE.has_head or HEAD_STATE.no_head)
 end
 
 function M:_refresh_no_friend_view(name)
@@ -271,7 +289,8 @@ function M:_refresh_npc_view()
   if is_null(npc_cfg) then
     return
   end
-  UIUtil.set_image(self._img_icon, npc_cfg.iconnamesmall, self:get_load_proxy())
+  self:_set_head_state(true)
+  UIUtil.set_image(self._img_head, npc_cfg.iconnamesmall, self:get_load_proxy())
   UIUtil.set_text(self._txt_name, npc_cfg.name)
   UIUtil.set_active(self._trans_intimacy, false)
   UIUtil.set_text(self._text_intimacy, false)

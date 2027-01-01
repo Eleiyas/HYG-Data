@@ -59,15 +59,20 @@ function M:_highlight_text(name, keyword)
   if not keyword or keyword == "" then
     return name
   end
-  local lower_name = string.lower(name)
-  local lower_kw = string.lower(keyword)
+  local norm_name = search_engine.normalize_spaces(name)
+  local norm_kw = string.gsub(string.gsub(search_engine.normalize_spaces(keyword), "^%s+", ""), "%s+$", "")
+  if norm_kw == "" then
+    return name
+  end
+  local lower_name = string.lower(norm_name)
+  local lower_kw = string.lower(norm_kw)
   local s, e = string.find(lower_name, lower_kw, 1, true)
   if not s then
     return name
   end
-  local before = string.sub(name, 1, s - 1)
-  local match = string.sub(name, s, e)
-  local after = string.sub(name, e + 1)
+  local before = string.sub(norm_name, 1, s - 1)
+  local match = string.sub(norm_name, s, e)
+  local after = string.sub(norm_name, e + 1)
   return before .. "<color=#FFD700>" .. match .. "</color>" .. after
 end
 

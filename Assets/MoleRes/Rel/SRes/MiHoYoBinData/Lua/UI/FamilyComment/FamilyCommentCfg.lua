@@ -36,6 +36,13 @@ function family_comment_module:_build_social_tag_rich_text(tag)
   return ColorUtil.color_text(tag.color, tag.text)
 end
 
+function family_comment_module:_refresh_social_tag_texts()
+  for _, tag in ipairs(self._social_tags) do
+    tag.text = self:get_social_tag_text(tag.id)
+    self._social_tag_rich_text_by_id[tag.id] = self:_build_social_tag_rich_text(tag)
+  end
+end
+
 function family_comment_module:get_all_social_tags()
   return self._social_tags
 end

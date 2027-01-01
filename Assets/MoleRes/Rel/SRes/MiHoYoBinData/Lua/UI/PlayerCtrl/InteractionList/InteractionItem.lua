@@ -7,11 +7,6 @@ local interaction_state = {
   select_lock = 3,
   locked = 4
 }
-local lock_tip_text_id = {
-  [1] = "Guest_Permission_Fail",
-  [2] = "Guest_Permission_Ownership_Denied",
-  [3] = "User_Permission_AlwaysDenied"
-}
 
 function M:init()
   base.init(self)
@@ -107,12 +102,10 @@ function M:refresh(data, more_than_one)
     end
     UIUtil.set_active(self._txt_item_name, data.ui_style ~= player_controller_module.special_ui_style.normal)
     UIUtil.set_active(self._obj_price_icon_content, data.ui_style ~= player_controller_module.special_ui_style.normal)
-    UIUtil.set_active(self._txt_have_amount, data.ui_style == player_controller_module.special_ui_style.bp)
+    UIUtil.set_active(self._txt_have_amount, false)
     UIUtil.set_active(self._img_lock_bg, false)
     if data.ui_style == player_controller_module.special_ui_style.gelian then
       self:_refresh_gelian_style(data)
-    elseif data.ui_style == player_controller_module.special_ui_style.bp then
-      self:_refresh_bp_style(data)
     elseif data.ui_style == player_controller_module.special_ui_style.starsea_islet_ticket then
       self:_refresh_islet_ticket_style(data)
     elseif data.ui_style == player_controller_module.special_ui_style.gallery_exchange then
@@ -152,56 +145,14 @@ function M:_refresh_gelian_style(data)
   end
 end
 
-function M:_refresh_bp_style(data)
-  if data.guid and data.guid ~= 0 then
-    local good_info = CsBattlePassUtil.GetGoodInfoOnShelfEntity(data.guid)
-    if not good_info then
-      Logger.LogWarning("无法获得BP商品信息, 无法正常显示")
-      self:_set_special_ui_deactive()
-      return
-    end
-    local name = item_module:get_item_name_by_id(good_info.itemId)
-    local multiplication_sign = TextMapFormatUtil.GetMultiplySign()
-    if name then
-      if good_info.itemNumber > 1 then
-        UIUtil.set_text(self._txt_item_name, name .. " " .. multiplication_sign .. TextMapFormatUtil.FormatInteger(good_info.itemNumber))
-      else
-        UIUtil.set_text(self._txt_item_name, name)
-      end
-    else
-      UIUtil.set_active(self._txt_item_name, false)
-    end
-    local packet_count = back_bag_module:get_item_num(good_info.itemId)
-    if packet_count then
-      UIUtil.set_text_by_id(self._txt_have_amount, "Battle_Pass_Good_Owen_Item", TextMapFormatUtil.FormatInteger(packet_count))
-    else
-      UIUtil.set_active(self._txt_have_amount, false)
-    end
-    self.price = good_info.moneyPrice
-    if CsBattlePassUtil.IsFree(data.guid) then
-      self.price = 0
-    end
-    local coin = back_bag_module:get_coin(good_info.moneyType)
-    local price_str = TextMapFormatUtil.FormatInteger(self.price)
-    if 0 >= self.price or coin >= self.price then
-      UIUtil.set_text(self._txt_price, price_str)
-    else
-      UIUtil.set_text(self._txt_price, string.format("<style=GeLianStore_Lack>%s</style>", price_str))
-    end
-    item_module:set_item_icon(self._price_icon, good_info.moneyType, nil, nil, self:get_load_proxy())
-  else
-    self:_set_special_ui_deactive()
-    Logger.LogWarning("交互信息中缺失 guid, 无法正常显示" .. tostring(data.action_type))
-  end
-end
-
 function M:_refresh_player_card_style(data)
   local player_data = EntityUtil.get_avatar_server_data_by_guid(data.guid)
   if is_null(player_data) then
     return
   end
   UIUtil.set_text(self._txt_player, player_data.Nickname)
-  local avatar_id = player_data.AvatarInfo.AvatarId
+  local avatar_info = player_data.AvatarInfo
+  local avatar_id = avatar_info and avatar_info.AvatarId or 1
   local avatar_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), avatar_id)
   if not_null(avatar_cfg) then
     UIUtil.set_image(self._img_head, avatar_cfg.respath, self:get_load_proxy())
@@ -225,8 +176,6 @@ function M:_refresh_islet_ticket_style(data)
     UIUtil.set_active(self._obj_price_icon_content, false)
   end
 end
-
-local SOUVENIR_NAME_MAX_LEN = 8
 
 local function _truncate_name(str, max_len)
   if not str then
@@ -255,14 +204,13 @@ function M:_refresh_gallery_exchange_style(data)
   local item_count
   if item_name then
     UIUtil.set_active(self._txt_item_name, true)
-    local display_name = _truncate_name(item_name, SOUVENIR_NAME_MAX_LEN)
     local svnr_num = CsInteractionUtil.GetSouvenirNumByGuid(data.guid)
     item_count = svnr_num and 0 < svnr_num and svnr_num or 1
     if 1 < item_count then
       local multiplication_sign = TextMapFormatUtil.GetMultiplySign()
-      display_name = display_name .. " " .. multiplication_sign .. TextMapFormatUtil.FormatInteger(item_count)
+      item_name = item_name .. " " .. multiplication_sign .. TextMapFormatUtil.FormatInteger(item_count)
     end
-    UIUtil.set_text(self._txt_item_name, display_name)
+    UIUtil.set_text(self._txt_item_name, item_name)
   else
     UIUtil.set_active(self._txt_item_name, false)
   end
@@ -308,7 +256,7 @@ function M:_refresh_luck_bag_exchange_style(data)
   local item_id = CsToolUtil.GetCurrentToolConfigId(data.guid)
   local icon = item_id ~= 0 and item_module:get_item_big_icon(item_id) or nil
   if not string.is_valid(icon) then
-    UIUtil.set_text_by_id(self._txt_player, "SpringFestival_OnlyPlayerExchange")
+    UIUtil.set_text_by_id(self._txt_player, "SpringFestival_WrongPlayerExchange")
     Logger.LogWarning("交换绣球按钮未取到绣球图标, guid = " .. tostring(data.guid) .. ", item_id = " .. tostring(item_id))
     return
   end
@@ -326,7 +274,7 @@ end
 
 function M:_refresh_luck_bag_exchange_tip_style(data)
   self:_set_interact_player_head(data.guid)
-  UIUtil.set_text_by_id(self._txt_player, "SpringFestival_OnlyPlayerExchange")
+  UIUtil.set_text_by_id(self._txt_player, "SpringFestival_WrongPlayerExchange")
 end
 
 function M:_set_special_ui_deactive()
@@ -391,8 +339,7 @@ end
 function M:press()
   if self._data then
     if self:is_locked() and self:is_pass_through() == false then
-      local tip_type = self._data.lock_tip_type or 0
-      local tip_id = lock_tip_text_id[tip_type] or "Guest_Permission_Fail"
+      local tip_id = player_controller_module:get_lock_tip_text_id(self._data.lock_tip_type)
       UIUtil.show_tips_by_text_id(tip_id)
     elseif self._data.ui_style == player_controller_module.special_ui_style.luck_bag_exchange_tip then
       UIUtil.show_tips_by_text_id("SpringFestival_PlayerCantExchange")

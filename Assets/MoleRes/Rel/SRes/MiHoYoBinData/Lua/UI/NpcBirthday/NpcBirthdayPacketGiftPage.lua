@@ -12,6 +12,7 @@ function M:init()
   self.config.type = EUIType.Page
   self.bag_show_type = back_bag_module.bag_show_type.npc_birthday_gift
   self._birthday_npc_id = 0
+  self._affair_id = 0
   self._is_in_req = false
   self._is_close = false
   self._is_end_broadcast = false
@@ -84,15 +85,33 @@ function M:_on_btn_choose_click()
     return
   end
   self._is_in_req = true
-  CsSendGiftModuleUtil.SubmitGiftCheckByItemGuid(self._birthday_npc_id, item_guid, function(success)
-    self._is_in_req = false
-    self:_on_submit_gift_rsp(success)
-  end, SendNpcGiftReason.Birthday)
+  self:_do_gift_submit(item_guid)
+end
+
+function M:_do_gift_submit(item_guid)
+  local extra_data = self:get_extra_data()
+  local is_affair = extra_data and extra_data.is_affair
+  if is_affair then
+    local send_data = {
+      [item_guid] = 1
+    }
+    CsPacketModuleUtil.SetDelayDeliveryItems(send_data)
+    NetHandlerIns.net_handler:Request_NpcAffairSubmitItemReq(self._birthday_npc_id, self._affair_id, function(rsp)
+      self._is_in_req = false
+      self:_on_submit_gift_rsp(rsp ~= nil and rsp.Retcode == 0)
+    end)
+  else
+    CsSendGiftModuleUtil.SubmitGiftCheckByItemGuid(self._birthday_npc_id, item_guid, function(success)
+      self._is_in_req = false
+      self:_on_submit_gift_rsp(success)
+    end, SendNpcGiftReason.Birthday)
+  end
 end
 
 function M:refresh_data()
   local extra_data = self:get_extra_data()
   self._birthday_npc_id = extra_data and extra_data.birthday_npc_id or 0
+  self._affair_id = extra_data and extra_data.affair_id or 0
   base.refresh_data(self)
   self:_refresh_choose_btn_state()
 end

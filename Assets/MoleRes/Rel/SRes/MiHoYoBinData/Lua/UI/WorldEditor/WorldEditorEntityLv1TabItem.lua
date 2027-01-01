@@ -30,10 +30,33 @@ end
 
 function M:_on_toggle_click(is_on)
   if is_on then
+    if self:_try_block_star_blueprint_tab() then
+      return
+    end
     self._animator:SetTrigger("click")
     self.holder:set_select_lv1_tab(self._extra_data)
   else
     self._animator:SetTrigger("out")
+  end
+end
+
+function M:_try_block_star_blueprint_tab()
+  if self._extra_data == nil or self._extra_data.id ~= world_editor_module.lv1_tab.blueprint then
+    return false
+  end
+  if not blueprint_habitat_module:is_habitat_blocked() then
+    return false
+  end
+  self._toggle.isOnValue = false
+  self.holder:restore_selected_lv1_tab_visual()
+  blueprint_habitat_module:try_block_habitat_with_tip()
+  return true
+end
+
+function M:force_toggle_visual(is_on)
+  self._toggle.isOnValue = is_on
+  if is_on then
+    self._animator:SetTrigger("click")
   end
 end
 

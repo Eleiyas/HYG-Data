@@ -16,6 +16,7 @@ local title_anim_trigger = {
   None = "none",
   Normal = "normal"
 }
+local BASE_ASPECT = 1.7777777777777777
 
 function M:init()
   base.init(self)
@@ -34,6 +35,9 @@ function M:init()
   self._count_down_total = 0
   self._count_down_left = 0
   self._is_count_down_warning = false
+  self._pending_init_card_set = false
+  self._enter_anim_done = false
+  self._pending_release_panels = {}
 end
 
 function M:on_create()
@@ -107,24 +111,36 @@ function M:_init_pos_roots()
   end
 end
 
-function M:on_enable()
-  base.on_enable(self)
-  CsGameplayUtilitiesCameraUtil.PushStateAndSetTargetByTransform(self._cur_cam_state, self._follow_target, self._look_target)
-  self:_load_temp_avatar()
-  self._count_down_total = 0
-  self._count_down_left = 0
-  self._is_count_down_warning = false
-  UIUtil.set_active(self._trans_countdown, false)
-  UIUtil.set_text(self._txt_title, "")
-  self:_play_title_anim(title_anim_trigger.None)
-end
-
 function M:on_open()
   base.on_open(self)
   self:_bind_background_texture()
 end
 
+function M:on_enable()
+  self:_force_remove_leftover_card_items()
+  base.on_enable(self)
+  CsGameplayUtilitiesCameraUtil.PushStateAndSetTargetByTransform(self._cur_cam_state, self._follow_target, self._look_target)
+  self:_load_temp_avatar()
+  self:_schedule_aspect_pullback()
+  self._count_down_total = 0
+  self._count_down_left = 0
+  self._is_count_down_warning = false
+  self._pending_init_card_set = false
+  self._enter_anim_done = false
+  UIUtil.set_active(self._trans_countdown, false)
+  UIUtil.set_text(self._txt_title, "")
+  self:_play_title_anim(title_anim_trigger.None)
+  EventCenter.Broadcast(EventID.OnNpcMiniGameMainPageReady, 1)
+end
+
+function M:enter_anim_call_back()
+  base.enter_anim_call_back(self)
+  self._enter_anim_done = true
+  self:_flush_pending_init_card_set()
+end
+
 function M:play_exit_anim()
+  self:_clear_aspect_pullback()
   CsGameplayUtilitiesCameraUtil.PopState(self._cur_cam_state)
   self:_destroy_temp_avatar()
   self:_clear_card_set()
@@ -208,7 +224,86 @@ function M:_destroy_temp_avatar()
   CsNpcMiniGameManagerUtil.DestroyTempNpc()
 end
 
+function M:_clear_aspect_pullback()
+  if self._aspect_pullback_coroutine then
+    CsCoroutineManagerUtil.StopCoroutine(self._aspect_pullback_coroutine)
+    self._aspect_pullback_coroutine = nil
+  end
+end
+
+function M:_reset_camera_targets()
+  if is_null(self._follow_target) or is_null(self._look_target) then
+    return
+  end
+  if self._follow_base_pos == nil then
+    self._follow_base_pos = self._follow_target.localPosition
+    self._look_base_pos = self._look_target.localPosition
+    return
+  end
+  self._follow_target.localPosition = self._follow_base_pos
+  self._look_target.localPosition = self._look_base_pos
+end
+
+function M:_schedule_aspect_pullback()
+  self:_clear_aspect_pullback()
+  self:_reset_camera_targets()
+  self._last_screen_aspect = nil
+  self._aspect_pullback_coroutine = CsCoroutineManagerUtil.InvokeAfterFrames(1, function()
+    self._aspect_pullback_coroutine = nil
+    if not self.is_active then
+      return
+    end
+    self:_check_screen_aspect_changed()
+  end)
+end
+
+function M:_get_screen_aspect()
+  local height = CS.UnityEngine.Screen.height
+  if height <= 0 then
+    return nil
+  end
+  return CS.UnityEngine.Screen.width / height
+end
+
+function M:_check_screen_aspect_changed()
+  if not self.is_active then
+    return
+  end
+  local aspect = self:_get_screen_aspect()
+  if aspect == nil then
+    return
+  end
+  if self._last_screen_aspect ~= nil and math.abs(aspect - self._last_screen_aspect) < 0.001 then
+    return
+  end
+  self._last_screen_aspect = aspect
+  self:_reset_camera_targets()
+  self:_apply_aspect_pullback()
+end
+
+function M:_apply_aspect_pullback()
+  if is_null(self._follow_target) or is_null(self._look_target) then
+    return
+  end
+  local aspect = self:_get_screen_aspect()
+  if aspect == nil or aspect >= BASE_ASPECT then
+    return
+  end
+  local axis = self._follow_target.position - self._look_target.position
+  local distance = axis.magnitude
+  if distance <= 0 then
+    return
+  end
+  axis = axis / distance
+  local pullback = distance * (BASE_ASPECT / aspect - 1)
+  local offset = axis * pullback
+  self._follow_target.position = self._follow_target.position + offset
+  self._look_target.position = self._look_target.position + offset
+end
+
 function M:on_destroy()
+  self:_clear_aspect_pullback()
+  self:_release_pending_panels()
   self:_release_background_texture()
   base.on_destroy(self)
 end
@@ -247,6 +342,7 @@ end
 
 function M:update(deltaTime)
   base.update(self, deltaTime)
+  self:_check_screen_aspect_changed()
   if self._count_down_left ~= nil and self._count_down_left > 0 then
     self._count_down_left = self._count_down_left - deltaTime
     local remain_time = math.max(self._count_down_left, 0)
@@ -290,6 +386,23 @@ function M:_refresh_title()
 end
 
 function M:_init_card_set()
+  if self._enter_anim_done then
+    self:_do_init_card_set()
+  else
+    self._pending_init_card_set = true
+  end
+end
+
+function M:_flush_pending_init_card_set()
+  if not self._pending_init_card_set then
+    return
+  end
+  self._pending_init_card_set = false
+  self:_do_init_card_set()
+end
+
+function M:_do_init_card_set()
+  self._layout_generation = (self._layout_generation or 0) + 1
   local card_deck = CsNpcMiniGameManagerUtil.CurrentDeck
   self:_set_title(card_deck.TitleText)
   local card_list = card_deck.Cards
@@ -328,6 +441,12 @@ function M:_delete_card_list()
   if removed_ids ~= nil and 0 < #removed_ids then
     self:_remove_card_items_with_delete(removed_ids)
     CsCoroutineManagerUtil.Invoke(0.5, function()
+      if not self.is_active then
+        return
+      end
+      if not self._enter_anim_done then
+        return
+      end
       self:_reload_cards(false)
     end)
     return
@@ -345,7 +464,6 @@ function M:_update_card_list()
   for i = 1, #updates do
     local info = updates[i]
     if info ~= nil then
-      Logger.Log("[NpcMiniGameDiag] update info[" .. i .. "] deck_card_id=" .. tostring(info.DeckCardId) .. " update_type=" .. tostring(info.UpdateType) .. " new_card=" .. tostring(info.NewCard))
       local cls = self._card_item_map[info.DeckCardId]
       local card_data = self:_get_card_by_deck_id(info.DeckCardId)
       if not is_null(info.NewCard) then
@@ -355,8 +473,6 @@ function M:_update_card_list()
       if cls ~= nil and not is_null(card_data) then
         cls:set_active(true)
         cls:play_update(card_data, info.UpdateType)
-      else
-        Logger.Log("[NpcMiniGameDiag] skip play_update: cls=" .. tostring(cls) .. " card_data=" .. tostring(card_data) .. " deck_card_id=" .. tostring(info.DeckCardId))
       end
     end
   end
@@ -503,6 +619,52 @@ function M:_hide_card_items()
   end
 end
 
+function M:_force_remove_leftover_card_items()
+  self:_release_pending_panels()
+  if self._card_items == nil or next(self._card_items) == nil then
+    return
+  end
+  self._layout_generation = (self._layout_generation or 0) + 1
+  local items = {}
+  for _, cls in pairs(self._card_items) do
+    table.insert(items, cls)
+  end
+  table.clear(self._card_items)
+  table.clear(self._card_item_map)
+  table.clear(self._card_item_index)
+  for _, cls in ipairs(items) do
+    self:remove_panel(cls)
+  end
+end
+
+function M:_stash_pending_release(items)
+  if items == nil then
+    return
+  end
+  if is_null(self.game_obj) then
+    return
+  end
+  if self._pending_release_panels == nil then
+    self._pending_release_panels = {}
+  end
+  for _, cls in ipairs(items) do
+    table.insert(self._pending_release_panels, cls)
+  end
+end
+
+function M:_release_pending_panels()
+  if self._pending_release_panels == nil then
+    return
+  end
+  for _, cls in ipairs(self._pending_release_panels) do
+    cls.is_active = false
+    cls.game_obj = nil
+    cls._has_binder = false
+    self:remove_panel(cls)
+  end
+  table.clear(self._pending_release_panels)
+end
+
 function M:_remove_card_items_with_out(callback)
   local items = {}
   for _, cls in pairs(self._card_items) do
@@ -514,7 +676,13 @@ function M:_remove_card_items_with_out(callback)
   table.clear(self._card_items)
   table.clear(self._card_item_map)
   table.clear(self._card_item_index)
+  self._layout_generation = (self._layout_generation or 0) + 1
+  local generation = self._layout_generation
   CsCoroutineManagerUtil.Invoke(0.4, function()
+    if self._layout_generation ~= generation then
+      self:_stash_pending_release(items)
+      return
+    end
     for _, cls in ipairs(items) do
       self:remove_panel(cls)
     end
@@ -541,7 +709,13 @@ function M:_remove_card_items_with_delete(removed_ids)
       end
     end
   end
+  self._layout_generation = (self._layout_generation or 0) + 1
+  local generation = self._layout_generation
   CsCoroutineManagerUtil.Invoke(0.4, function()
+    if self._layout_generation ~= generation then
+      self:_stash_pending_release(removed_items)
+      return
+    end
     for _, cls in ipairs(removed_items) do
       self:remove_panel(cls)
     end

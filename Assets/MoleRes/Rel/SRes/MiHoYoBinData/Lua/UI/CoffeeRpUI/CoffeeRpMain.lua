@@ -27,9 +27,16 @@ function coffee_rp_module:_apply_na_luo_letter_leave(content)
   self._na_luo_letter_content = content
   self._has_na_luo_letter = true
   self:_broadcast_na_luo_letter_visibility()
-  if is_first and (not CsNetManagerUtil or not CsNetManagerUtil.isReLogin) then
+  if is_first and (not CsNetManagerUtil or not CsNetManagerUtil.isReLogin) and self:_can_auto_open_na_luo_letter_page() then
     self:_open_na_luo_letter_page()
   end
+end
+
+function coffee_rp_module:_can_auto_open_na_luo_letter_page()
+  if CsPerformanceManagerUtil.IsPerformanceShowing() then
+    return false
+  end
+  return UIManagerInstance:is_show("UI/Performance/DialogPage") == nil
 end
 
 function coffee_rp_module:_apply_na_luo_letter_recover()

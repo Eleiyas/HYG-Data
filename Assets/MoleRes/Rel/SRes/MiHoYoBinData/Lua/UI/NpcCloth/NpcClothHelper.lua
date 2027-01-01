@@ -1,6 +1,4 @@
 local M = npc_cloth_module
-local COIN_DEDUCT_TITLE_TEXT_KEY = "NpcCloth_txt_Popup_CoinDeduct_Title"
-local COIN_DEDUCT_TIPS_TEXT_KEY = "NpcCloth_txt_Popup_CoinDeduct_Tips"
 
 local function get_item_id(goods_or_item_id)
   if type(goods_or_item_id) == "number" then
@@ -439,6 +437,10 @@ function M.get_preset_item_key(item_data)
   return nil
 end
 
+function M.get_npc_warehouse_source_type()
+  return "npc_warehouse"
+end
+
 function M.copy_item_snapshot(item, source_type, source_npc_id)
   if is_null(item) then
     return nil
@@ -556,20 +558,7 @@ end
 
 function M.get_available_buy_balance()
   local ticket_num = back_bag_module:get_coin(back_bag_module.coin_type.npc_cloth_ticket) or 0
-  local fragment_num = back_bag_module:get_coin(back_bag_module.coin_type.gold) or 0
-  return math.max(ticket_num, 0) + math.max(fragment_num, 0)
-end
-
-function M.get_fragment_deduct_cost(total_price)
-  local ticket_num = back_bag_module:get_coin(back_bag_module.coin_type.npc_cloth_ticket) or 0
-  return math.max(total_price - math.max(ticket_num, 0), 0)
-end
-
-function M.show_coin_deduct_confirm(fragment_cost, confirm_callback)
-  local popup = UIUtil.get_confirm_popup()
-  popup:set_texts(UIUtil.get_text_by_id(COIN_DEDUCT_TIPS_TEXT_KEY, tostring(fragment_cost)), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), UIUtil.get_text_by_id(COIN_DEDUCT_TITLE_TEXT_KEY))
-  popup:set_callbacks(confirm_callback, nil, nil, nil)
-  popup:show()
+  return math.max(ticket_num, 0)
 end
 
 function M.clear_helper_cache()

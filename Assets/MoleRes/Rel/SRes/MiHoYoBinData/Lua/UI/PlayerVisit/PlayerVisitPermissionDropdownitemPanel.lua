@@ -33,7 +33,6 @@ function M:register_events()
   self:add_lua_listener(lua_event_module.event_type.select_player_visit_permission, pack(self, self._on_select_player_visit_permission))
   self:add_evt_listener(EventID.OnPlayerVisitMainIslandPermission, pack(self, self._set_permission_info))
   self:add_lua_listener(lua_event_module.event_type.on_permission_type_change_ask_type, pack(self, self._refresh_dropdown_list))
-  self:add_lua_listener(lua_event_module.event_type.on_world_temp_close_count_down, pack(self, self._on_world_temp_close_count_down))
   self:add_evt_listener(EventID.Tutorial.OnTutorialStart, function()
     if self.game_obj.activeInHierarchy then
       self:_refresh_tutorial_key()
@@ -199,15 +198,6 @@ function M:_add_drop_item(drop_down, item, id)
   end
 end
 
-function M:_on_world_temp_close_count_down()
-  if CsPlayerVisitModuleUtil.GetWorldTempCloseVisitReason() ~= player_visit_module.world_temp_close_visit_reason.close_visit_permission then
-    return
-  end
-  CsCoroutineManagerUtil.Invoke(2, function()
-    CsPlayerVisitModuleUtil.WorldTempCloseVisitReq(player_visit_module.world_temp_close_visit_reason.close_visit_permission, true)
-  end)
-end
-
 function M:_on_select_player_visit_permission(permission_id, option_id, force)
   if is_null(self._dropdown) then
     Logger.LogWarning("PlayerVisitPermissionDropdownitemPanel: _dropdown is null")
@@ -220,7 +210,18 @@ function M:_on_select_player_visit_permission(permission_id, option_id, force)
   if player_visit_module.cur_permission_id[permission_id] == option_id then
     return
   end
-  if not force and permission_id == 1 and tonumber(option_id) == 2 and 1 < player_module:get_player_count() then
+  local is_public = level_module:is_cur_public_scene()
+  local visitor_info_list = dic_to_list_table(CsSocialModuleUtil.GetAllVisitorInfos())
+  local count = table.count(visitor_info_list)
+  if not is_public then
+    local owner_uid = player_module:get_scene_owner_uid()
+    for _, visitor_info in ipairs(visitor_info_list) do
+      if visitor_info.VisitorUid == owner_uid then
+        count = count - 1
+      end
+    end
+  end
+  if not force and permission_id == 1 and tonumber(option_id) == 2 and 0 < count then
     self._is_setting_value = true
     self._dropdown.value = player_visit_module.cur_permission_id[permission_id]
     self._dropdown:RefreshShownValue()

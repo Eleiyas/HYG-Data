@@ -204,7 +204,7 @@ function M:init_suit_group(datas)
   }
   local id_cfgs = ExcelDataUtil.get_table(typeof(BIdCfg)) or {}
   for suit_id, cfg in pairs(id_cfgs) do
-    if cfg.type == IdType.Suite and item_module:is_furniture_set(suit_id) then
+    if cfg.type == IdType.Suite and item_module:is_furniture_set(suit_id) and CsCodexModuleUtil.GetCodexDataById(suit_id) ~= nil then
       local suit_cfg = ExcelDataUtil.get_value(typeof(BItemCfg), suit_id)
       if suit_cfg and group_data.sub_group[suit_id] == nil then
         group_data.sub_group[suit_id] = {
@@ -482,6 +482,7 @@ function M:_on_input_search_changed(text)
     self._search_panel:set_active(true)
     self:refresh_input_select_state(input_field_state.select)
   else
+    self._march_items = {}
     self:refresh_input_select_state(input_field_state.unselect)
     self._search_panel:set_active(false)
   end
@@ -500,6 +501,9 @@ function M:set_input_search(text)
 end
 
 function M:search_all_march_items()
+  if not string.is_valid(self._input_search.text) then
+    return
+  end
   local march_ids = {}
   local text = ""
   for i, item_data in ipairs(self._march_items) do

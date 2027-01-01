@@ -32,6 +32,11 @@ function M:bind_input_action()
 end
 
 function M:_refresh_view()
+  local is_open = OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateFootStep)
+  self._ui_state_group:SetState(is_open and 1 or 0)
+  if not is_open then
+    return
+  end
   local leader_bonus = ExcelDataUtil.get_value(typeof(BPlayerCfg), AccompanyingConst.play_cfg_leader).paramstr
   local follower_bonus = ExcelDataUtil.get_value(typeof(BPlayerCfg), AccompanyingConst.play_cfg_follower).paramstr
   leader_bonus = tonumber(leader_bonus) or 0

@@ -141,7 +141,7 @@ function M:try_handle_back()
   if not is_null(self._filter_panel) and self._filter_panel:try_handle_back() then
     return true
   end
-  if self:_is_sort_dropdown_expanded() then
+  if self._sort_panel ~= nil and self._sort_panel:get_open_state() then
     self._sort_panel:on_btn_close_sort_type_click()
     return true
   end
@@ -153,14 +153,6 @@ function M:try_handle_back()
     return true
   end
   return false
-end
-
-function M:_is_sort_dropdown_expanded()
-  if self._sort_panel == nil or self._sort_panel._is_close then
-    return false
-  end
-  local btn_close = self._sort_panel._btn_close_sort_type
-  return not_null(btn_close) and btn_close.gameObject.activeInHierarchy
 end
 
 function M:_refresh_expand(is_on)

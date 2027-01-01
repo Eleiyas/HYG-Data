@@ -184,7 +184,7 @@ function M:on_create()
     if cur_ctrl_mode == ctrl_mode then
       return
     end
-    InputManagerIns:change_mode_type(ctrl_mode)
+    InputManagerIns:change_mode_type_by_gm(ctrl_mode)
     CsGameManagerUtil.autoChangeLayout = false
     CsLocalSaveDataUtil.SetBool(LocalSaveID.autoChangeLayout, false)
   end, function(dropdown)
@@ -237,6 +237,45 @@ function M:on_create()
     CsLocalSaveDataUtil.SetBool(LocalSaveID.netPacketLog, val)
   end, function(toggle)
     toggle:set_toggle(CsGameManagerUtil.netPacketLog)
+  end)
+  self.video_platform_list = {
+    [0] = {
+      type = 0,
+      title = "VideoAssets (PC/默认)"
+    },
+    [1] = {
+      type = 1,
+      title = "IOSVideoAssets (iOS)"
+    },
+    [2] = {
+      type = 2,
+      title = "AndroidVideoAssets (Android)"
+    },
+    [3] = {
+      type = 3,
+      title = "NS2VideoAssets (NS2)"
+    },
+    [4] = {
+      type = 4,
+      title = "PS5VideoAssets (PS5)"
+    }
+  }
+  self:_add_dropdown_property("视频平台目录选择", function(index)
+    local dir_type = self.video_platform_list[index].type
+    CsVideoManagerUtil.usePlatformVideoDir = dir_type
+    CsLocalSaveDataUtil.SetInt(LocalSaveID.usePlatformVideoDir, dir_type)
+  end, function(dropdown)
+    dropdown:clear_drop_item()
+    local cur_type = CsVideoManagerUtil.usePlatformVideoDir
+    local cur_select = 0
+    for i = 0, 4 do
+      local data = self.video_platform_list[i]
+      dropdown:add_drop_item(data.title)
+      if data.type == cur_type then
+        cur_select = i
+      end
+    end
+    dropdown:set_drop_val(cur_select)
   end)
   self:_add_toggle_property("右键旋转模式", function(val)
     CsCameraManagerUtil.AllowRotateMode = val

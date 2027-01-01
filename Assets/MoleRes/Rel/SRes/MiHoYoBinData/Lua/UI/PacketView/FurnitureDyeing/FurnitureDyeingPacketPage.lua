@@ -39,6 +39,9 @@ function M:on_enable()
 end
 
 function M:on_disable()
+  if not_null(self._sort_panel) then
+    self._sort_panel:on_btn_close_sort_type_click()
+  end
   base.on_disable(self)
   self:_clear_sort_data()
   CsGameplayUtilitiesCameraUtil.PopState("FurnitureDyeingSelectPage")

@@ -152,11 +152,8 @@ function M:_set_coin()
     local balance = self:_get_available_balance(coin_id)
     not_enough = 0 < total_coin and total_coin > balance
   end
-  if not_enough then
-    UIUtil.set_text(self._txt_price, string.format("<style=TextWarning_Light>%s</style>", tostring(total_coin)))
-  else
-    UIUtil.set_text(self._txt_price, tostring(total_coin))
-  end
+  local price_style = not_enough and "TextWarning_Dark" or "TextHighlight_Dark"
+  UIUtil.set_text(self._txt_price, string.format("<style=%s>%s</style>", price_style, tostring(total_coin)))
   UIUtil.set_text(self._txt_ori_coin_num, tostring(exp_coin))
   UIUtil.set_active(self._txt_ori_coin_num, has_discount)
   UIUtil.set_active(self._btn_discount_tip, has_discount)
@@ -164,8 +161,8 @@ function M:_set_coin()
   if has_discount then
     local unit_price = self._extra_data.unit_price or 0
     local discount_price = self._extra_data.discount_price or 0
-    local rate = 0 < unit_price and math.ceil((unit_price - discount_price) / unit_price * 100) or 0
-    UIUtil.set_text(self._txt_discount_rate, string.format("-%d%%", rate))
+    local rate = 0 < unit_price and math.floor((unit_price - discount_price) / unit_price * 100) or 0
+    UIUtil.set_text(self._txt_discount_rate, TextMapFormatUtil.FormatPercent(-rate / 100, 0))
   end
   self._ui_state_group_price:SetState(has_discount and 1 or 0)
 end
@@ -246,18 +243,10 @@ function M:_refresh_view()
   end
   self._item_cfg = cfg
   UIUtil.set_text(self._txt_name, cfg.name)
-  UIUtil.set_text(self._txt_have_num, back_bag_module:get_item_num(data.cfg_id) or 0)
+  UIUtil.set_text(self._txt_have_num, data.have_num or back_bag_module:get_item_num(data.cfg_id) or 0)
   local show_group_num = data.item_group_num and data.item_group_num > 1 and tostring(data.item_group_num) or ""
   UIUtil.set_text(self._txt_group_num, show_group_num)
-  local is_special_icon = item_module:item_is_recipe(data.cfg_id) or item_module:item_is_cooking_recipe(data.cfg_id) or item_module:is_unlock_appearance_card(data.cfg_id)
-  if is_special_icon then
-    item_module:set_item_big_icon(self._img_icon, 0, cfg, self:get_load_proxy())
-    if not is_null(self._img_icon_prismatic) then
-      self._img_icon_prismatic.sprite = nil
-    end
-  else
-    item_module:set_item_big_icon_with_prismatic(self._img_icon, 0, cfg, self:get_load_proxy(), self._img_icon_prismatic)
-  end
+  item_module:set_item_big_icon(self._img_icon, 0, cfg, self:get_load_proxy())
   self._state_group_quality:SetState(cfg.rank)
   if self._state_group_npc and not is_null(self._state_group_npc) then
     self._state_group_npc:SetState(is_npc_cloth and 1 or 0)
@@ -326,13 +315,13 @@ end
 function M:_refresh_slider_ui()
   local max_num = self._extra_data.max_num or 1
   self._max_num = max_num
+  self._slider_num:SetValueWithoutNotify(1)
   if max_num <= 1 then
     self._slider_num.minValue = 0
   else
     self._slider_num.minValue = 1
   end
   self._slider_num.maxValue = math.max(max_num, 1)
-  self._slider_num.value = 1
   self._slider_num.interactable = 1 < max_num
   self._cur_num = 1
   if not_null(self._txt_num) then
@@ -350,12 +339,14 @@ function M:_on_slider_num_value_changed(value)
     local affordable_max = self:_get_affordable_max(self:_get_available_balance(coin_id), unit_price)
     local clamped_num = math.max(1, math.min(target_num, affordable_max))
     if clamped_num ~= target_num then
-      self._slider_num.value = clamped_num
-      if self._extra_data.coin_not_enough_text then
-        UIUtil.show_tips(self._extra_data.coin_not_enough_text)
-      else
-        UIUtil.show_tips_by_text_id("Item_CoinIsDeficiency")
+      if self._cur_num ~= clamped_num then
+        if self._extra_data.coin_not_enough_text then
+          UIUtil.show_tips(self._extra_data.coin_not_enough_text)
+        else
+          UIUtil.show_tips_by_text_id("Item_CoinIsDeficiency")
+        end
       end
+      self._slider_num.value = clamped_num
       return
     end
   end

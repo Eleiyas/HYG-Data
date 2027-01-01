@@ -134,9 +134,9 @@ function friend_data:remove_moment_by_guid(moment_guid)
   end
 end
 
-function friend_data:update_moment_comment(moment_guid, comment_id, content, review_status)
+function friend_data:update_moment_comment(moment_guid, comment_id, content, review_status, comment_uid, reason)
   if is_null(self.moment_list) then
-    return
+    return false
   end
   for i = 0, self.moment_list.Count - 1 do
     local moment = self.moment_list[i]
@@ -146,12 +146,30 @@ function friend_data:update_moment_comment(moment_guid, comment_id, content, rev
         if comment.CommentId == comment_id then
           comment.Content = content
           comment.ReviewStatus = review_status
-          return
+          return true
         end
       end
-      return
+      reason = reason or 0
+      if reason ~= 0 and reason ~= 1 then
+        return false
+      end
+      if not (comment_uid and comment_uid ~= 0 and comment_id) or comment_id == 0 then
+        return false
+      end
+      local new_comment = FriendBestieMomentComment()
+      new_comment.Uid = comment_uid
+      new_comment.CommentId = comment_id
+      new_comment.Content = content or ""
+      new_comment.ReviewStatus = review_status or 0
+      local insert_index = moment.CommentList.Count
+      while 0 < insert_index and comment_id < moment.CommentList[insert_index - 1].CommentId do
+        insert_index = insert_index - 1
+      end
+      moment.CommentList:Insert(insert_index, new_comment)
+      return true
     end
   end
+  return false
 end
 
 function friend_data:check_need_update_moment()

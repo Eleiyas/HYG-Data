@@ -12,6 +12,9 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  if not is_null(self.game_obj) then
+    self:_update_state(0)
+  end
 end
 
 function M:on_disable()

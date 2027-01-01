@@ -14,6 +14,7 @@ function M:init()
   self.data = nil
   self.is_lock = false
   self.drag_origin_pos = nil
+  self._drag_sibling_index = nil
 end
 
 function M:on_create()
@@ -53,6 +54,7 @@ function M:set_data(index, data, is_lock, display_equip_index, is_quick_farming,
   self.index = index
   self.data = data
   self.is_lock = is_lock
+  self.ui_state_transition:SetSelect(false)
   local is_empty = is_null(data) or data.ConfigId == 0
   local is_bare_slot = not is_null(data) and data.BareSlot
   self:_set_can_drag(not is_empty or is_bare_slot, is_bare_slot, is_key_mouse)
@@ -146,6 +148,7 @@ end
 
 function M:_on_begin_drag(event_data)
   self.drag_origin_pos = self.draggable_ui.transform.anchoredPosition
+  self._drag_sibling_index = self.draggable_ui.transform:GetSiblingIndex()
   self.trans:SetAsLastSibling()
   self.draggable_ui.transform:SetAsLastSibling()
   self:_notify("on_begin_drag", event_data)
@@ -172,6 +175,10 @@ function M:_restore_drag_visual()
     self.drop_target.transform:SetAsLastSibling()
   end
   if not is_null(self.draggable_ui) then
+    if self._drag_sibling_index then
+      self.draggable_ui.transform:SetSiblingIndex(self._drag_sibling_index)
+      self._drag_sibling_index = nil
+    end
     self.draggable_ui.transform.anchoredPosition = self.drag_origin_pos or Vector2.zero
   end
 end

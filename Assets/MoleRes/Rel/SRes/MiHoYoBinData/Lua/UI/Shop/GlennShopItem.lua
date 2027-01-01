@@ -16,6 +16,7 @@ function M:refresh_view()
   local cfg = data.cfg
   UIUtil.set_text(self._txt_name, cfg.name)
   UIUtil.set_text(self._txt_price, TextMapFormatUtil.FormatInteger(math.ceil(self._extra_data.Price * self._extra_data.Discount * 0.01)))
+  item_module:set_item_icon(self._img_coin_icon, back_bag_module.coin_type.gold, nil, nil, self:get_load_proxy())
   item_module:set_item_big_icon(self._img_icon, 0, cfg, self:get_load_proxy())
   self._state_quality:SetState(cfg.rank)
   if not player_module:is_local_player_scene_owner() and self._extra_data.IsHostOnly then

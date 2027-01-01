@@ -1,6 +1,7 @@
 local M = G.Class("StarFriendItem", G.UIPanel)
 local base = G.UIPanel
 local title_container_cls = "UI/Social/PlayerTitleContainer"
+local independent_title_display_order = 2
 local title_state = {hidden = 0, visible = 1}
 local friend_title_color = {
   normal = {unselected = "#FFFAD9CC", selected = "#5C4933CC"},
@@ -12,6 +13,7 @@ function M:init()
   self._title_item_normal = nil
   self._title_item_bf = nil
   self._is_selected = false
+  self._has_independent_title = false
 end
 
 function M:on_create()
@@ -108,6 +110,7 @@ function M:_set_title()
     title_list = list_to_table(self._friend_data.current_title_list)
     title = social_module:get_display_title_by_title_list(title_list, self._friend_data.gender_preference)
   end
+  self._has_independent_title = self:_is_independent_title(title_list)
   if self._title_item_normal then
     self._title_item_normal:refresh(title_list, title)
   end
@@ -119,6 +122,18 @@ function M:_set_title()
   if not_null(self._ui_state_group_title) then
     self._ui_state_group_title:SetState(title ~= "" and title_state.visible or title_state.hidden)
   end
+end
+
+function M:_is_independent_title(title_list)
+  for _, title_id in ipairs(title_list or {}) do
+    if title_id and title_id ~= 0 then
+      local title_cfg = ExcelDataUtil.get_value(typeof(BPlayerTitleCfg), title_id)
+      if not_null(title_cfg) and title_cfg.displayorder == independent_title_display_order then
+        return true
+      end
+    end
+  end
+  return false
 end
 
 function M:_set_red_mark_state()
@@ -141,8 +156,8 @@ function M:set_selected(is_selected)
 end
 
 function M:_refresh_title_color()
-  local normal_color = self._is_selected and friend_title_color.normal.selected or friend_title_color.normal.unselected
-  local best_friend_color = self._is_selected and friend_title_color.best_friend.selected or friend_title_color.best_friend.unselected
+  local normal_color = not self._has_independent_title and (self._is_selected and friend_title_color.normal.selected or friend_title_color.normal.unselected) or nil
+  local best_friend_color = not self._has_independent_title and (self._is_selected and friend_title_color.best_friend.selected or friend_title_color.best_friend.unselected) or nil
   if self._title_item_normal then
     self._title_item_normal:set_text_color(normal_color)
   end

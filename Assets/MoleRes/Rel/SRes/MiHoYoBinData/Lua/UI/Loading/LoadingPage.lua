@@ -67,6 +67,7 @@ function M:on_enable()
   self:_init_data()
   self._cur_loading_panel = self:_get_loading_panel()
   if is_null(self._cur_loading_panel) then
+    self:_set_loading_tip_state(false)
     return
   end
   UIUtil.set_active(self._layer_black, self._is_black_screen_mode and self._mode ~= mode.none)
@@ -137,6 +138,7 @@ end
 
 function M:_refresh()
   if is_null(self._cur_loading_panel) then
+    self:_set_loading_tip_state(false)
     return
   end
   self._cur_loading_panel:set_extra_data(self._extra_data)
@@ -148,6 +150,7 @@ function M:_refresh()
   if self._mode == mode.simple then
     self:_set_black_background()
   end
+  self:_refresh_tips()
   self:_invoke_open_callback()
 end
 
@@ -250,12 +253,14 @@ end
 
 function M:_restart_loading(data)
   if is_null(data) then
+    self:_set_loading_tip_state(false)
     return
   end
   self:set_extra_data(data)
   self:_init_data()
   self._cur_loading_panel = self:_get_loading_panel()
   if is_null(self._cur_loading_panel) then
+    self:_set_loading_tip_state(false)
     return
   end
   UIUtil.set_active(self._layer_black, self._is_black_screen_mode and self._mode ~= mode.none)
@@ -267,9 +272,17 @@ function M:_restart_loading(data)
   if self._mode == mode.simple then
     self:_set_black_background()
   end
+  self:_refresh_tips()
   self:_invoke_open_callback()
   EventCenter.Broadcast(EventID.OnLoadingSceneEnabled, nil)
   EventCenter.Broadcast(EventID.LuaSetLoadingState, true)
+end
+
+function M:on_clear_ui_on_relogin()
+  if self._mode ~= mode.none then
+    return
+  end
+  UIUtil.set_active(self._layer_black, true)
 end
 
 function M:_apply_extra_data(data)
@@ -324,6 +337,36 @@ function M:_set_black_background()
   if self._cur_loading_panel and self._cur_loading_panel._bg then
     UIUtil.set_image_color(self._cur_loading_panel._bg, "#11121EFF")
   end
+end
+
+function M:_refresh_tips()
+  if is_null(self._text_tip_title) and is_null(self._text_tip_desc) then
+    self:_set_loading_tip_state(false)
+    return
+  end
+  if self._mode ~= mode.scene or self._is_black_screen_mode then
+    self:_set_loading_tip_state(false)
+    return
+  end
+  local data = self._extra_data or {}
+  local tip = loading_tips_module:pick_tip(data.prevWorldID, data.worldID)
+  if tip == nil then
+    self:_set_loading_tip_state(false)
+    return
+  end
+  self:_set_loading_tip_state(true)
+  local has_title = string.is_valid(tip.title)
+  UIUtil.set_active(self._text_tip_title, has_title)
+  if has_title and not is_null(self._text_tip_title) then
+    UIUtil.set_text(self._text_tip_title, tip.title)
+  end
+  if not is_null(self._text_tip_desc) then
+    UIUtil.set_text_with_dynamic_sprite(self._text_tip_desc, tip.content)
+  end
+end
+
+function M:_set_loading_tip_state(active)
+  UIUtil.set_active(self._loading_tip, active)
 end
 
 return M

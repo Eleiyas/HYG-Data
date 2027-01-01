@@ -80,9 +80,6 @@ function M:_refresh_quality_base(item_id)
   if not is_null(self._state_group_quality) then
     self._state_group_quality:SetState(tonumber(self._extra_data.cfg.rank) or 0)
   end
-  if not is_null(self._img_icon_prismatic) then
-    item_module:set_item_icon_with_prismatic(nil, item_id, nil, self._extra_data, self:get_load_proxy(), self._img_icon_prismatic)
-  end
 end
 
 function M:_refresh_npc_cloth_quality(item_id)

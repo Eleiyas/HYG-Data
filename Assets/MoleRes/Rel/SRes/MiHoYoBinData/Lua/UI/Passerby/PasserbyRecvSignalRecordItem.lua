@@ -36,6 +36,9 @@ function M:_on_btn_click_click()
 end
 
 function M:_on_btn_give_click()
+  if social_module:try_block_friend_request_with_tip() then
+    return
+  end
   red_point_module:record_with_id(red_point_module.red_point_type.passerby_recv_signal_record, self._info.TargetUid)
   CsSocialModuleUtil.PasserBySendSignalReq(self._info.TargetUid)
   lua_event_module:send_event(lua_event_module.event_type.refresh_passerby_recv_signal_record_red)
@@ -45,7 +48,7 @@ end
 function M:refresh(info)
   self._info = info
   local year, month, day, hour, min = LuaTimeUtil.get_date_time_from_timestamp(info.LastRecvTime)
-  UIUtil.set_text_by_id(self._txt_detail, "PASSER_FRIEND_SEND_STARLIGH_TIME", hour, min, info.Nickname)
+  UIUtil.set_text_by_id(self._txt_detail, "PASSER_FRIEND_SEND_STARLIGH_TIME", string.format("%02d", month), string.format("%02d", day), string.format("%02d", hour), string.format("%02d", min), info.Nickname)
   self._btn_click.interactable = not CsSocialModuleUtil.IsInDailySignal(info.TargetUid)
   self:_refresh_red_point()
 end

@@ -13,6 +13,10 @@ galactic_bazaar_module.AppraisalUIStage = {
 
 function galactic_bazaar_module:init()
   self._events = nil
+  self._ai_helper_schedule = nil
+  self._ai_helper_round_start = nil
+  self._ai_helper_prepare_start = nil
+  self:_reset_ai_helper_round()
   galactic_bazaar_module:add_event()
   self.matching_person_list = {}
   self.music_id = 0
@@ -22,6 +26,7 @@ function galactic_bazaar_module:init()
   self._match_state_to_open_tool = false
   self._pending_open_match_dialog_activity_id = 0
   self._pending_open_match_dialog_membership_observed = false
+  galactic_bazaar_module:_reset_dance_match_snapshot()
   self._cur_appraisal_stage = -1
   self._appraisal_time_const = {}
   self.cached_completed_task = nil
@@ -38,6 +43,11 @@ end
 function galactic_bazaar_module:on_level_destroy()
   galactic_bazaar_module:set_match_state_to_open_tool(false)
   galactic_bazaar_module:clear_pending_open_match_dialog()
+  galactic_bazaar_module:_reset_dance_match_snapshot()
+  self._ai_helper_schedule = nil
+  self._ai_helper_round_start = nil
+  self._ai_helper_prepare_start = nil
+  self:_reset_ai_helper_round()
 end
 
 return galactic_bazaar_module

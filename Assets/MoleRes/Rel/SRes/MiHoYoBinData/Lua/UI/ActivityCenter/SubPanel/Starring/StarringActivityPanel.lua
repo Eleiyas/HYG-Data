@@ -3,6 +3,7 @@ local base = G.ActivityBasePanel
 local SUB_ACTIVITY_IDS = {80037, 80038}
 local PAGE_ID = 8
 local ENDED_TIME_TEXT_ID = "LeadingStarFestival_Activity_tips"
+local SHOP_BACK_HOME_TEXT_ID = "LuomiStore_Activity_Button_Tips"
 local SUB_ACTIVITY_STATE = {
   not_started = 0,
   running = 1,
@@ -24,6 +25,7 @@ function M:init()
   self._sub_activity_time_texts = {}
   self._sub_activity_lock_texts = {}
   self._sub_activity_unlock_texts = {}
+  self._sub_activity_timeout_trans = {}
   self._task_items = {}
   self._gift_item = nil
   self._task_area_not_started = nil
@@ -52,6 +54,10 @@ function M:on_create()
   self._sub_activity_unlock_texts = {
     self._txt_activity1_unlock,
     self._txt_activity2_unlock
+  }
+  self._sub_activity_timeout_trans = {
+    self._trans_activity1_timeout,
+    self._trans_activity2_timeout
   }
   if is_null(self._obj_item) then
     Logger.LogWarning("[StarringActivityPanel] _obj_item is missing on prefab.")
@@ -117,6 +123,12 @@ function M:_refresh_selling_state()
 end
 
 function M:_refresh_sub_activities()
+  if self._sub_activity_timeout_trans == nil then
+    self._sub_activity_timeout_trans = {
+      self._trans_activity1_timeout,
+      self._trans_activity2_timeout
+    }
+  end
   for index = 1, #SUB_ACTIVITY_IDS do
     local state, remain = self:_get_activity_phase(SUB_ACTIVITY_IDS[index])
     local group = self._sub_activity_state_groups[index]
@@ -124,6 +136,10 @@ function M:_refresh_sub_activities()
       Logger.LogWarning("[StarringActivityPanel] _ui_state_activity" .. tostring(index) .. " is missing on prefab.")
     else
       group:SetState(state)
+    end
+    local timeout_trans = self._sub_activity_timeout_trans[index]
+    if not is_null(timeout_trans) then
+      UIUtil.set_active(timeout_trans, state ~= SUB_ACTIVITY_STATE.not_started)
     end
     local txt = self._sub_activity_time_texts[index]
     if not is_null(txt) then
@@ -163,7 +179,7 @@ function M:_refresh_gift_item(summary_task)
   local item_id = summary_task and summary_task.reward_item_id or 0
   self._gift_item:set_item_data(item_id, summary_task and summary_task.reward_count or 0)
   if 0 < item_id then
-    self._gift_item:bind_item_info_btn(item_id)
+    self._gift_item:bind_item_info_btn(item_id, nil, true)
   end
 end
 
@@ -275,24 +291,33 @@ function M:_get_tasks()
   if data == nil or data.TaskCount == nil or data.GetTaskByIndex == nil then
     return ret
   end
+  local tracking_ids = activity_center_module:get_tracking_ids_by_activity_id(self._activity_id)
+  local normal_count = 0
   for index = 0, data.TaskCount - 1 do
     local task = data:GetTaskByIndex(index)
     if task ~= nil and task.TaskType == TASK_TYPE.normal then
+      normal_count = normal_count + 1
       local is_claimed = task.IsClaimed
       local is_finished = is_claimed or task.IsFinished
       local has_reward = 0 < task.RewardCount
       table.insert(ret, {
         task_id = task.TaskId,
         task_desc = task.TaskDesc,
-        jump_id = task.JumpId or 0,
+        tracking_id = tracking_ids[normal_count] or 0,
         reward_item_id = has_reward and task:GetRewardItemId(0) or 0,
         reward_count = has_reward and task:GetRewardItemCount(0) or 0,
         is_finished = is_finished,
         is_claimed = is_claimed,
         can_claim = task.CanClaim,
         _order = index,
-        _sort_key = is_claimed and 2 or is_finished and 1 or 0
+        _sort_key = is_claimed and 2 or is_finished and 0 or 1
       })
+    end
+  end
+  if 0 < #tracking_ids and #tracking_ids ~= normal_count then
+    Logger.LogWarning("[StarringActivityPanel] ActivityTrackingCfg 在活动 " .. tostring(self._activity_id) .. " 下配了 " .. #tracking_ids .. " 行，一般任务却有 " .. normal_count .. " 条，已禁用本活动全部任务的追踪按钮。")
+    for i = 1, #ret do
+      ret[i].tracking_id = 0
     end
   end
   table.sort(ret, function(a, b)
@@ -342,22 +367,21 @@ function M:_on_btn_hotselling_click()
   if state == SUB_ACTIVITY_STATE.not_started then
     return
   end
-  local main_tab_id = tvshop_module:get_main_tab_id_by_activity_id(self._activity_id)
-  if main_tab_id == nil then
-    Logger.LogWarning("[StarringActivityPanel] no BTVShopMainTabCfg matches activity " .. tostring(self._activity_id))
-    return
+  if level_module:is_in_self_main_island_or_indoor() then
+    tvshop_module:open_main_page({
+      tab_type = tvshop_module.TabsType.TvShopTabsLuomi,
+      enter_by_ad = false,
+      activity_id = self._activity_id
+    })
+  else
+    UIUtil.show_tips(UIUtil.get_text_by_id("LuomiStore_Activity_Button_Tips"))
   end
-  UIManagerInstance:open("UI/TVShopping/TVShoppingNewPage", {
-    tab_type = tvshop_module.TabsType.TvShopTabsLuomi,
-    enter_by_ad = false,
-    main_tab_id = main_tab_id
-  })
 end
 
 function M:_get_activity_phase(activity_id)
   local data = activity_center_module:get_activity_by_id(activity_id)
   if data == nil then
-    return SUB_ACTIVITY_STATE.not_started, 0
+    return SUB_ACTIVITY_STATE.ended, 0
   end
   local start_time = data.StartTimeUtcSec
   local end_time = data.EndTimeUtcSec
@@ -383,7 +407,7 @@ end
 
 function M:_show_sub_activity_introduction(index)
   local state = self:_get_activity_phase(SUB_ACTIVITY_IDS[index])
-  if state ~= SUB_ACTIVITY_STATE.running then
+  if state == SUB_ACTIVITY_STATE.not_started then
     return
   end
   local introduction_cfg_id = activity_center_module:get_sub_page_guide_window_id(PAGE_ID, index)

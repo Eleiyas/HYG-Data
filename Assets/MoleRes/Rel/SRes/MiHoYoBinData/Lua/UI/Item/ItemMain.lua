@@ -8,6 +8,7 @@ function item_module:add_event()
   self._events[EventID.UpdateCoinData] = pack(self, self._on_item_change_end)
   self._events[EventID.OpenMakeItemFinishInfo] = pack(self, self._open_make_item_finish_info)
   self._events[EventID.OpenGetItemCommonDialog] = pack(self, self._open_get_item_common_dialog)
+  self._events[EventID.OpenGetItemCommonDialogAndWaitClose] = pack(self, self._open_get_item_common_dialog_wait_close)
   self._events[EventID.OpenNpcGiftRewardDialog] = pack(self, self._open_npc_gift_reward_dialog)
   self._events[EventID.OnUseCardItemRsp] = pack(self, self._on_use_card_item_rsp)
   for event_id, fun in pairs(self._events) do
@@ -94,7 +95,23 @@ function item_module:filter_item_tip_by_data(data)
   if data.ConFigID == 200100 then
     return true
   end
+  local dyeing = hair_dyeing_module
+  if dyeing ~= nil and dyeing.try_defer_fragment_item_tip ~= nil and dyeing:try_defer_fragment_item_tip(data) then
+    return true
+  end
+  local suppressed_ids = item_module._suppressed_get_item_tip_ids
+  if suppressed_ids ~= nil and suppressed_ids[data.ConFigID] then
+    return true
+  end
   return false
+end
+
+function item_module:set_get_item_tip_suppressed(item_id, suppressed)
+  if item_id == nil or item_id <= 0 then
+    return
+  end
+  self._suppressed_get_item_tip_ids = self._suppressed_get_item_tip_ids or {}
+  self._suppressed_get_item_tip_ids[item_id] = suppressed and true or nil
 end
 
 function item_module:show_get_item_tip(item_data)
@@ -141,9 +158,6 @@ function item_module:_add_item(item_data)
     end
   elseif item_module:is_flyer(0, item_data.idCfg) then
     item_module:add_leaflet_data(item_data)
-  elseif item_module:is_auto_use(0, item_data.idCfg) then
-    item_module:add_auto_eat_item(item_data)
-    item_module:auto_use_recipe()
   end
 end
 
@@ -346,7 +360,6 @@ function item_module:_on_use_card_item_rsp(lst_config_id)
   local lst_recipe_id = {}
   for _, config_id in ipairs(list_to_table(lst_config_id)) do
     if item_module:item_is_recipe(config_id) then
-      recipe_module:get_group_state_by_id(config_id)
       red_point_module:record_with_id(red_point_module.red_point_type.diy_card_book, config_id)
       table.insert(lst_recipe_id, config_id)
     elseif item_module:item_is_cooking_recipe(config_id) then
@@ -510,7 +523,7 @@ function item_module:is_hand_decoration(item_id, id_cfg)
 end
 
 function item_module:is_insect(item_id, id_cfg)
-  return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.organism_animal_insect)
+  return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.organism_animal_landcreature_insect)
 end
 
 function item_module:is_organism(item_id, id_cfg)
@@ -598,6 +611,10 @@ function item_module:is_drift_box(item_id, id_cfg)
   return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.driftbox)
 end
 
+function item_module:is_birthday_npc_gift(item_id, id_cfg)
+  return item_module:check_tag(item_id, id_cfg, 562168896)
+end
+
 function item_module:is_expansion_ticket(item_id, id_cfg)
   return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.specialitem_backpackexpansionticket)
 end
@@ -658,6 +675,13 @@ function item_module:is_food_perfect(item)
   return 0 < max_lv and level >= max_lv
 end
 
+function item_module:is_lustrous(item)
+  if is_null(item) then
+    return false
+  end
+  return 0 < (item.ColorVariantId or 0)
+end
+
 function item_module:get_item_sell_price(item)
   if is_null(item) then
     return 0
@@ -666,7 +690,7 @@ function item_module:get_item_sell_price(item)
 end
 
 function item_module:get_item_show_buff_id(item)
-  if is_null(item) then
+  if is_null(item) or is_null(item.FoodExtension) then
     return 0
   end
   return CsPacketModuleUtil.GetFirstShowBuffIdByItem(item)
@@ -730,6 +754,10 @@ function item_module:is_building_pack(item_id, id_cfg)
   return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.building_house_buildingpack)
 end
 
+function item_module:is_tool_skin(item_id, id_cfg)
+  return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.specialitem_toolskin)
+end
+
 function item_module:is_npc_photo_by_server_data(server_data)
   if is_null(server_data) then
     return false
@@ -765,12 +793,50 @@ function item_module:is_appearance_style_unlock_card(item_id, id_cfg)
   return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.unlockappearancecard_unlockstyle)
 end
 
+function item_module:is_eye_style_unlock(item_id, id_cfg)
+  return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.unlockappearancecard_unlockstyle_unlockeye)
+end
+
+function item_module:is_hair_style_unlock(item_id, id_cfg)
+  return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.unlockappearancecard_unlockstyle_unlockhair)
+end
+
+item_module.card_item_show_type = {
+  Normal = 0,
+  Recipe = 1,
+  Cookbook = 2,
+  AppearanceCard = 3,
+  ColorCard = 4,
+  Suit = 5,
+  IdeaCard = 6
+}
+
+function item_module:get_card_item_show_type(item_id, id_cfg)
+  local show_type = item_module.card_item_show_type
+  if item_module:item_is_recipe(item_id, id_cfg) then
+    return show_type.IdeaCard
+  elseif item_module:item_is_cooking_recipe(item_id, id_cfg) then
+    return show_type.Cookbook
+  elseif item_module:is_unlock_appearance_card(item_id, id_cfg) then
+    if item_module:is_hair_color_unlock(item_id, id_cfg) or item_module:is_eye_color_unlock(item_id, id_cfg) or item_module:is_hair_style_unlock(item_id, id_cfg) or item_module:is_eye_style_unlock(item_id, id_cfg) then
+      return show_type.ColorCard
+    else
+      return show_type.AppearanceCard
+    end
+  end
+  return show_type.Normal
+end
+
 function item_module:is_lottery(item_id, id_cfg)
   return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.specialitem_lottery)
 end
 
 function item_module:is_streetgift(item_id, id_cfg)
   return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.specialitem_streetgift)
+end
+
+function item_module:is_gift(item_id, id_cfg)
+  return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.specialitem_gift)
 end
 
 function item_module:is_fertilizer_bag(item_id, id_cfg)
@@ -810,26 +876,37 @@ function item_module:get_time_limit_cfg(item_id)
   return self._time_limit_cfg_dict[item_id]
 end
 
-function item_module:is_show_time_limit_ui(item_id, id_cfg)
+function item_module:get_activity_only_item_info(item_id, id_cfg)
   if not item_module:is_time_limit_item(item_id, id_cfg) then
-    return false
+    return false, 0
   end
   if item_id == nil or item_id <= 0 then
     if is_null(id_cfg) then
-      return false
+      return false, 0
     end
     item_id = id_cfg.id
   end
   local cfg = item_module:get_time_limit_cfg(item_id)
-  if cfg == nil then
-    return true
+  if cfg == nil or cfg.timelimittype ~= 4 then
+    return false, 0
   end
-  local is_hide_countdown = cfg.isitemcountdown
-  return is_hide_countdown ~= true and is_hide_countdown ~= 1
+  local is_activity_only = cfg.isitemcountdown == true or cfg.isitemcountdown == 1
+  if not is_activity_only then
+    return false, 0
+  end
+  local activity_id = tonumber(cfg.timelimitparam) or 0
+  if activity_id <= 0 then
+    return false, 0
+  end
+  return true, activity_id
 end
 
 function item_module:is_poison_item(item_id, id_cfg)
-  return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.ingredients_ingredients_unavailable_ingredients_poison)
+  return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.cfunction_ingredients_poison)
+end
+
+function item_module:is_flower_plant_item(item_id, id_cfg)
+  return item_module:check_tag(item_id, id_cfg, EntityTagTags.Tags.organism_plant_lowplant_flowerplant)
 end
 
 return item_module or {}

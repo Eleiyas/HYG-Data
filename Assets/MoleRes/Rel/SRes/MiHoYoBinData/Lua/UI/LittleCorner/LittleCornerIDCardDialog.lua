@@ -29,6 +29,7 @@ function M:init()
   self._btn_close_popup = nil
   self._btn_follow = nil
   self._trans_id_card_bg = nil
+  self._btn_bg = nil
 end
 
 function M:on_create()
@@ -90,6 +91,7 @@ function M:bind_input_action()
 end
 
 function M:_add_ui_listener()
+  self:bind_callback(self._btn_bg, pack(self, M._on_btn_close))
   self:bind_callback(self._btn_close_popup, pack(self, M._on_btn_close))
   self:bind_callback(self._btn_follow, pack(self, M._on_btn_follow))
   self:bind_callback(self._btn_not_follow, pack(self, M._on_btn_not_follow))
@@ -124,14 +126,14 @@ function M:_on_btn_homepage()
 end
 
 function M:_refresh_ui()
-  if not CsLittleCornerModuleUtil.HasTargetProfile then
+  if CsLittleCornerModuleUtil.IdCardProfileUid ~= self._user_id then
     return
   end
-  UIUtil.set_text(self._txt_name, CsLittleCornerModuleUtil.TargetProfileUname)
-  UIUtil.set_text(self._txt_thumb_num, TextMapFormatUtil.FormatAbbreviation(CsLittleCornerModuleUtil.TargetProfileTotalLikes))
-  UIUtil.set_text(self._txt_follower_num, TextMapFormatUtil.FormatAbbreviation(CsLittleCornerModuleUtil.TargetProfileFollowerCount))
-  UIUtil.set_text(self._txt_post_num, TextMapFormatUtil.FormatAbbreviation(CsLittleCornerModuleUtil.TargetProfilePostCount))
-  local avatar_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), CsLittleCornerModuleUtil.TargetProfileAvatarId)
+  UIUtil.set_text(self._txt_name, CsLittleCornerModuleUtil.IdCardProfileUname)
+  UIUtil.set_text(self._txt_thumb_num, TextMapFormatUtil.FormatAbbreviation(CsLittleCornerModuleUtil.IdCardProfileTotalLikes))
+  UIUtil.set_text(self._txt_follower_num, TextMapFormatUtil.FormatAbbreviation(CsLittleCornerModuleUtil.IdCardProfileFollowerCount))
+  UIUtil.set_text(self._txt_post_num, TextMapFormatUtil.FormatAbbreviation(CsLittleCornerModuleUtil.IdCardProfilePostCount))
+  local avatar_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), CsLittleCornerModuleUtil.IdCardProfileAvatarId)
   if not_null(avatar_cfg) and avatar_cfg.respath then
     UIUtil.set_image(self._img_head, avatar_cfg.respath, self:get_load_proxy())
   end
@@ -142,7 +144,7 @@ function M:_refresh_ui()
 end
 
 function M:_refresh_creator_level()
-  local level = math.max(CsLittleCornerModuleUtil.TargetProfileCreatorLevel, 1)
+  local level = math.max(CsLittleCornerModuleUtil.IdCardProfileCreatorLevel, 1)
   UIUtil.set_active(self._trans_lv_bg, true)
   UIUtil.set_text(self._txt_lv, string.format("Lv. %d", level))
 end
@@ -151,12 +153,12 @@ function M:_refresh_id_card_bg()
   if self._id_card_bg == nil then
     return
   end
-  local custom_key = CsLittleCornerModuleUtil.TargetProfileHomepageCustomPicKey or ""
+  local custom_key = CsLittleCornerModuleUtil.IdCardProfileHomepageCustomPicKey or ""
   if custom_key ~= "" then
     self._id_card_bg:show_custom_by_key(custom_key)
     return
   end
-  local preset_id = CsLittleCornerModuleUtil.TargetProfileHomepagePresetBgId
+  local preset_id = CsLittleCornerModuleUtil.IdCardProfileHomepagePresetBgId
   if preset_id == 0 then
     preset_id = little_corner_module.default_homepage_bg_id
   end
@@ -171,30 +173,18 @@ function M:_refresh_follow_state()
 end
 
 function M:_refresh_not_follow_btn_text()
-  local is_mutual = self._is_followed and CsLittleCornerModuleUtil.TargetProfileIsFollowingMe
+  local is_mutual = self._is_followed and CsLittleCornerModuleUtil.IdCardProfileIsFollowingMe
   local text_ids = little_corner_module.follow_btn_text_id
   local text_id = is_mutual and text_ids.mutual_follow or text_ids.unfollow
   UIUtil.set_text_by_id(self._btn_not_follow, text_id)
 end
 
 function M:_refresh_posts()
-  local pinned_posts = CsLittleCornerModuleUtil.ProfilePinnedPosts
-  local pinned_count = 0
-  if not_null(pinned_posts) then
-    pinned_count = pinned_posts.Count
-  end
   local max_post_count = little_corner_module:get_pinned_post_max_count()
-  local posts
+  local posts = CsLittleCornerModuleUtil.IdCardCoverPosts
   local post_count = 0
-  if 0 < pinned_count then
-    posts = pinned_posts
-    post_count = pinned_count
-  else
-    local recent_posts = CsLittleCornerModuleUtil.ProfilePosts
-    if not_null(recent_posts) then
-      post_count = recent_posts.Count
-    end
-    posts = recent_posts
+  if not_null(posts) then
+    post_count = posts.Count
   end
   if max_post_count < post_count then
     post_count = max_post_count

@@ -6,6 +6,7 @@ function M:init()
   self.config.prefab_path = "UI/CommonUI/CommonInfoEditDialog"
   self.config.type = EUIType.Dialog
   self._confirm_callback = nil
+  self._after_close_callback = nil
   self._title_txt = ""
   self._info_place_holder = ""
   self._init_input_txt = ""
@@ -14,6 +15,7 @@ function M:init()
   self._max_char_limit = 20
   self._txt_character_limit_str = ""
   self._empty_txt_tips = ""
+  self._allow_empty = false
 end
 
 function M:on_create()
@@ -26,18 +28,29 @@ function M:on_enable()
   self._edit_input.text = ""
   local extra_data = self:get_extra_data()
   self._confirm_callback = extra_data.confirm_callback
+  self._after_close_callback = extra_data.after_close_callback
   self._confirm_btn_text = extra_data.confirm_btn_text
   self._max_char_limit = tonumber(extra_data.max_char_limit) or 20
   self._info_place_holder = extra_data.place_holder or UIUtil.get_text_by_id("CommonInfoEditDialog_Character_Number", self._max_char_limit)
   self._title_txt = extra_data.title or ""
   self._txt_character_limit_str = extra_data.txt_character_limit or UIUtil.get_text_by_id("CommonInfoEditDialog_Character_Limit")
   self._empty_txt_tips = extra_data.empty_txt_tips or UIUtil.get_text_by_id("CommonInfoEditDialog_Prompt_Tip")
+  self._allow_empty = extra_data.allow_empty or false
   self._init_input_txt = extra_data.init_input_txt or ""
   self:_refresh_view()
 end
 
 function M:on_disable()
   base.on_disable(self)
+end
+
+function M:on_close()
+  base.on_close(self)
+  if self._after_close_callback then
+    local callback = self._after_close_callback
+    self._after_close_callback = nil
+    callback()
+  end
 end
 
 function M:on_destroy()
@@ -79,7 +92,7 @@ function M:_confirm_click()
   if CsUIUtil.GetStringCount(final_str) > self._max_char_limit then
     return
   end
-  if not string.is_valid(final_str) then
+  if not self._allow_empty and not string.is_valid(final_str) then
     UIUtil.show_tips(self._empty_txt_tips)
     return
   end

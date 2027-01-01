@@ -28,12 +28,10 @@ function M:refresh(index, cfg)
   if not cfg or not cfg.decalid then
     self._cfg_id = 0
     UIUtil.set_image(self._img_icon, "UISprite/Load/GroundSetting/Img_GroundSetting_01", self:get_load_proxy())
-    self._tog_click:SetIsOnWithoutNotify(0 == self.holder.select_cfg_id)
     return
   end
   self._cfg_id = cfg.decalid
   UIUtil.set_image(self._img_icon, cfg.icon, self:get_load_proxy())
-  self._tog_click:SetIsOnWithoutNotify(self._cfg_id == self.holder.select_cfg_id)
 end
 
 return M

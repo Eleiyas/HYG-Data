@@ -39,8 +39,8 @@ function M:on_disable()
 end
 
 function M:on_destroy()
-  base.on_destroy(self)
   self:_clear_reward_items()
+  base.on_destroy(self)
 end
 
 function M:register_events()
@@ -317,8 +317,9 @@ end
 
 function M:_clear_reward_items()
   for _, entry in ipairs(self._reward_items) do
-    if entry.panel ~= nil then
-      self:remove_panel(entry.panel)
+    local panel = entry.panel
+    if panel ~= nil and not is_null(panel.game_obj) then
+      self:remove_panel(panel)
     end
     if not is_null(entry.go) then
       UIUtil.destroy_go(entry.go)

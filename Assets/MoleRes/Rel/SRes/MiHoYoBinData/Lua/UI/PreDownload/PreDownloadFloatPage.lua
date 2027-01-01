@@ -39,6 +39,9 @@ function M:unregister_events()
 end
 
 function M:_on_download_update(msg)
+  if not msg or not msg.isPreDownload then
+    return
+  end
   if msg.allComplete then
     self:close_self()
     return

@@ -32,6 +32,18 @@ function codex_module:get_season_codex_data_list()
   return season_list
 end
 
+function codex_module:_on_codex_seasonal_flag_changed()
+  self._season_cache = nil
+  self._season_cache_source = nil
+end
+
+if not codex_module._seasonal_flag_listener_registered then
+  codex_module._seasonal_flag_listener_registered = true
+  EventCenter.LuaAddListener(EventID.OnCodexSeasonalFlagChanged, function()
+    codex_module:_on_codex_seasonal_flag_changed()
+  end)
+end
+
 function codex_module:invalidate_season_cache()
   self._season_cache = nil
   self._season_cache_source = nil

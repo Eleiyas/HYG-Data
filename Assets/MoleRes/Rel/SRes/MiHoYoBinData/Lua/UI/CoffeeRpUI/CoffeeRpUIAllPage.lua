@@ -35,6 +35,7 @@ function M:init()
   self._cur_order_list = {}
   self._cur_gpt_order_by_guid = {}
   self._drafts = {}
+  self._submitted_orders_to_retain = {}
   self._selected_players = {}
   self._cur_order_index = 1
   self._order_count = 0
@@ -563,6 +564,7 @@ function M:_on_order_click()
   local submit_generation = self._submit_generation
   self._order_count = #self._drafts
   for _, draft in ipairs(self._drafts) do
+    table.insert(self._submitted_orders_to_retain, draft)
     CsCoffeeRpUtil.CoffeeRpRequestOrder(draft.order_id, draft.invitee_guid, draft.coffee_config_id, draft.sweetness, draft.temperature, function(retcode)
       self:_on_order_response(submit_generation, retcode)
     end)
@@ -721,14 +723,18 @@ function M:_close_with_cleanup()
   self._close_ui_on_return = false
   self._on_gpt_selection = false
   CsCoffeeRpUtil.CoffeeRpBeginCloseUI()
-  for _, guid in ipairs(self._cur_order_list) do
-    local order_id = self._cur_gpt_order_by_guid[guid] or CsCoffeeRpUtil.CoffeeRpGetOrderIdForTargetWithStatus(guid, ORDER_STATUS.WAIT_INIT)
+  for _, draft in ipairs(self._submitted_orders_to_retain) do
+    local order_id = draft.order_id
+    if order_id == 0 then
+      order_id = CsCoffeeRpUtil.CoffeeRpGetOrderIdForTargetWithStatus(draft.invitee_guid, ORDER_STATUS.WAIT_INIT)
+    end
     if order_id ~= 0 then
       CsCoffeeRpUtil.CoffeeRpRetainCloseOrder(order_id)
     end
   end
   CsCoffeeRpUtil.CoffeeRpFinishCloseUI()
   self._drafts = {}
+  self._submitted_orders_to_retain = {}
   self._invite = nil
   self._cur_order_list = {}
   self._cur_gpt_order_by_guid = {}

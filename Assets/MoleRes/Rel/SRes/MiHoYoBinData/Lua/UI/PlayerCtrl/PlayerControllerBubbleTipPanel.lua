@@ -2,6 +2,12 @@ local M = G.Class("PlayerControllerBubbleTipPanel", G.UIPanel)
 local base = G.UIPanel
 local delay_show_tip_after_move = 0.2
 
+local function set_state_if_changed(state_group, state)
+  if state_group.CurState ~= state then
+    state_group:SetState(state)
+  end
+end
+
 function M:init()
   base.init(self)
   self.rect_utility = CS.UnityEngine.RectTransformUtility
@@ -25,6 +31,8 @@ function M:on_create()
   self._local_pos = Vector3.zero
   self._plant_local_pos = Vector3.zero
   self._player_move_delay = 0
+  UIUtil.set_active(self._tip, false)
+  UIUtil.set_active(self._plant_tip, false)
 end
 
 function M:on_enable()
@@ -40,6 +48,7 @@ function M:on_disable()
   base.on_disable(self)
   self._target = nil
   self._plant_target_guid = nil
+  self._plant_target_config_id = nil
   self:remove_all_feast_hint()
 end
 
@@ -48,6 +57,7 @@ function M:register_events()
   self:add_evt_listener(EventID.LuaShowPlantInfo, function(guid)
     self._plant_target_bounds = nil
     self._plant_target_info = EntityUtil.get_plant_info_by_guid(guid)
+    self._plant_target_config_id = EntityUtil.get_cfg_id_by_guid(guid)
     self._plant_target_guid = guid
     self._need_refresh = true
   end)
@@ -92,7 +102,7 @@ function M:_inner_refresh()
     if pick_data and is_null(self._plant_target_guid) then
       UIUtil.set_active(self._locked_obj, pick_data.is_locked)
       local target = pick_data.entity
-      if is_null(target) == false and target.IsValid then
+      if is_null(target) == false and target.IsValid and not item_module:is_flower_plant_item(target.ConfigId) then
         self._target = target
         self._target_bounds = nil
         local tool_tip_name = self:_get_tip_name(self._target.ConfigId)
@@ -114,9 +124,37 @@ function M:_inner_refresh()
     elseif is_null(self._plant_target_guid) == false then
       self:_reset_target()
       UIUtil.set_text(self._txt_plant_name, EntityUtil.get_display_name_by_guid(self._plant_target_guid))
-      if self._plant_target_info then
+      if item_module:is_flower_plant_item(self._plant_target_config_id) then
+        if task_module:task_is_finish(7028) and level_module:cur_level_is_main() then
+          local flower_info = EntityUtil.get_flower_info_by_guid(self._plant_target_guid)
+          local guest_count = flower_info and flower_info.GuestUidList.Count or 0
+          local water_state = 1
+          if flower_info and flower_info.IsWateredToday then
+            local water_source_mask = flower_info.WaterSourceMask or 0
+            local has_npc_water = water_source_mask & 1 << FlowerWaterSourceType.Npc ~= 0
+            if has_npc_water then
+              water_state = 0 < guest_count and 4 or 5
+            else
+              water_state = 0 < guest_count and 3 or 2
+            end
+          end
+          set_state_if_changed(self._state_change_group_plant_tip, 5)
+          set_state_if_changed(self._state_group_flower_watering, water_state)
+          local progress_text = ""
+          if 0 < guest_count then
+            local guest_table = CsExcelDataUtil.GetTable(typeof(CS.miHoYo.HYG.ExcelData.BFlowerGuestWaterParticipCfgTable))
+            local guest_limit = not (not guest_table or guest_table.__empty) and guest_table.RowsLength or 0
+            progress_text = tostring(guest_count) .. "/" .. (0 < guest_limit and tostring(guest_limit) or "--")
+          end
+          UIUtil.set_text(self._txt_flower_water_progress, progress_text)
+        else
+          set_state_if_changed(self._state_group_flower_watering, 0)
+          set_state_if_changed(self._state_change_group_plant_tip, 1)
+        end
+      elseif self._plant_target_info then
+        set_state_if_changed(self._state_group_flower_watering, 0)
         if self._plant_target_info.SeedConfigId == 0 then
-          self._state_change_group_plant_tip:SetState(1)
+          set_state_if_changed(self._state_change_group_plant_tip, 1)
         else
           local crop_config = self:_get_crop_config(self._plant_target_info.SeedConfigId)
           if crop_config then
@@ -126,13 +164,13 @@ function M:_inner_refresh()
             local matured = self:_is_crop_matured(crop_config, config_id)
             local remain_time = 0
             if matured then
-              self._state_change_group_plant_tip:SetState(0)
+              set_state_if_changed(self._state_change_group_plant_tip, 0)
             else
               remain_time = self:_get_crop_remain_time(crop_config, config_id, current_round)
               if remain_time == 0 then
-                self._state_change_group_plant_tip:SetState(1)
+                set_state_if_changed(self._state_change_group_plant_tip, 1)
               else
-                self._state_change_group_plant_tip:SetState(2)
+                set_state_if_changed(self._state_change_group_plant_tip, 2)
                 UIUtil.set_text_by_id(self._txt_plant_remain_time, "CropManager_Time_day", tostring(remain_time))
               end
             end
@@ -141,6 +179,8 @@ function M:_inner_refresh()
             self:_reset_plant_target()
           end
         end
+      else
+        set_state_if_changed(self._state_group_flower_watering, 0)
       end
     else
       self:_reset_target()
@@ -213,7 +253,9 @@ end
 function M:_reset_plant_target()
   self._plant_target_guid = nil
   self._plant_target_info = nil
+  self._plant_target_config_id = nil
   self._plant_target_bounds = nil
+  set_state_if_changed(self._state_group_flower_watering, 0)
   UIUtil.set_text(self._txt_plant_name, "")
   self:_set_obj_active(self._plant_tip, false)
 end

@@ -36,6 +36,16 @@ function M:on_create()
   if not is_null(self._input_num) then
     self:bind_value_change_action(self._input_num, pack(self, M._on_input_num_changed))
   end
+  if not is_null(self._btn_icon) then
+    self:bind_callback(self._btn_icon, pack(self, M._on_icon_click))
+  end
+end
+
+function M:_on_icon_click()
+  if self._item_cfg == nil then
+    return
+  end
+  item_module:open_item_info_dialog(self._item_cfg.id, 0)
 end
 
 function M:refresh(data)

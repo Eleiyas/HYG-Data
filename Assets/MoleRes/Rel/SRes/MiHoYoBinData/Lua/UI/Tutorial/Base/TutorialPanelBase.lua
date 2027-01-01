@@ -27,7 +27,7 @@ end
 
 function M:_do_panel_cleanup()
   if is_null(self._cur_data) then
-    self:_set_data()
+    self:_consume_pending_data_for_cleanup()
   end
   if self._cur_data and self._cur_data.onEnd then
     local already_called = self.holder and self.holder._onEnd_invoked_data == self._cur_data
@@ -88,6 +88,14 @@ function M:_set_data()
   local data = self:get_extra_data()
   if not_null(data) then
     self:refresh(data)
+  end
+  self:set_extra_data(nil)
+end
+
+function M:_consume_pending_data_for_cleanup()
+  local data = self:get_extra_data()
+  if not_null(data) then
+    self._cur_data = data
   end
   self:set_extra_data(nil)
 end

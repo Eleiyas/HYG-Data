@@ -16,6 +16,13 @@ social_module.open_sub_view_type = {
   bestie_space = 3
 }
 social_module.DEFAULT_AVATAR_IMAGE = "UISprite/Load/Social/Img_Common_Avatar00"
+social_module.STARRING_FRIEND_ACTIVITY_ID = 80037
+social_module.STARRING_TIPS_PREFAB = "UI/StarringActivity/Prefab/StarringActivityMaxTips"
+
+function social_module:is_starring_friend_activity_running()
+  return activity_center_module:get_activity_time_phase(social_module.STARRING_FRIEND_ACTIVITY_ID) == activity_center_module.activity_time_phase.running
+end
+
 social_module.social_transport_action = {
   none = 0,
   apply_visit_player_mainland = 1,
@@ -43,7 +50,8 @@ social_module.social_transport_entry_source = {
   gelian_food_market_message = "gelian_food_market_message",
   star_express = "star_express",
   sell_signboard = "sell_signboard",
-  secret_santa = "secret_santa"
+  secret_santa = "secret_santa",
+  online_qr_code_dialog = "online_qr_code_dialog"
 }
 local action = social_module.social_transport_action
 local uid_kind = social_module.social_transport_report_uid_kind
@@ -106,6 +114,11 @@ social_module.social_transport_report_config = {
   [social_module.social_transport_entry_source.sell_signboard] = {
     [action.holding_sign_visit] = {
       method = "SellSignBoard"
+    }
+  },
+  [social_module.social_transport_entry_source.online_qr_code_dialog] = {
+    [action.apply_visit_player_mainland] = {
+      method = "OnlineQRCodeDialog"
     }
   }
 }

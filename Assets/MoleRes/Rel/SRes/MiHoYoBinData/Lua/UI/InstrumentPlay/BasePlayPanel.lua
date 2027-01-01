@@ -5,7 +5,7 @@ local UIState = {Normal = 0, Active = 1}
 function M:init()
   base.init(self)
   self._cache_ui_state = {}
-  self._global_stop_callback = nil
+  self._pointer_stop_callback = {}
 end
 
 function M:on_create()
@@ -26,6 +26,7 @@ function M:on_disable()
       cmpt:SetState(UIState.Normal)
     end
   end
+  self._pointer_stop_callback = {}
   CsGameplayUtilitiesInstrumentUtil.FreeplayPerformEnd(EntityUtil.get_player_entity_guid())
 end
 
@@ -46,26 +47,29 @@ function M:_bind_layout_btns(layout_trans)
 end
 
 function M:_bind_play_btn(btn_trans, play_callback, stop_callback)
-  self.binder:BindViewCallback(btn_trans, EventTriggerType.PointerDown, function()
+  self.binder:BindViewCallback(btn_trans, EventTriggerType.PointerDown, function(event)
     play_callback()
-    self._global_stop_callback = stop_callback
+    self._pointer_stop_callback[event.pointerId] = stop_callback
   end)
-  self.binder:BindViewCallback(btn_trans, EventTriggerType.PointerUp, function()
-    if self._global_stop_callback then
-      self._global_stop_callback()
-      self._global_stop_callback = nil
+  self.binder:BindViewCallback(btn_trans, EventTriggerType.PointerUp, function(event)
+    local cb = self._pointer_stop_callback[event.pointerId]
+    if cb then
+      cb()
+      self._pointer_stop_callback[event.pointerId] = nil
     end
   end)
   self.binder:BindViewCallback(btn_trans, EventTriggerType.PointerEnter, function(event)
-    if Input.GetMouseButton(0) or 0 < Input.touchCount then
+    if event.pointerPress ~= nil then
       play_callback()
-      self._global_stop_callback = stop_callback
+      self._pointer_stop_callback[event.pointerId] = stop_callback
     end
   end)
   self.binder:BindViewCallback(btn_trans, EventTriggerType.PointerExit, function(event)
-    if Input.GetMouseButton(0) or 0 < Input.touchCount then
+    if event.pointerPress ~= nil then
       stop_callback()
-      self._global_stop_callback = nil
+      if self._pointer_stop_callback[event.pointerId] == stop_callback then
+        self._pointer_stop_callback[event.pointerId] = nil
+      end
     end
   end)
 end

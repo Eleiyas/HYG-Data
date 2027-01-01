@@ -30,6 +30,9 @@ function M:register_events()
     table.insert(self._infos, 1, info)
     self:_refresh_ui()
   end)
+  self:add_evt_listener(EventID.OnPasserByDelRecvSignalRecordNotify, function()
+    self:_refresh()
+  end)
   self:add_evt_listener(EventID.OnPasserByPlayerInfoNotify, function()
     self:_refresh_ui()
   end)
@@ -44,6 +47,9 @@ function M:_add_ui_listener()
 end
 
 function M:_on_btn_send_all_click()
+  if social_module:try_block_friend_request_with_tip() then
+    return
+  end
   local num = CsSocialModuleUtil.GetSignalCountSendLeft()
   local is_show_tips = false
   for _, info in ipairs(self._infos) do

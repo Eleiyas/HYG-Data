@@ -38,13 +38,16 @@ function M:_on_btn_detail()
   })
 end
 
+local STATS_STATE_HAS_PRICE = 0
+local STATS_STATE_EMPTY = 1
+
 function M:refresh(item_view_data)
   self._item_view_data = item_view_data
   if is_null(item_view_data) then
-    self:set_active(false)
+    self._state_group_stats:SetState(STATS_STATE_EMPTY)
     return
   end
-  self:set_active(true)
+  self._state_group_stats:SetState(STATS_STATE_HAS_PRICE)
   local item_cfg = ExcelDataUtil.get_value(typeof(BItemCfg), item_view_data.display_config_id)
   item_module:set_item_icon(self._img_icon, item_view_data.display_config_id, nil, nil, self:get_load_proxy())
   UIUtil.set_text(self._txt_name, item_cfg ~= nil and item_cfg.name or "")

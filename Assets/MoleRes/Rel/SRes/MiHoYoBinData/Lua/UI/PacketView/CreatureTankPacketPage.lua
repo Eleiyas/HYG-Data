@@ -76,7 +76,7 @@ function M:refresh_ui()
 end
 
 function M:refresh_selected_ui(select_item_data)
-  if not is_null(select_item_data) then
+  if not is_null(select_item_data) and not is_null(select_item_data.server_data) then
     CsCreatureTankModuleUtil.RefreshCreatureTankDisplay(CsCreatureTankModuleUtil.GetCreatureTankGuid(), select_item_data.server_data.firstItem)
   end
   base.refresh_selected_ui(self, select_item_data)

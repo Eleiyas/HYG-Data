@@ -150,16 +150,6 @@ function theme_season_module:get_story_part_title(part_id)
   return part_cfg and part_cfg.title or ""
 end
 
-function theme_season_module:get_story_part_pv(part_index, season_id)
-  local part_ids = self:get_story_part_ids(season_id)
-  local part_id = part_ids and part_ids[part_index or 1]
-  if part_id == nil then
-    return 0
-  end
-  local part_cfg = self:get_theme_season_story_part_cfg_by_id(part_id)
-  return part_cfg and part_cfg.pv or 0
-end
-
 function theme_season_module:get_theme_season_bp_price_cfg()
   if self._theme_season_bp_price_cfgs == nil then
     self._theme_season_bp_price_cfgs = ExcelDataUtil.get_table(typeof(BThemeSeasonBPPriceCfg)) or {}
@@ -192,6 +182,11 @@ function theme_season_module:get_const_value(const_type)
   return cfg and cfg.value1 or 0
 end
 
+function theme_season_module:get_const_param(const_type)
+  local cfg = self:get_theme_season_const_cfg_map()[const_type]
+  return cfg and cfg.value2 or ""
+end
+
 function theme_season_module:get_cur_season_cfg()
   local season_id = self:get_cur_season_id()
   if season_id == nil or season_id <= 0 then
@@ -204,6 +199,14 @@ function theme_season_module:get_season_icon_path()
   local season_cfg = self:get_cur_season_cfg()
   if season_cfg and string.is_valid(season_cfg.icon) then
     return season_cfg.icon
+  end
+  return nil
+end
+
+function theme_season_module:get_season_daily_mission_icon_path()
+  local season_cfg = self:get_cur_season_cfg()
+  if season_cfg and string.is_valid(season_cfg.icondailymission) then
+    return season_cfg.icondailymission
   end
   return nil
 end
@@ -226,6 +229,22 @@ function theme_season_module:get_season_phone_icon_path()
     return season_cfg.iconphone
   end
   return nil
+end
+
+function theme_season_module:get_season_entry_icon_path()
+  local season_cfg = self:get_cur_season_cfg()
+  if season_cfg and string.is_valid(season_cfg.iconentry) then
+    return season_cfg.iconentry
+  end
+  return nil
+end
+
+function theme_season_module:get_codex_season_name()
+  local season_cfg = self:get_cur_season_cfg()
+  if season_cfg and string.is_valid(season_cfg.codexseasonname) then
+    return season_cfg.codexseasonname
+  end
+  return self:get_season_name()
 end
 
 return theme_season_module

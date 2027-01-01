@@ -59,7 +59,17 @@ function M:_query_info()
       return
     end
     self:_refresh_view(view_data)
+  end, function(market)
+    self:_on_market_price_update(token, market)
   end)
+end
+
+function M:_on_market_price_update(token, market)
+  if token ~= self._query_token or is_null(self._view_data) then
+    return
+  end
+  self._view_data.market = market
+  self:_refresh_market(self._view_data)
 end
 
 function M:_refresh_view(view_data)
@@ -114,26 +124,15 @@ function M:_refresh_food_items(items)
   if is_null(template_rect) then
     return
   end
-  local show_count = 0
+  local data_count = 0
   if items ~= nil then
-    show_count = math.min(#items, FOOD_ITEM_MAX_SHOW)
+    data_count = #items
   end
-  for i = show_count + 1, #self._food_item_cls_list do
-    local cls = self._food_item_cls_list[i]
-    if not is_null(cls) then
-      cls:set_active(false)
-    end
-  end
-  if show_count <= 0 then
-    template_rect.gameObject:SetActive(false)
-    return
-  end
-  template_rect.gameObject:SetActive(true)
   local base_x = template_rect.anchoredPosition.x
   local base_y = template_rect.anchoredPosition.y
   local item_height = template_rect.rect.height
   local uid = self._extra_data ~= nil and self._extra_data.uid or 0
-  for i = 1, show_count do
+  for i = 1, FOOD_ITEM_MAX_SHOW do
     local cls = self._food_item_cls_list[i]
     if is_null(cls) then
       local item_go = i == 1 and template_rect.gameObject or UIUtil.load_prefab_set_parent(template_rect, self._trans_food_parent, string.format("food_item_%d", i))
@@ -144,7 +143,7 @@ function M:_refresh_food_items(items)
       self._food_item_cls_list[i] = cls
     end
     cls:set_active(true)
-    cls:refresh(items[i])
+    cls:refresh(i <= data_count and items[i] or nil)
   end
 end
 

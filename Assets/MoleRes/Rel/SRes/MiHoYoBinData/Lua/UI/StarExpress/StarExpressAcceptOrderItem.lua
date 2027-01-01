@@ -134,7 +134,7 @@ function M:_refresh_reward()
   local reward = self._order_data.Reward
   local extra_fee = self._order_data.ExtraFee or 0
   if is_timeout then
-    extra_fee = math.floor(extra_fee * star_express_module:get_out_time_percent())
+    extra_fee = math.ceil(extra_fee * star_express_module:get_out_time_percent())
   end
   UIUtil.set_text(self._txt_reward_num, TextMapFormatUtil.FormatInteger(reward))
   local order_id = tostring(self._order_data.OrderId)
@@ -261,6 +261,28 @@ function M:_is_universe_order()
   return self._order_type == star_express_module.order_type.universe
 end
 
+function M:_try_block_universe_order_with_tip()
+  if not self:_is_universe_order() then
+    return false
+  end
+  local entry_type = ESettingEntryType.PrivacyAllowFriendRequests
+  local has_value, allow_add_friend = CsSettingManagerUtil.GetEntryDataIncludeDefault(entry_type)
+  if not has_value then
+    return false
+  end
+  local settings = CsSettingManagerUtil.GameplaySettingsModule
+  local account_config = settings and settings.AccountConfig
+  local entry = account_config and account_config:GetEntry(entry_type)
+  if entry ~= nil then
+    allow_add_friend = entry:ClampDisplaySwitch(allow_add_friend)
+  end
+  if allow_add_friend then
+    return false
+  end
+  UIUtil.show_tips_by_text_id("StarExpress_Setting_AddFriend_Off")
+  return true
+end
+
 function M:_need_go_other_mainland()
   return self._order_type == star_express_module.order_type.universe and self._order_data.OwnerUid ~= 0 and CsGameplayUtilitiesPlayerUtil.GetWorldOwnerUid() ~= self._order_data.OwnerUid
 end
@@ -302,6 +324,9 @@ function M:_on_btn_accept_click()
   if self._order_data == nil or self._is_accepted or self._accept_requesting then
     return
   end
+  if star_express_module:try_block_star_express_action_with_tip() or self:_try_block_universe_order_with_tip() then
+    return
+  end
   if star_express_module:get_available_accept_order_num() <= 0 then
     local cool_down_remain = star_express_module:get_cancel_order_cooldown_remain()
     if 0 < cool_down_remain then
@@ -340,6 +365,9 @@ function M:_on_btn_make_click()
   if self._order_data == nil then
     return
   end
+  if star_express_module:try_block_star_express_action_with_tip() then
+    return
+  end
   self._order_data:TrackOrder()
   star_express_module:on_order_track_start(true)
   self:_close_page_and_show_delivery_tips()
@@ -354,6 +382,9 @@ end
 
 function M:_on_btn_flow_click()
   if self._order_data == nil then
+    return
+  end
+  if star_express_module:try_block_star_express_action_with_tip() or self:_try_block_universe_order_with_tip() then
     return
   end
   if self:_is_universe_order() then

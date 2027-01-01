@@ -16,8 +16,66 @@ function weather_clock_module:hour_index_to_real_hour(hour_index)
   return math.floor(TimeUtil.CrossDayHourIndexToLocal(hour_index))
 end
 
+function weather_clock_module:get_default_sun_time()
+  local ok, sunrise, sunset = CsGameplayUtilitiesSeasonUtil.TryGetDefaultSunriseSunsetTime()
+  if not ok then
+    return self.sunrise_hour, self.sunset_hour
+  end
+  return math.floor(sunrise), math.floor(sunset)
+end
+
+function weather_clock_module:get_config_sun_time()
+  local ok, sunrise, sunset = CsGameplayUtilitiesSeasonUtil.TryGetCurrentConfigSunriseSunsetTime()
+  if not ok then
+    return nil
+  end
+  return math.floor(sunrise), math.floor(sunset)
+end
+
+function weather_clock_module:get_current_sun_time()
+  local ok, sunrise, sunset = CsGameplayUtilitiesSeasonUtil.TryGetCurrentSunriseSunsetTime()
+  if not ok then
+    return self:get_default_sun_time()
+  end
+  return math.floor(sunrise), math.floor(sunset)
+end
+
+function weather_clock_module:get_setting_sun_time()
+  local sunrise, sunset = self:get_config_sun_time()
+  if sunrise ~= nil then
+    return sunrise, sunset
+  end
+  return self:get_default_sun_time()
+end
+
+function weather_clock_module:apply_setting_sun_time(sunrise, sunset, is_default, on_rsp)
+  local req, rsp_type
+  if is_default then
+    req = CS.Proto.WorldEnvLightTimeClearReq()
+    rsp_type = typeof(CS.Proto.WorldEnvLightTimeClearRsp)
+  else
+    req = CS.Proto.WorldEnvLightTimeAdjustReq()
+    req.SunriseHour = sunrise
+    req.SunsetHour = sunset
+    rsp_type = typeof(CS.Proto.WorldEnvLightTimeAdjustRsp)
+  end
+  NetHandlerIns.net_handler:Send(req, function(rsp)
+    local is_success = rsp ~= nil and rsp.Retcode == 0
+    on_rsp(is_success)
+  end, rsp_type, false)
+end
+
+function weather_clock_module:get_sunrise_range(sunset)
+  return math.max(self.set_hour_min, sunset - self.max_sun_hours), sunset - self.min_sun_hours
+end
+
+function weather_clock_module:get_sunset_range(sunrise)
+  return sunrise + self.min_sun_hours, math.min(self.set_hour_max, sunrise + self.max_sun_hours)
+end
+
 function weather_clock_module:is_night_hour(real_hour)
-  return real_hour >= self.sunset_hour or real_hour < self.sunrise_hour
+  local sunrise, sunset = self:get_current_sun_time()
+  return real_hour >= sunset or real_hour < sunrise
 end
 
 function weather_clock_module:is_now_night()
@@ -79,6 +137,14 @@ function weather_clock_module:get_clock_entity_guid()
     return guids[1]
   end
   return 0
+end
+
+function weather_clock_module:report_save_sun_time(sunrise, sunset, op_type)
+  CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.weather_clock_save_sun_time, "WeatherClockSaveSunTime", {
+    sunrise_time = sunrise,
+    sunset_time = sunset,
+    op_type = op_type
+  })
 end
 
 function weather_clock_module:remove_event()

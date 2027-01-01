@@ -12,6 +12,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:bind_close_btn(self._btn_close)
   self:bind_callback(self._btn_info, pack(self, M._on_btn_info_click))
   self:_init_level_list()

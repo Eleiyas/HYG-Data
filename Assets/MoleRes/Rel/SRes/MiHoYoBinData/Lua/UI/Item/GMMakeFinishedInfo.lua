@@ -146,7 +146,7 @@ function M:_refresh_ui()
     return
   end
   Logger.Log("MakeItemFinishInfo-->> TimeLine播放完毕")
-  BGSceneManagerIns:show_item(self._item_id, self._rect_raw)
+  BGSceneManagerIns:show_item(self._item_id, self._rect_raw, nil, self.__cname)
   BGSceneManagerIns:show(function()
     Logger.Log("MakeItemFinishInfo-->> 显示UI")
     self._img_mask.raycastTarget = false

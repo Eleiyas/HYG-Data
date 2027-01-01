@@ -99,6 +99,9 @@ function M:_on_btn_yes_click()
   if is_null(self._cur_friend_data) then
     return
   end
+  if social_module:try_block_friend_request_with_tip() then
+    return
+  end
   if CsSocialModuleUtil.GetAllPasserbyFriendCount() >= social_module.passerby_friend_num_upper_limmt then
     UIUtil.show_tips_by_text_id("SOCIAL_PASSER_BY_MAX")
     return
@@ -108,6 +111,9 @@ end
 
 function M:_on_btn_no_click()
   if is_null(self._cur_friend_data) then
+    return
+  end
+  if social_module:try_block_friend_request_with_tip() then
     return
   end
   CsSocialModuleUtil.PasserByRequestOperateReq(self._cur_friend_data.uid, false)
@@ -139,7 +145,7 @@ end
 
 function M:_refresh_ui()
   self._input_field_find.text = nil
-  UIUtil.set_text(self._txt_message_num, string.format("%s/%s", #self._lst_friend_datas, 100))
+  UIUtil.set_text(self._txt_message_num, string.format("%s/%s", #self._lst_friend_datas, 200))
   self:_refresh_grid_scroller()
 end
 

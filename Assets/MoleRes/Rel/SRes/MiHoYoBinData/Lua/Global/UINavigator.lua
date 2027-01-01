@@ -1,11 +1,15 @@
 local M = G.Class("UINavigator")
 M._cname = "UINavigator"
 
-function M.enter_photograph(enter_mode)
-  if UIManagerInstance:can_start_window_ability("UI/Photography/PhotographyPage") == false then
-    return
+function M.enter_photograph(enter_mode, before_open)
+  if not photo_module:check_can_enter_camera_with_tip() then
+    return false
+  end
+  if before_open ~= nil then
+    before_open()
   end
   UIManagerInstance:open("UI/Photography/PhotographyPage")
+  return true
 end
 
 function M.enter_phone_page(app_entrance_id, guide_open_type)
@@ -15,18 +19,10 @@ function M.enter_phone_page(app_entrance_id, guide_open_type)
       return true
     end
   end
-  if not CsUIUtil.CheckAvatarPostureMatchesLyingOrSitting() then
-    if GameplayUtilities_Avatar.ShouldShowPhonePageUnavailableTip() then
-      UIUtil.show_tips_by_text_id("Common_Page_Lock_Tip")
-      return false
-    end
-    if GameplayUtilities_Avatar.UIDefaultValidatePlayerStates() == false then
-      return false
-    end
-    if UIManagerInstance:can_start_window_ability("UI/Phone/PhonePage") == false then
-      return false
-    end
-  elseif GameplayUtilities_Avatar.ShouldShowPhonePageUnavailableTip() then
+  if GameplayUtilities_Avatar.ShouldShowPhonePageUnavailableTip() then
+    return false
+  end
+  if not Lua3CUtil.can_enter_function_entrance(FunctionEntranceType.Phone, true) then
     return false
   end
   if phone_module.in_exit_state == true or phone_module.in_enter_state == true then

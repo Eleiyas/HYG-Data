@@ -31,9 +31,7 @@ function M:refresh(item_data)
   local fruit_id = strategy:_get_fruit_item_id(item_data)
   local entry = self:_get_or_create(1)
   entry.item_panel:set_item_data(fruit_id, 0)
-  if entry.lock_group then
-    entry.lock_group:SetState(show_info and 1 or 0)
-  end
+  entry.item_panel:set_lock_state(show_info)
   entry.go:SetActive(true)
   for i = 2, #self._items do
     self._items[i].go:SetActive(false)
@@ -60,12 +58,10 @@ function M:_get_or_create(index)
   end
   local go = UIUtil.load_prefab_set_parent(self._trans_item.gameObject, self._trans_item_group_list)
   local item_panel = self:add_panel(item_module.item_v2_panel_cls_name, go.transform)
-  local node_trans = UIUtil.find_trans(go.transform, "scale/node")
   local btn = item_panel:get_btn()
   local entry = {
     go = go,
     item_panel = item_panel,
-    lock_group = node_trans and UIUtil.find_ui_state_group(node_trans, "ui_state_group_lock") or nil,
     btn = btn
   }
   self._items[index] = entry

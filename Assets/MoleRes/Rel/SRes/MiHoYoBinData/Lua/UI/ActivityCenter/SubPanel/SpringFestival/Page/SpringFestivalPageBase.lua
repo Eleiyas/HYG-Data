@@ -2,6 +2,16 @@ local M = G.Class("SpringFestivalPageBase", G.UIWindow)
 local base = G.UIWindow
 local TIME_REFRESH_INTERVAL_SEC = 1
 
+local function close_page_after_window_wait(guid)
+  if UIManagerInstance:is_window_waiting_for_hide(guid) then
+    CsCoroutineManagerUtil.InvokeNextFrame(function()
+      close_page_after_window_wait(guid)
+    end)
+    return
+  end
+  UIManagerInstance:close(guid)
+end
+
 function M:init()
   base.init(self)
   self.config.type = EUIType.Page
@@ -11,6 +21,7 @@ function M:init()
   self._time_acc = 0
   self._time_ended_notified = false
   self._applied_bg_path = nil
+  self._reward_panel = nil
 end
 
 function M:set_extra_data(data)
@@ -27,6 +38,9 @@ end
 
 function M:on_create()
   base.on_create(self)
+  if not_null(self._commonactivity_reward) then
+    self._reward_panel = self:add_panel(spring_festival_activity_module.reward_panel_class_path, self._commonactivity_reward)
+  end
   self:_bind_callbacks()
 end
 
@@ -45,7 +59,9 @@ function M:on_enable()
   local pending_guid = self._pending_close_guid
   if pending_guid ~= nil then
     self._pending_close_guid = nil
-    UIManagerInstance:close(pending_guid)
+    CsCoroutineManagerUtil.InvokeNextFrame(function()
+      close_page_after_window_wait(pending_guid)
+    end)
   end
   self:refresh()
 end
@@ -134,7 +150,7 @@ function M:open_introduction_dialog()
     Logger.LogWarning("[SpringFestivalPage] introduction_id not configured, page_key = " .. tostring(self._page_key))
     return
   end
-  common_ui_module:show_introduction_dialog(introduction_id)
+  activity_center_module:show_activity_introduction_dialog(self._activity_id, introduction_id)
 end
 
 function M:get_page_key()
@@ -165,12 +181,18 @@ function M:get_current_image_id()
 end
 
 function M:refresh_reward_list(layout)
+  local image_id = self:get_current_image_id()
+  local item_ids = spring_festival_activity_module:get_page_reward_item_ids(self._page_key, image_id)
+  if self._reward_panel ~= nil then
+    local is_show_reward_plus = activity_center_module:is_sub_page_reward_list_plus_enabled(self._page_key, image_id)
+    self._reward_panel:refresh(item_ids, is_show_reward_plus, self._activity_id)
+    return
+  end
   if is_null(layout) then
     Logger.LogWarning("[SpringFestivalPage] reward layout is missing on prefab, page_key = " .. tostring(self._page_key))
     return
   end
   self._reward_items = self._reward_items or {}
-  local item_ids = spring_festival_activity_module:get_page_reward_item_ids(self._page_key, self:get_current_image_id())
   for index = 1, #item_ids do
     local panel = self._reward_items[index]
     if panel == nil then
@@ -183,7 +205,7 @@ function M:refresh_reward_list(layout)
     if panel ~= nil then
       local item_id = item_ids[index]
       panel:set_item_data(item_id, nil)
-      panel:bind_item_info_btn(item_id)
+      panel:bind_item_info_btn(item_id, nil, true)
       panel:set_active(true)
     end
   end

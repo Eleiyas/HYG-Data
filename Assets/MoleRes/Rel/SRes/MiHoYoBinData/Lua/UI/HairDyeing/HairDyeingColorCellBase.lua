@@ -51,6 +51,10 @@ function M:get_selected()
   return self._selected
 end
 
+function M:is_toggle_on()
+  return self._is_toggle and self._tog_item.isOn
+end
+
 function M:is_owned()
   return self._owned
 end

@@ -9,6 +9,7 @@ end
 function M:on_create()
   base.on_create(self)
   self:_add_ui_listener()
+  UIUtil.set_active(self._txt_num, false)
 end
 
 function M:on_enable()

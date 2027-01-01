@@ -9,6 +9,18 @@ function M:on_create()
   self:bind_callback(self._tog_target, pack(self, M._on_toggle))
 end
 
+function M:register_events()
+  base.register_events(self)
+  self:add_evt_listener(EventID.LuaTrackingChange, pack(self, M._on_tracking_change))
+end
+
+function M:_on_tracking_change()
+  if self._source_cfg == nil then
+    return
+  end
+  self:_refresh_target_state()
+end
+
 function M:refresh(source_cfg, item_id)
   self._source_cfg = source_cfg
   self._item_id = item_id or 0

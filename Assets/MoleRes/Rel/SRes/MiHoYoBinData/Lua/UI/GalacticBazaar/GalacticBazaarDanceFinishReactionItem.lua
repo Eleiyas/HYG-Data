@@ -21,6 +21,10 @@ function M:set_data(cfg)
   UIUtil.set_image(self._img, cfg.iconpath, self:get_load_proxy())
   UIUtil.set_text(self._txt_name, cfg.name)
   self:bind_callback(self._btn, function()
+    if ReactionClickThrottle:blocked() then
+      return
+    end
+    ReactionClickThrottle:mark()
     CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.furnish_reaction, "Reaction", {
       id = cfg.id
     })

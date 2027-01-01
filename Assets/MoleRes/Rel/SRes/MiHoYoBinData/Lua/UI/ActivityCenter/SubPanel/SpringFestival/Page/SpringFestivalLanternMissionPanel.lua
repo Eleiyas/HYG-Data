@@ -40,7 +40,12 @@ function M:refresh(data, on_claim_callback)
     end
   end
   if not is_null(self._text_num) then
-    UIUtil.set_text(self._text_num, tostring(data.need_active or 0))
+    local cur_active = riddle_module:get_active_value()
+    local need_active = data.need_active or 0
+    UIUtil.set_text(self._text_num, string.format("%d/%d", math.min(cur_active, need_active), need_active))
+  end
+  if not is_null(self._text_desc) then
+    UIUtil.set_text_by_id(self._text_desc, "LanternRiddle_Riddle_stage" .. tostring(self._stage))
   end
   if self._item_panel == nil then
     return
@@ -52,7 +57,7 @@ function M:refresh(data, on_claim_callback)
   end
   self._item_panel:set_active(true)
   self._item_panel:set_item_data(item_id, item_num)
-  self._item_panel:bind_item_info_btn(item_id)
+  self._item_panel:bind_item_info_btn(item_id, nil, true)
 end
 
 function M:_on_click_claim()

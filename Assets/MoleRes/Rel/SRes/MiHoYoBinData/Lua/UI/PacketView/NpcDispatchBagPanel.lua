@@ -1,31 +1,15 @@
-local M = G.Class("NpcDispatchBagPanel", "UI/PacketView/CommonBagPanel")
-local base = G.CommonBagPanel
+local M = G.Class("NpcDispatchBagPanel", "UI/LitePacketView/LiteCommonBagPanel")
+local base = G.LiteCommonBagPanel
 
 function M:init()
   base.init(self)
-  self.config.prefab_path = "UI/PacketView/CommonBagPanel"
-  self._item_tags = {}
+  self.config.prefab_path = "UI/LitePacketView/LiteCommonBagPanel"
   self._special_interaction_id = 9
-  self._need_refresh_data = true
 end
 
 function M:on_create()
   base.on_create(self)
-  UIUtil.set_text_by_id(self._txt_title, "HUD_Packet")
-end
-
-function M:on_enable()
-  base.on_enable(self)
-  self._need_refresh_data = true
-  if not is_null(self.game_obj) and self.cur_tog_type ~= back_bag_module.bag_main_type.empty then
-    self:refresh_cur_show_data()
-    self:refresh_bag()
-  end
-end
-
-function M:on_disable()
-  base.on_disable(self)
-  self._need_refresh_data = true
+  UIUtil.set_text_by_id(self._txt_title, "NpcSpGameBag_1013_1")
 end
 
 function M:on_destroy()
@@ -36,20 +20,18 @@ function M:register_events()
   base.register_events(self)
 end
 
-function M:init_togs()
-  self.all_togs = {}
-end
-
-function M:set_filter_item_tags(tags)
-  if self:_is_tag_changed(tags) then
-    self:_clear_data()
-    self._need_refresh_data = true
-  end
-  self._item_tags = tags
+function M:set_title_by_text_id(text_id)
+  UIUtil.set_text_by_id(self._txt_title, text_id)
 end
 
 function M:set_special_interaction_id(id)
   self._special_interaction_id = id
+end
+
+function M:_refresh_tab_sidebar_state()
+  if not is_null(self._state_group_tab) then
+    self._state_group_tab:SetState(1)
+  end
 end
 
 function M:get_stack_remain_count(stack)
@@ -83,6 +65,7 @@ function M:get_all_select_item_data()
 end
 
 function M:change_item_data(bag_type, item)
+  base.change_item_data(self, bag_type, item)
   if self._tbl_item_data_guid_and_index[bag_type] then
     local index = self._tbl_item_data_guid_and_index[bag_type][item.StackGuid]
     if index and 0 < index then
@@ -93,79 +76,24 @@ end
 
 function M:_init_item_extra_data(item_data, index)
   base._init_item_extra_data(self, item_data, index)
+  if not is_null(item_data.server_data) then
+    item_data.show_count = self:get_stack_remain_count(item_data.server_data)
+  end
   item_data.is_lock = false
 end
 
-function M:refresh_cur_show_data()
-  if self._item_tags == nil or #self._item_tags == 0 then
-    return
-  end
-  self.cur_tog_type = back_bag_module.bag_main_type.normal
-  local filter_data = {
-    tags = self._item_tags
-  }
-  local back_pack_types = {
-    [1] = back_bag_module.bag_main_type.none
-  }
-  local guids = back_bag_module:get_item_guids(self._bag_show_type, back_pack_types, filter_data)
-  if self._need_refresh_data then
-    self._tbl_all_show_data[self.cur_tog_type] = self._tbl_all_show_data[self.cur_tog_type] or {}
-    self._tbl_item_data_guid_and_index[self.cur_tog_type] = self._tbl_item_data_guid_and_index[self.cur_tog_type] or {}
-    self._tbl_cur_multi_stack = self._tbl_cur_multi_stack or {}
-    table.clear(self._tbl_all_show_data[self.cur_tog_type])
-    table.clear(self._tbl_item_data_guid_and_index[self.cur_tog_type])
-    local index = 0
-    for _, guid in ipairs(guids) do
-      local stack = back_bag_module:get_stack_by_item_guid(guid)
-      if not is_null(stack) then
-        local stack_guid = stack.StackGuid
-        if self._tbl_item_data_guid_and_index[self.cur_tog_type][stack_guid] == nil then
-          local remain_count = self:get_stack_remain_count(stack)
-          if 0 < remain_count then
-            index = index + 1
-            self._tbl_all_show_data[self.cur_tog_type][index] = {guid = stack_guid, show_count = remain_count}
-            self._tbl_item_data_guid_and_index[self.cur_tog_type][stack_guid] = index
-          end
-        end
-      end
-    end
-    self._need_refresh_data = false
-  end
-  self._lst_cur_show_data = self._tbl_all_show_data[self.cur_tog_type] or {}
-end
-
-function M:refresh_data(bag_show_type)
-  base.refresh_data(self, bag_show_type)
-  self:refresh_cur_show_data()
-end
-
-function M:refresh_ui(tog_sort_type)
-  base.refresh_ui(self, tog_sort_type)
-  self:refresh_bag()
-end
-
-function M:_clear_data()
-  if self._tbl_all_show_data[self.cur_tog_type] then
-    table.clear(self._tbl_all_show_data[self.cur_tog_type])
-  end
-  if self._tbl_item_data_guid_and_index[self.cur_tog_type] then
-    table.clear(self._tbl_item_data_guid_and_index[self.cur_tog_type])
-  end
-  if self._tbl_cur_multi_stack then
-    table.clear(self._tbl_cur_multi_stack)
-  end
-end
-
-function M:_is_tag_changed(tags)
-  if not (self._item_tags and tags) or #tags ~= #self._item_tags then
-    return true
-  end
-  for i = 1, #tags do
-    if tags[i] ~= self._item_tags[i] then
-      return true
+function M:get_item_guids(select_index)
+  local guids = base.get_item_guids(self, select_index)
+  local ret_guids = {}
+  for i = 1, #guids do
+    local stack = CsPacketModuleUtil.GetStackByGuid(guids[i])
+    if not is_null(stack) and CsGameplayTagUtilUtil.ConfigHasTag(stack.ConfigId, EntityTagTags.Tags.food_food_variety_kingdish) then
+      Logger.Log(string.format("DispatchBag filter kingdish stack, stack_guid=%s, cfg_id=%s", tostring(guids[i]), tostring(stack.ConfigId)))
+    else
+      table.insert(ret_guids, guids[i])
     end
   end
-  return false
+  return ret_guids
 end
 
 return M

@@ -9,6 +9,14 @@ function M:init()
   self._ui_max_distance = 10000
 end
 
+function M:_get_bubble_hint_item()
+  local cls = base._get_bubble_hint_item(self)
+  if cls ~= nil and not is_null(cls._txt) then
+    cls._txt.richText = true
+  end
+  return cls
+end
+
 function M:_is_entity_ready_for_bubble(guid)
   return true
 end

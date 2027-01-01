@@ -36,12 +36,18 @@ function M:_open_function()
     return
   end
   if self._extra_data == self.function_enum.settings then
+    if not Lua3CUtil.can_enter_function_entrance(FunctionEntranceType.Setting, false) then
+      return
+    end
     UINavigatorIns.visible_phone_page(false)
     UIManagerInstance:open("UI/Setting/SettingPage")
   end
   if self._extra_data == self.function_enum.mails then
+    if not Lua3CUtil.can_enter_function_entrance(FunctionEntranceType.Mail, false) then
+      return
+    end
     UINavigatorIns.visible_phone_page(false)
-    UIManagerInstance:open("UI/Mail/MailPage", nil)
+    mails_module:open_mail_page()
   end
 end
 

@@ -8,8 +8,9 @@ function M:init()
   self.config.prefab_path = "UI/BlueprintHabitat/BlueprintSelectDeletePage"
   self.config.type = EUIType.Dialog
   self._items = {}
+  self._data_list = {}
+  self._list_total = nil
   self._pending_data = nil
-  self._list_count = 0
   self._list_blueprint = nil
   self._txt_content = nil
   self._btn_close_normal = nil
@@ -19,17 +20,20 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:bind_close_btn(self._btn_close_normal)
   
   function self._item_click_cb(data)
     self:_handle_item_click(data)
   end
+  
+  self._on_item_change_cb = pack(self, M._on_item_change)
 end
 
 function M:on_enable()
   base.on_enable(self)
   self:_apply_mode()
-  self:_refresh_list()
+  self:_refresh_list(nil)
 end
 
 function M:register_events()
@@ -44,41 +48,30 @@ function M:_apply_mode()
   self:_refresh_content_text()
 end
 
-function M:_refresh_list()
-  local data_list = self:_get_list_source()
-  self._list_count = data_list ~= nil and #data_list or 0
-  if is_null(self._list_blueprint) then
-    self:_refresh_empty_state()
-    return
-  end
-  for index = 1, self._list_count do
-    local item = self._items[index]
-    if item == nil then
-      local obj = self._list_blueprint:AddItem(0)
-      if not is_null(obj) then
-        item = self:add_panel(custom_item_cls, obj)
-        self._items[index] = item
-      end
-    end
-    if item ~= nil then
-      item:set_active(true)
-      item:refresh(data_list[index], self._item_click_cb)
-    end
-  end
-  for i = self._list_count + 1, #self._items do
-    local item = self._items[i]
-    if item ~= nil then
-      item:set_active(false)
-    end
+function M:_refresh_list(current_total)
+  self._data_list = self:_get_list_source() or {}
+  if not_null(self._list_blueprint) then
+    self._list_total = new_blueprint_module:reload_list_with_empty_fill(self._list_blueprint, self._on_item_change_cb, #self._data_list, current_total)
   end
   self:_refresh_empty_state()
+end
+
+function M:_on_item_change(trans, index)
+  local instance_id = trans:GetInstanceID()
+  local item = self._items[instance_id]
+  if item == nil then
+    item = self:add_panel(custom_item_cls, trans)
+    self._items[instance_id] = item
+  end
+  item:refresh(self._data_list[index + 1], self._item_click_cb)
 end
 
 function M:_refresh_empty_state()
   if is_null(self._ui_state_group_empty) then
     return
   end
-  self._ui_state_group_empty:SetState(self._list_count > 0 and empty_state.has_data or empty_state.no_data)
+  local has_list = not_null(self._list_blueprint) or #self._data_list > 0
+  self._ui_state_group_empty:SetState(has_list and empty_state.has_data or empty_state.no_data)
 end
 
 function M:_handle_item_click(data)
@@ -122,7 +115,7 @@ end
 
 function M:_on_data_changed(arg)
   self:_refresh_content_text()
-  self:_refresh_list()
+  self:_refresh_list(self._list_total)
 end
 
 function M:_get_list_source()

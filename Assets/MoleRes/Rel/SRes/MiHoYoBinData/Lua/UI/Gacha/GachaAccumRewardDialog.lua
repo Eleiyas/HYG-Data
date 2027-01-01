@@ -111,10 +111,6 @@ function M:_refresh_list(is_refresh_scroll)
     self._scroller_inited = true
     self._scroller:Init(pack(self, M._refresh_item), count)
   end
-  if is_refresh_scroll then
-    local first_can_claim_reward_index = self:_calc_first_can_claim_reward_index()
-    self._scroller:MoveTo(0 < first_can_claim_reward_index and first_can_claim_reward_index - 1 or 0)
-  end
 end
 
 function M:_calc_first_can_claim_reward_index()

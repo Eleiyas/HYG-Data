@@ -40,9 +40,8 @@ function M:get_cd(holder)
 end
 
 function M:destroy()
-  for i = #self._cd_elements, 1, -1 do
-    self._cd_elements[i] = nil
-  end
+  table.clear(self._cd_elements)
+  table.clear(self._delay_remove_elements)
 end
 
 return M

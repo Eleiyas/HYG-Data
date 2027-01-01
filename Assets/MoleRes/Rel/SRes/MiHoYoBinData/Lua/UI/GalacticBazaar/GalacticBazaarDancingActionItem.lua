@@ -47,7 +47,6 @@ function M:set_data(cfg, callback)
     self._action_state:SetState(self._cfg.uistate)
   end
   self._callback = callback
-  UIUtil.set_image(self._img, cfg.iconpath, self:get_load_proxy())
   self:bind_callback(self._btn, function()
     if self._callback then
       self._callback(self._cfg.id)

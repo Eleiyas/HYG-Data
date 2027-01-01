@@ -7,4 +7,12 @@ function M:init()
   self.config.type = EUIType.Page
 end
 
+function M:on_enable()
+  base.on_enable(self)
+  if self._extra_data ~= nil and self._extra_data.onShow ~= nil then
+    self._extra_data:onShow()
+    self._extra_data.onShow = nil
+  end
+end
+
 return M

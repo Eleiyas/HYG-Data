@@ -332,7 +332,7 @@ function M:_show_activity_end_dialog()
   self._activity_end_dialog_shown = true
   local popup = UIUtil.get_confirm_popup()
   popup:set_style(ConfirmPopupStyle.ForcedPopup)
-  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, nil)
+  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, UIUtil.get_text_by_id("Activity_EndDialog_Title"))
   popup:set_callbacks(function()
     self:_do_close_and_notify()
   end)

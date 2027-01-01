@@ -25,7 +25,16 @@ function family_comment_module:open_confirm_dialog(data)
 end
 
 function family_comment_module:open_delete_confirm_dialog(data)
-  UIManagerInstance:open("UI/FamilyComment/FamilyCommentDeleteConfirmDialog", data)
+  data = data or {}
+  local guid_list = data.guid_list or {}
+  local tag_list = data.tag_list or {}
+  local on_confirm = data.on_confirm
+  local on_cancel = data.on_cancel
+  return common_ui_module:show_confirm_popup(UIUtil.get_text_by_id("Liuyanban_Delete_Summary", TextMapFormatUtil.FormatInteger(#guid_list), TextMapFormatUtil.FormatInteger(#tag_list)), UIUtil.get_text_by_id("Common_Action_Confirm_OK"), UIUtil.get_text_by_id("Common_Action_Cancel"), UIUtil.get_text_by_id("FamilyCommentDeleteConfirmDialog_txt_title_1"), function()
+    if on_confirm then
+      on_confirm(guid_list, tag_list)
+    end
+  end, on_cancel, on_cancel, ConfirmPopupStyle.Normal)
 end
 
 return family_comment_module

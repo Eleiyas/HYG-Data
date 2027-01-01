@@ -71,12 +71,27 @@ function M:_refresh_coin_panel()
     return
   end
   self._coin_panel:set_coin_data({
-    coin_types = {
-      back_bag_module.coin_type.npc_cloth_ticket
+    coin_items = {
+      {
+        coin_id = back_bag_module.coin_type.npc_cloth_ticket,
+        show_add = true
+      }
     },
     is_auto_update = true,
-    coin_anim_time = 0.5
+    coin_anim_time = 0.5,
+    on_add_click = pack(self, M._on_coin_add_click)
   })
+end
+
+function M:_on_coin_add_click(coin_id, num)
+  if coin_id <= 0 then
+    return
+  end
+  local const_coin_id = back_bag_module.coin_type.gold
+  if not common_ui_module:get_coin_exchange_cfg(coin_id, const_coin_id) then
+    return
+  end
+  common_ui_module:show_coin_exchange_dialog(coin_id, const_coin_id, "NpcCloth_CoinExchange_Content", "NpcCloth_ExchangeCoin_NotEnough")
 end
 
 function M:_request_shop_data_once()
@@ -269,6 +284,9 @@ function M:_refresh_visible_tracking_items()
 end
 
 function M:_on_click_buy(goods)
+  if shop_module:try_block_glenn_shop_with_tip() then
+    return
+  end
   local goods_id = goods.GUID or 0
   if goods_id <= 0 then
     Logger.LogWarning("[NpcClothGelianShopPanel] missing goods ConfIndex, itemId = " .. tostring(goods.ItemID))
@@ -285,12 +303,12 @@ function M:_on_click_buy(goods)
     coin_id = back_bag_module.coin_type.npc_cloth_ticket,
     unit_price = goods.Price,
     max_num = max_num,
-    available_balance_func = function()
-      return npc_cloth_module.get_available_buy_balance()
-    end,
     title_text = UIUtil.get_text_by_id("NpcCloth_txt_Popup_BuyCloth_Title"),
     coin_not_enough_text = npc_cloth_module.get_coin_not_enough_text(true),
     buy_callback = function(num)
+      if shop_module:try_block_glenn_shop_with_tip() then
+        return false
+      end
       return self:_buy_goods(goods_id, num, dialog_guid)
     end
   })
@@ -319,43 +337,8 @@ function M:_buy_goods(goods_guid, num, dialog_guid)
     UIUtil.show_tips_by_text_id("NpcCloth_BuyGood_NotEnough")
     return false
   end
-  local fragment_cost = npc_cloth_module.get_fragment_deduct_cost(buy_data.total_price)
-  if 0 < fragment_cost then
-    local pending_data = {
-      goods_guid = buy_data.goods_guid,
-      num = buy_data.num,
-      fragment_cost = fragment_cost
-    }
-    npc_cloth_module.show_coin_deduct_confirm(fragment_cost, function()
-      self:_confirm_coin_deduct_buy(pending_data, dialog_guid)
-    end)
-    return false
-  end
   self:_send_buy_request(buy_data)
   return true
-end
-
-function M:_confirm_coin_deduct_buy(pending_data, dialog_guid)
-  local buy_data = self:_build_buy_data(pending_data.goods_guid, pending_data.num)
-  if buy_data == nil then
-    return
-  end
-  if buy_data.total_price > npc_cloth_module.get_available_buy_balance() then
-    UIUtil.show_tips_by_text_id("NpcCloth_BuyGood_NotEnough")
-    return
-  end
-  local fragment_cost = npc_cloth_module.get_fragment_deduct_cost(buy_data.total_price)
-  if 0 < fragment_cost and fragment_cost ~= pending_data.fragment_cost then
-    pending_data.fragment_cost = fragment_cost
-    npc_cloth_module.show_coin_deduct_confirm(fragment_cost, function()
-      self:_confirm_coin_deduct_buy(pending_data, dialog_guid)
-    end)
-    return
-  end
-  self:_send_buy_request(buy_data)
-  if dialog_guid then
-    UIManagerInstance:close(dialog_guid)
-  end
 end
 
 function M:_send_buy_request(buy_data)

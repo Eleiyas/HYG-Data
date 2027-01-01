@@ -75,6 +75,10 @@ function M:_set_actions()
       action:set_data(cfg)
       local btn = action:get_btn()
       self:bind_callback(btn, function()
+        if ReactionClickThrottle:blocked() then
+          return
+        end
+        ReactionClickThrottle:mark()
         CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.furnish_reaction, "Reaction", {
           id = cfg.id
         })

@@ -13,6 +13,7 @@ local function _has_candidate(words)
 end
 
 local CN_ONLY_GAME_ID = 2
+local SUBJECT_TAKEN_HOLD_SECONDS = 3
 
 local function _is_game_listed(game_id)
   return game_id ~= CN_ONLY_GAME_ID or CsGameManagerUtil.gameConfig:IsCN()
@@ -46,6 +47,7 @@ function M:on_create()
 end
 
 function M:on_destroy()
+  self:_stop_close_candidate_timer()
   self:_remove_guess_word_listener()
   base.on_destroy(self)
 end
@@ -114,6 +116,30 @@ function M:_on_selected_show(word)
   end
   self._taken_word = word
   self:refresh()
+  self:_start_close_candidate_timer()
+end
+
+function M:_start_close_candidate_timer()
+  self:_stop_close_candidate_timer()
+  local token = self._candidate_token
+  self._close_candidate_timer_id = CsTimerManagerUtil.Invoke(SUBJECT_TAKEN_HOLD_SECONDS, function()
+    self._close_candidate_timer_id = nil
+    if self._candidate_token ~= token then
+      return
+    end
+    self._candidate_words = nil
+    self._candidate_token = nil
+    self._selected_word = nil
+    self._taken_word = nil
+    self:refresh()
+  end, TimerTickPhase.UpdateCoroutine, CsTimerManagerUtil.SCENE_INDEPENDENT)
+end
+
+function M:_stop_close_candidate_timer()
+  if self._close_candidate_timer_id ~= nil then
+    CsTimerManagerUtil.StopTimer(self._close_candidate_timer_id)
+    self._close_candidate_timer_id = nil
+  end
 end
 
 function M:_pull_guess_word_data()
@@ -127,6 +153,7 @@ function M:_pull_guess_word_data()
 end
 
 function M:_clear_llm_cache()
+  self:_stop_close_candidate_timer()
   self._candidate_words = nil
   self._candidate_token = nil
   self._selected_word = nil
@@ -147,6 +174,7 @@ function M:refresh()
   self._game_data = game_data
   self:_refresh_game_list(game_data)
   self:_refresh_candidate()
+  self:_refresh_title()
   self:_refresh_desc()
   self:_refresh_dialog()
 end
@@ -273,6 +301,20 @@ function M:_get_desc()
   return self:_get_rule_text()
 end
 
+function M:_refresh_title()
+  if not self._txt_titlte then
+    return
+  end
+  local game_data = self._game_data
+  local title = game_data and game_data.rule_title
+  local has_title = string.is_valid(title)
+  UIUtil.set_active(self._txt_titlte, has_title)
+  if not has_title then
+    return
+  end
+  UIUtil.set_text(self._txt_titlte, title)
+end
+
 function M:_refresh_desc()
   if not self._txt_text_dynamic then
     return
@@ -293,10 +335,10 @@ function M:_refresh_dialog()
   local has_candidate = _has_candidate(self._candidate_words)
   local desc = self:_get_desc()
   local has_desc = desc ~= nil and desc ~= ""
-  local source = tostring(self._game_id) .. "|" .. tostring(self._candidate_token) .. "|" .. tostring(self:_has_llm_desc())
+  local source = self._game_id
   if source ~= self._fold_source then
     self._fold_source = source
-    self._folded = self:_get_default_folded()
+    self._folded = true
   end
   if self._trans_dialog_root then
     UIUtil.set_active(self._trans_dialog_root, has_candidate or has_desc)
@@ -321,11 +363,6 @@ function M:_set_panel_state(state)
   if self._state_group_doing then
     self._state_group_doing:SetState(state)
   end
-end
-
-function M:_get_default_folded()
-  local has_llm_content = _has_candidate(self._candidate_words) or self:_has_llm_desc()
-  return not has_llm_content
 end
 
 function M:_on_btn_fold_click()

@@ -185,6 +185,10 @@ function M:_sync_track_toggle()
 end
 
 function M:_on_tog_img_switch_click(is_on)
+  if theme_season_module:try_block_theme_season_with_tip() then
+    self:_sync_track_toggle()
+    return
+  end
   local group_id = theme_season_module:get_daily_group_id()
   if group_id <= 0 then
     return
@@ -202,6 +206,9 @@ function M:_on_tog_img_switch_click(is_on)
 end
 
 function M:request_claim_reward(tracker_id)
+  if theme_season_module:try_block_theme_season_with_tip() then
+    return
+  end
   if tracker_id == nil or tracker_id <= 0 then
     return
   end

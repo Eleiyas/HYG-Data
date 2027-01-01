@@ -56,12 +56,10 @@ function M:refresh_quick_farming_icon()
   if farming_mode_switch and farming_mode_switch.set_switch_state then
     if self._in_roller_brush_tps then
       farming_mode_switch:set_switch_state(2)
+    elseif GameplayUtilities_Avatar.IsPlayerInTpsFarmMode() then
+      farming_mode_switch:set_switch_state(2)
     elseif CsQuickFarmingModuleUtil.CanPlayerHoldingToolEnterQuickFarmingMode() then
-      if not GameplayUtilities_Avatar.IsPlayerInTpsFarmMode() then
-        farming_mode_switch:set_switch_state(1)
-      else
-        farming_mode_switch:set_switch_state(2)
-      end
+      farming_mode_switch:set_switch_state(1)
     else
       farming_mode_switch:set_switch_state(0)
     end

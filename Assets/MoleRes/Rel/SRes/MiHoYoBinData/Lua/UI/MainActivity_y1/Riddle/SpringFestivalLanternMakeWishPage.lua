@@ -39,6 +39,8 @@ function M:on_enable()
   base.on_enable(self)
   self._activity_end_dialog_shown = false
   self._is_publishing = false
+  self._random_wish_id = 0
+  self._random_wish_content = nil
   self:_refresh_wish_state()
   self:_refresh_player_name()
 end
@@ -58,7 +60,7 @@ function M:_show_activity_end_dialog()
   self._activity_end_dialog_shown = true
   local popup = UIUtil.get_confirm_popup()
   popup:set_style(ConfirmPopupStyle.ForcedPopup)
-  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, nil)
+  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, UIUtil.get_text_by_id("Activity_EndDialog_Title"))
   popup:set_callbacks(function()
     self:_on_click_close()
   end)
@@ -204,6 +206,8 @@ function M:_on_click_random_wish()
   end
   self._inputfield.text = content
   self:_record_recent_random_wish_id(random_id)
+  self._random_wish_id = random_id
+  self._random_wish_content = content
 end
 
 function M:_is_recent_random_wish_id(id)
@@ -248,7 +252,11 @@ function M:_on_click_confirm()
     uid = math.tointeger(raw_uid) or 0
   end
   self._is_publishing = true
-  CsSpringFestivalLanternWishModuleUtil.RequestPublishWish(uid, wish_text, is_anonymous)
+  local fallback_id = 0
+  if self._random_wish_content ~= nil and wish_text == self._random_wish_content then
+    fallback_id = self._random_wish_id
+  end
+  CsSpringFestivalLanternWishModuleUtil.RequestPublishWish(uid, wish_text, is_anonymous, fallback_id)
 end
 
 function M:_on_publish_wish_rsp(retcode)

@@ -104,8 +104,8 @@ function M:_format_timestamp(timestamp)
   if timestamp == nil or timestamp == 0 then
     return ""
   end
-  local year, month, day = LuaTimeUtil.get_date_time_from_timestamp(timestamp)
-  return string.format("%d/%02d/%02d", year, month, day)
+  local date_time = TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime()
+  return TextMapFormatUtil.FormatDateYMD(date_time)
 end
 
 function M:_format_log_detail(log_data)

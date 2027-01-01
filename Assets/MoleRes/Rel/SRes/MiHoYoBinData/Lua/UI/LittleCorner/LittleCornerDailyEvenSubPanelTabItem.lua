@@ -9,6 +9,7 @@ function M:init()
   self._txt_unselect = nil
   self._txt_select = nil
   self._animator = nil
+  self._img_icon = nil
 end
 
 function M:on_create()
@@ -38,6 +39,15 @@ function M:set_tab_on(is_on)
   end
 end
 
+function M:refresh_name()
+  if is_null(self._tab_cfg) then
+    return
+  end
+  local tab_name = self._tab_cfg.name
+  UIUtil.set_text(self._txt_select, tab_name)
+  UIUtil.set_text(self._txt_unselect, tab_name)
+end
+
 function M:_on_toggle_changed(is_on)
   if is_on and self._panel then
     self._panel:on_tab_selected(self._tab_cfg)
@@ -48,9 +58,10 @@ function M:_refresh_ui()
   if is_null(self._tab_cfg) then
     return
   end
-  local tab_name = self._tab_cfg.name
-  UIUtil.set_text(self._txt_select, tab_name)
-  UIUtil.set_text(self._txt_unselect, tab_name)
+  self:refresh_name()
+  if not_null(self._img_icon) and string.is_valid(self._tab_cfg.icon) then
+    UIUtil.set_image(self._img_icon, self._tab_cfg.icon, self:get_load_proxy())
+  end
 end
 
 function M:force_refresh()

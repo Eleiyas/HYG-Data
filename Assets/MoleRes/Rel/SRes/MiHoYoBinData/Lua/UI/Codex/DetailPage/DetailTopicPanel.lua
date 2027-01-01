@@ -113,7 +113,9 @@ function M:_medal_data_extractor(item_data)
     cfg = task_rank_cfg,
     data_id = self.data.IdCfg.id,
     medal_data = medal_data,
-    on_reward_taken = codex_module.pack_with_params(self, M._on_reward_taken, medal_data),
+    on_reward_taken = function()
+      self:_on_reward_taken(medal_data)
+    end,
     state = self:_get_medal_state(index),
     texts = {
       title = task_rank_cfg.name

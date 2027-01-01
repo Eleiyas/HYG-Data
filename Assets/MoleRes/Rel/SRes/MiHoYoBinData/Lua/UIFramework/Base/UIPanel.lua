@@ -35,7 +35,7 @@ end
 
 function M:init_state_machine(enable)
   self._state_machine = G.New("UIFramework/Base/UIStateMachine")
-  self._state_machine:init(self.__cname, self.guid, pack(self, self.on_state_enter), pack(self, self.on_state_ready), UIManagerInstance:need_in_input_action_stack(self.config))
+  self._state_machine:init(self.__cname, self.guid, pack(self, self.on_state_enter), pack(self, self.on_state_ready))
   self._state_machine:set_state_machine_enable(enable)
   self._state_machine:on_state_ready(EUIState.Prepare)
 end
@@ -87,6 +87,9 @@ function M:on_prepare()
   end, nil, false)
 end
 
+function M:on_prepare_failed(path)
+end
+
 function M:_init_mono_async_panel_loader()
   if not_null(self._panel_async_loader) then
     return
@@ -119,6 +122,9 @@ function M:load_prefab_async(path, callback, parent, active)
   end
   prefab_load_proxy:LoadPrefabAsync(path, function(go)
     if is_null(go) then
+      if self._prepare_loading_count > 0 then
+        self:on_prepare_failed(path)
+      end
       Logger.LogError("load prefab is null," .. path)
       return
     end
@@ -314,8 +320,13 @@ function M:on_disable()
   base.on_disable(self)
   for _, panel in pairs(self.container) do
     if panel._state_machine and panel._state_machine._state_machine_enable then
-      if not panel._state_machine._target_state and panel._state_machine._cur_state == EUIState.Show or panel._state_machine._target_state == EUIState.Show then
-        panel:change_state(EUIState.Hide, true)
+      local sm = panel._state_machine
+      if not sm._target_state and sm._cur_state == EUIState.Show or sm._target_state == EUIState.Show then
+        if sm._cur_state == EUIState.Show then
+          panel:change_state(EUIState.Hide, true)
+        else
+          panel:change_state(sm._cur_state, true)
+        end
         panel._holder_cascade_show_state = EUIState.Hide
       end
     elseif panel.is_active then
@@ -343,6 +354,24 @@ function M:on_close()
   end
 end
 
+function M:_get_running_state_machine()
+  local panel = self
+  local depth = 0
+  while panel do
+    depth = depth + 1
+    if 32 < depth then
+      Logger.LogError("[UIPanel] _get_running_state_machine holder chain exceeds 32, cname = " .. tostring(self.__cname))
+      return nil
+    end
+    local state_machine = panel._state_machine
+    if state_machine and state_machine._state_machine_enable then
+      return state_machine
+    end
+    panel = panel.holder
+  end
+  return nil
+end
+
 function M:on_destroy()
   base.on_destroy(self)
   local panels = {}
@@ -350,9 +379,13 @@ function M:on_destroy()
   for _, panel in pairs(panels) do
     if panel._state_machine and panel._state_machine._state_machine_enable then
       self:remove_panel_async(panel)
-      self._state_machine:bind_pre_state(panel._state_machine._guid, EUIState.Release)
+      local waiter = self:_get_running_state_machine()
+      if waiter then
+        waiter:bind_pre_state(panel._state_machine._guid, EUIState.Release)
+      end
     else
       panel:on_destroy()
+      panel:_inner_destroy()
     end
   end
   table.clear(self._need_update_panels)
@@ -385,21 +418,35 @@ function M:set_active(active, ignore_anim)
   if ignore_anim then
     if active then
       self:_inner_set_active(true)
-      self:on_enable()
+      local enable_err = self:_safe_on_enable()
       self:enter_anim_call_back()
+      self:_report_on_enable_error(enable_err)
     else
       self:exit_anim_call_back()
     end
   elseif active then
     self:_inner_set_active(true)
-    self:on_enable()
-    if Config.ui_unlock_input_before_anim and self._state_machine then
-      self._state_machine:release_input_lock_early(EUIState.Show)
-    end
+    local enable_err = self:_safe_on_enable()
     self:play_enter_anim()
+    self:_report_on_enable_error(enable_err)
   else
     self:play_exit_anim()
   end
+end
+
+function M:_safe_on_enable()
+  local ok, err = xpcall(self.on_enable, debug.traceback, self)
+  if ok then
+    return nil
+  end
+  return tostring(err)
+end
+
+function M:_report_on_enable_error(err)
+  if err == nil then
+    return
+  end
+  Logger.LogError("[UIPanel]" .. tostring(self.__cname) .. " on_enable 报错，已跳过其剩余逻辑并继续完成 Show 流转：" .. err)
 end
 
 function M:play_enter_anim()
@@ -415,9 +462,6 @@ function M:play_enter_anim()
 end
 
 function M:play_exit_anim()
-  if Config.ui_unlock_input_before_anim and self._state_machine and not UIManagerInstance:is_window_waiting_for_hide(self.guid) then
-    self._state_machine:release_input_lock_early(EUIState.Hide)
-  end
   if self._has_binder then
     self._is_play_anim = true
     self.binder:PlayExitAnim(function()

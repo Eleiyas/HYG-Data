@@ -3,16 +3,11 @@ local base = G.UIPanel
 
 function M:init()
   base.init(self)
-  self._node_items = nil
   self._group_data = nil
-  self._node_item_height = 0
-  self._height = 0
-  self._node_list_height = 0
 end
 
 function M:on_create()
   base.on_create(self)
-  self._height = self.rect_trans.rect.height
 end
 
 function M:on_enable()
@@ -23,56 +18,25 @@ function M:on_disable()
   base.on_disable(self)
 end
 
-function M:refresh(data)
+function M:refresh(data, scroller, node_index)
   local is_hide = is_null(data)
   self:set_active(not is_hide)
   if is_hide then
     return
   end
   self._group_data = data
-  self:_refresh_node_items()
-  self.rect_trans:SetSizeDeltaY(self._node_list_height + 6)
+end
+
+function M:refresh_select_ui(group_id)
+  return false
+end
+
+function M:is_select(group_id)
+  return false
 end
 
 function M:get_trans()
   return self.trans
-end
-
-function M:_refresh_node_items()
-  if self._group_data == nil then
-    return
-  end
-  if self._node_items == nil then
-    self._node_items = {}
-  end
-  local node_data_num = #self._group_data.nodes
-  local max_num = math.max(#self._node_items, node_data_num)
-  for i = 1, max_num do
-    local cls = self._node_items[i]
-    local node_data = self._group_data.nodes[i]
-    if cls == nil then
-      cls = self:_init_node_item()
-      self._node_items[i] = cls
-    end
-    cls:refresh(node_data, node_data_num - i)
-    cls:refresh_pos(node_data_num - i)
-  end
-  self._node_list_height = self._node_item_height * node_data_num
-end
-
-function M:_init_node_item()
-  local trans, cls
-  if self._group_data.group_type == memo_module.grouping_type.top then
-    trans = self._trans_node_parent:AddChildFromPrefab(self._trans_memo_top_node_item)
-    cls = self:add_panel(memo_module.top_node_item_cls_name, trans)
-  elseif self._group_data.group_type == memo_module.grouping_type.bottom then
-    trans = self._trans_node_parent:AddChildFromPrefab(self._trans_memo_node_item)
-    cls = self:add_panel(memo_module.node_item_cls_name, trans)
-  end
-  if self._node_item_height <= 0 then
-    self._node_item_height = trans.rect.height
-  end
-  return cls
 end
 
 return M

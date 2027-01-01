@@ -53,8 +53,10 @@ end
 
 function M:on_disable()
   base.on_disable(self)
-  ModelPreviewManagerIns:hide()
-  ModelPreviewManagerIns:set_use_separate_scale(true)
+  if self._model_preview_token ~= nil then
+    ModelPreviewManagerIns:hide(self._model_preview_token)
+    self._model_preview_token = nil
+  end
   self._enter_type = nil
   self._from_search_navigation = false
   self._navigation_item_ids = nil
@@ -361,12 +363,15 @@ function M:_refresh_model_and_background()
   if self._is_unlocked then
     if codex_module:is_package_sub_type(self.item_data.SubType) then
       ModelPreviewManagerIns:hide()
+      self._model_preview_token = nil
       UIUtil.set_active(self._trans_icon_lock, false)
     else
       UIUtil.set_active(self._trans_icon_lock, false)
-      ModelPreviewManagerIns:set_use_separate_scale(false)
       local color_variant_id = codex_module:get_creature_preview_color_variant_id(self.item_data)
-      ModelPreviewManagerIns:show_item_by_id(self._trans_model, self.item_data.IdCfg.id, nil, nil, nil, color_variant_id)
+      self._model_preview_token = ModelPreviewManagerIns:show_item_by_id(self._trans_model, self.item_data.IdCfg.id, nil, {
+        color_variant_id = color_variant_id,
+        view_name = self.__cname
+      })
     end
   else
     if codex_module:is_package_sub_type(self.item_data.SubType) then
@@ -384,6 +389,7 @@ function M:_refresh_model_and_background()
       UIUtil.set_active(self._trans_icon_lock, true)
     end
     ModelPreviewManagerIns:hide()
+    self._model_preview_token = nil
   end
 end
 

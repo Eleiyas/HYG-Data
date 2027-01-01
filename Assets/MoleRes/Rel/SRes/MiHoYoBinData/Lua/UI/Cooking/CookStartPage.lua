@@ -25,6 +25,11 @@ function M:on_disable()
   base.on_disable(self)
 end
 
+function M:on_level_destroy()
+  base.on_level_destroy(self)
+  self:close_self()
+end
+
 function M:on_close()
   base.on_close(self)
 end

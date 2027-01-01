@@ -30,12 +30,10 @@ function M:refresh(item_data)
       unlocked_count = unlocked_count + 1
     end
     local entry = self:_get_or_create(i)
-    entry.item_panel:set_item_data(cid, 0)
-    if entry.lock_group then
-      entry.lock_group:SetState(is_unlocked and 1 or 0)
-    end
-    entry.config_id = cid
     entry.go:SetActive(true)
+    entry.item_panel:set_item_data(cid, 0)
+    entry.item_panel:set_lock_state(is_unlocked)
+    entry.config_id = cid
   end
   for i = total + 1, #self._items do
     self._items[i].go:SetActive(false)
@@ -55,11 +53,9 @@ function M:_get_or_create(index)
   end
   local go = UIUtil.load_prefab_set_parent(self._trans_item.gameObject, self._trans_item_group_list)
   local item_panel = self:add_panel(item_module.item_v2_panel_cls_name, go.transform)
-  local node_trans = UIUtil.find_trans(go.transform, "scale/node")
   local entry = {
     go = go,
     item_panel = item_panel,
-    lock_group = node_trans and UIUtil.find_ui_state_group(node_trans, "ui_state_group_lock") or nil,
     config_id = 0
   }
   local btn = item_panel:get_btn()
@@ -76,53 +72,10 @@ function M:_on_item_click(entry)
   if not entry or entry.config_id == 0 then
     return
   end
-  local cid = entry.config_id
-  local data = codex_module:get_data_by_id(cid)
-  if not_null(data) and not data.IsUnlocked then
-    self:_show_confirm_jump(cid, data)
-  else
-    UIManagerInstance:open("UI/Codex/CodexItemInfoDialog", {cfg_id = cid, num = 0})
-  end
-end
-
-function M:_need_show_name_in_confirm(codex_data)
-  if is_null(codex_data) then
-    return false
-  end
-  if codex_data.IsUnlocked then
-    return true
-  end
-  if codex_module:is_furniture_type(codex_data.Type) or codex_data.Type == CodexDataType.Cloth then
-    return true
-  end
-  return false
-end
-
-function M:_show_confirm_jump(cid, codex_data)
-  local popup = UIUtil.get_confirm_popup()
-  local text = UIUtil.get_text_by_id("Codex_Tips_Unlock_Jump")
-  local name_text = codex_module.default_lock_info
-  if self:_need_show_name_in_confirm(codex_data) then
-    name_text = codex_data.IdCfg.name
-  end
-  text = string.format(text, name_text)
-  popup:set_texts(text, UIUtil.get_text_by_id("Codex_Confirm"), UIUtil.get_text_by_id("Codex_Cancel"), nil)
-  popup:set_callbacks(function()
-    local strategy = codex_module:get_type_view_strategy(self._holder_item_data.Type)
-    local class_path = strategy:get_detail_page_class()
-    local window = UIManagerInstance:get_window_by_class(class_path)
-    local d = {
-      item_id = cid,
-      enter_type = codex_module.codex_page_enter_type.item_detail_dialog
-    }
-    if window then
-      window:set_extra_data(d)
-      window:refresh()
-    else
-      UIManagerInstance:open(class_path, d)
-    end
-  end)
-  popup:show()
+  UIManagerInstance:open("UI/Codex/CodexItemInfoDialog", {
+    cfg_id = entry.config_id,
+    num = 0
+  })
 end
 
 function M:_get_sorted_ids(ids, data_type)

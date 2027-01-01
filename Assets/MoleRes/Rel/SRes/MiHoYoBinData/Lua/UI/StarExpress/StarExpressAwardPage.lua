@@ -10,6 +10,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self._level_award_items = {}
   if self._obj_lv_award_common_item ~= nil then
     UIUtil.set_active(self._obj_lv_award_common_item.transform, false)
@@ -47,11 +48,14 @@ function M:_refresh_ui()
   if self._txt_lv_name ~= nil then
     UIUtil.set_text_by_id(self._txt_lv_name, rider_cfg ~= nil and rider_cfg.titlename or "")
   end
+  local next_required = star_express_module:get_rider_level_required_orders(rider_level + 1)
+  if not is_null(self._ui_state_max_level) then
+    self._ui_state_max_level:SetState(next_required == nil and 1 or 0)
+  end
   if self._txt_next_level_num ~= nil then
     local cur_count = history.total_count or 0
-    local next_required = star_express_module:get_rider_level_required_orders(rider_level + 1)
     local remain = 0
-    if next_required ~= nil and cur_count <= next_required then
+    if next_required ~= nil and next_required >= cur_count then
       remain = next_required - cur_count
     end
     UIUtil.set_text_by_id(self._txt_next_level_num, "StarExpress_RiderLevel_OrderToGo2", remain)

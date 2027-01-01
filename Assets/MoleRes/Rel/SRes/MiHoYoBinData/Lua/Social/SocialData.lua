@@ -40,7 +40,7 @@ social_module.FriendRequestOp = {
   Accept = "FRIEND_REQUEST_OP_ACCEPT",
   Refuse = "FRIEND_REQUEST_OP_REFUSE"
 }
-social_module.friend_num_upper_limmt = 50
+social_module.friend_num_upper_limmt = 75
 social_module.passerby_friend_num_upper_limmt = 60
 social_module.FriendChangeType = {
   FriendChangeAdd = 0,
@@ -64,9 +64,13 @@ social_module._viewed_stall_snapshot_tbl = {}
 function social_module:_init_data()
   self._friend_info_tbl = {}
   self._friend_request_tbl = {}
+  self._friend_info_update = false
+  self:_clear_transient_data()
+end
+
+function social_module:_clear_transient_data()
   self._find_player_info = nil
   self._recommend_friend_tbl = {}
-  self._friend_info_update = false
   self._viewed_stall_snapshot_tbl = {}
   self.player_titles = {}
   self.pre_title = ""
@@ -451,7 +455,7 @@ end
 function social_module:get_all_passerby_request(ret_requests)
   ret_requests = ret_requests or {}
   for _, request in pairs(self._tbl_passerby_request) do
-    if request.source_type ~= PasserByRequestChangeType.Scan then
+    if request.source_type ~= AddPasserBySourceType.Scan then
       table.insert(ret_requests, request)
     end
   end

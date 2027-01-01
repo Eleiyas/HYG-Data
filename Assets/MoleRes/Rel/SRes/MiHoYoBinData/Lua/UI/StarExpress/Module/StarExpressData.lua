@@ -148,7 +148,7 @@ function star_express_module:get_order_earn_money(order_data)
     is_timeout = duration_end < TimeUtil.ServerUtcTimeSeconds
   end
   if is_timeout then
-    extra_fee = math.floor(extra_fee * star_express_module:get_out_time_percent())
+    extra_fee = math.ceil(extra_fee * star_express_module:get_out_time_percent())
   end
   return (order_data.Reward or 0) + extra_fee
 end

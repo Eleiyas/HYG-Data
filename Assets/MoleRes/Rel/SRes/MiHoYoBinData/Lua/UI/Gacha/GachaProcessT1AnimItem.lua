@@ -42,6 +42,9 @@ function M:play_burst()
   end
   self._is_burst = true
   self:set_add_num(self._add_num)
+  self._animator:ResetTrigger("highlight")
+  self._animator:ResetTrigger("normal")
+  self._animator:ResetTrigger("in")
   if not is_null(self._animator) and self._trigger then
     self._animator:SetTrigger(self._trigger)
   end
@@ -72,6 +75,7 @@ function M:_on_btn_burst_enter()
   if self._is_burst or is_null(self._animator) then
     return
   end
+  self._animator:ResetTrigger("normal")
   self._animator:SetTrigger("highlight")
 end
 
@@ -79,6 +83,7 @@ function M:_on_btn_burst_exit()
   if self._is_burst or is_null(self._animator) then
     return
   end
+  self._animator:ResetTrigger("highlight")
   self._animator:SetTrigger("normal")
 end
 

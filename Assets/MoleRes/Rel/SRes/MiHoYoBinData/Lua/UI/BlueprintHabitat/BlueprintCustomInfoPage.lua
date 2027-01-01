@@ -8,8 +8,6 @@ function M:init()
   self._btn_share = nil
   self._btn_upload_corner = nil
   self._btn_upload_corner_again = nil
-  self._txt_like_num = nil
-  self._txt_paste_num = nil
 end
 
 function M:on_enable()
@@ -104,15 +102,6 @@ function M:_bind_extra_callbacks()
   end
 end
 
-function M:_refresh_social_counts(data)
-  if not_null(self._txt_like_num) then
-    UIUtil.set_text(self._txt_like_num, TextMapFormatUtil.FormatAbbreviation(data.LikeCount or 0))
-  end
-  if not_null(self._txt_paste_num) then
-    UIUtil.set_text(self._txt_paste_num, TextMapFormatUtil.FormatAbbreviation(data.CopyCount or 0))
-  end
-end
-
 function M:_on_btn_more_click()
   local pos = CsUIUtil.CalculateCanvasLocalPosition(self._btn_more.transform, UIManagerInstance.canvas_rect, 0.5, 1)
   local menus = {
@@ -141,14 +130,7 @@ function M:_on_menu_rename()
   if data == nil then
     return
   end
-  local edit_data = {
-    title = UIUtil.get_text_by_id("Blueprint_UI_014"),
-    confirm_callback = pack(self, M._confirm_rename),
-    confirm_btn_text = UIUtil.get_text_by_id("Common_Yes"),
-    init_input_txt = data.Name or "",
-    max_char_limit = 20
-  }
-  common_ui_module:show_name_edit_dialog(edit_data)
+  new_blueprint_module:open_blueprint_name_edit_dialog(UIUtil.get_text_by_id("Blueprint_UI_014"), data.Name, pack(self, M._confirm_rename))
 end
 
 function M:_confirm_rename(new_name)

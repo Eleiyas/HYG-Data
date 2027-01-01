@@ -31,14 +31,14 @@ function M:register_events()
   end)
 end
 
-function M:init_sort_info()
-  if self.tbl_bag_show_sort_info[self.cur_tog_type] == nil then
+function M:init_filter_info()
+  if self.tbl_bag_show_filter_info[self.cur_tog_type] == nil then
     local tab_info = CsPacketModuleUtil.GetPacketTabInfoByIndex(self._bag_show_type, self.cur_tog_type - 1)
     if not is_null(tab_info) and not is_null(tab_info.EnsureFilterInitialized) then
       tab_info:EnsureFilterInitialized()
     end
   end
-  return base.init_sort_info(self)
+  return base.init_filter_info(self)
 end
 
 function M:tog_change()

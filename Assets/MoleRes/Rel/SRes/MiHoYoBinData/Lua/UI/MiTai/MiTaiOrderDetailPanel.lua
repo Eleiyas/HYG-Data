@@ -51,10 +51,17 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  if self._is_need_reset_time then
+    self._is_need_reset_time = false
+    if not is_null(self._time_animator) then
+      self._time_animator:SetTrigger("day")
+    end
+  end
 end
 
 function M:on_disable()
   base.on_disable(self)
+  self._is_need_reset_time = false
 end
 
 function M:refresh_panel()
@@ -99,10 +106,13 @@ function M:refresh_color_selection(order_id)
       end)
       if i == 1 then
         first_toggle = item_binder._toggle
+        self._selected_color_id = color.colorid
+        if mitai_color_cfg then
+          self:on_color_selected(mitai_color_cfg)
+        end
       end
     end
-    first_toggle.isOn = false
-    first_toggle.isOn = true
+    first_toggle:SetIsOnWithoutNotify(true)
   else
     UIUtil.set_active(self._trans_color_panel, false)
   end
@@ -203,20 +213,12 @@ end
 function M:_refresh_player_house_only_buttons()
   local is_player_house = self._cur_house_type == 1
   UIUtil.set_active(self._btn_switch_mode, is_player_house)
-  UIUtil.set_active(self._btn_time, is_player_house)
+  UIUtil.set_active(self._btn_time, true)
 end
 
 function M:reset_view_to_default()
   self._cur_view_mode = 1
   self:_refresh_view_mode_state()
-  local was_night = self._is_night
-  self._is_night = false
-  if not is_null(self._time_animator) then
-    self._time_animator:SetTrigger("day")
-  end
-  if was_night then
-    self.holder:on_switch_time(false, true)
-  end
 end
 
 function M:_on_btn_close()
@@ -322,7 +324,6 @@ function M:display_order_details(order)
   else
     self.holder:load_house_obj(order, true)
   end
-  CsMiTaiModuleUtil.ViewMiTaiOrder(order.GroupId, order.Id)
   local has_red_point = not red_point_module:is_recorded_with_id(red_point_module.red_point_type.mitai_unread_order, order.Id)
   if has_red_point then
     self._reddot:ShowRedPoint(RedPointType.UnlockRP)
@@ -344,7 +345,8 @@ function M:display_order_details(order)
     UIUtil.set_text(self._txt_buildingname, house_cfg.name)
     UIUtil.set_text(self._txt_buildingdetail, house_cfg.slogan)
     MiTaiUtil.set_text_and_visibility(self._trans_outdoor_size, self._txt_outdoor_size, MiTaiUtil.localize_multiply_sign(house_cfg.descoutdoor))
-    MiTaiUtil.set_text_and_visibility(self._trans_indoor_size, self._txt_indoor_size, MiTaiUtil.localize_multiply_sign(house_cfg.descindoor))
+    local indoor_desc = string.is_valid(house_cfg.descindoor) and house_cfg.descindoor or house_cfg.descindoortext or ""
+    MiTaiUtil.set_text_and_visibility(self._trans_indoor_size, self._txt_indoor_size, MiTaiUtil.localize_multiply_sign(indoor_desc))
     MiTaiUtil.set_text_and_visibility(self._trans_depot_size, self._txt_depot_size, house_cfg.descstash)
     MiTaiUtil.set_text_and_visibility(self._trans_desc_other, self._txt_desc_other, house_cfg.descother)
     MiTaiUtil.set_service_type_text(self._txt_title, house_cfg)
@@ -416,6 +418,10 @@ function M:get_current_house_type()
   return self._cur_house_type
 end
 
+function M:is_night()
+  return self._is_night == true
+end
+
 function M:refresh_purchase_button_text(order)
   if not order then
     return
@@ -433,6 +439,11 @@ function M:refresh_purchase_button_text(order)
   end
   local is_met = MiTaiUtil.is_saving_requirement_met(order)
   UIUtil.set_text_by_id(self._txt_try_purchase, is_met and "MiTai_Btn_PlaceOrder" or "MiTai_Btn_Save")
+end
+
+function M:reset_time_to_day()
+  self._is_night = false
+  self._is_need_reset_time = true
 end
 
 function M:set_toggle(house_type)

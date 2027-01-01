@@ -8,8 +8,11 @@ function M:init()
   self._data = nil
   self._btn_item = nil
   self._img_pic = nil
+  self._aspect_ratio_fitter = nil
   self._txt_name = nil
   self._ui_state_group = nil
+  self._obj_none = nil
+  self._obj_get = nil
   self._txt_favorite_num = nil
   self._txt_paste_num = nil
 end
@@ -37,9 +40,10 @@ function M:refresh(data, on_click)
   self._on_click = on_click
   if data == nil then
     self._current_cover_photo = nil
-    self:set_active(false)
+    new_blueprint_module:set_list_item_empty_state(self._obj_none, self._obj_get)
     return
   end
+  new_blueprint_module:set_list_item_default_state(self._obj_none, self._obj_get)
   self:_set_state(new_blueprint_module:is_under_review(data) and STATE_REVIEW or STATE_USED)
   UIUtil.set_text(self._txt_name, data.Name)
   self:_refresh_cover(data)
@@ -86,16 +90,20 @@ function M:_on_cover_loaded(success, file_key)
   if is_null(cover_photo) or is_null(cover_photo.photoThumbnailSprite) then
     return
   end
-  UIUtil.set_image(self._img_pic, cover_photo.photoThumbnailSprite, self:get_load_proxy())
+  local sprite = cover_photo.photoThumbnailSprite
+  UIUtil.set_image(self._img_pic, sprite, self:get_load_proxy())
+  if not_null(self._aspect_ratio_fitter) and sprite.rect.height > 0 then
+    self._aspect_ratio_fitter.aspectRatio = sprite.rect.width / sprite.rect.height
+  end
   UIUtil.set_active(self._img_pic, true)
 end
 
 function M:_on_btn_item_click()
-  if self._on_click then
-    self._on_click(self._data)
+  if self._data == nil then
     return
   end
-  if self._data == nil then
+  if self._on_click then
+    self._on_click(self._data)
     return
   end
   UIManagerInstance:open("UI/BlueprintHabitat/BlueprintCustomInfoPage", {

@@ -40,12 +40,10 @@ function M:_on_btn_confirm_click()
   local souvenir_list = CsMainLandStationModuleUtil.GetStationSouvenirList()
   for i = 0, souvenir_list.Count - 1 do
     local souvenir = souvenir_list[i]
-    if souvenir.IsTaken then
-      check_idx[i + 1] = true
-    else
+    if not souvenir.IsTaken then
       local is_check = false
       for j, v in ipairs(self._gift_list) do
-        if not check_idx[j] and v.cfg_id == souvenir.ItemId then
+        if v.state == 1 and not check_idx[j] and v.cfg_id == souvenir.ItemId then
           check_idx[j] = true
           is_check = true
           break
@@ -57,11 +55,12 @@ function M:_on_btn_confirm_click()
     end
   end
   for i, v in ipairs(self._gift_list) do
-    if not check_idx[i] and v.cfg_id ~= 0 and v.guid ~= 0 then
+    if v.state == 1 and not check_idx[i] and v.cfg_id ~= 0 and v.guid ~= 0 then
       table.insert(add_item_guids, v.guid)
     end
   end
   if #add_item_guids == 0 and #remove_souvenir_guids == 0 then
+    UIUtil.show_tips_by_text_id("Gift_Interactive_Tips7", self._cur_gift_num, self._gift_num)
     self.holder:close_self()
     return
   end

@@ -240,7 +240,7 @@ end
 
 function M:_refresh_coin_info()
   local coin_limit = ExcelDataUtil.get_value(typeof(BRhythmShowStageCfg), 2).value
-  local limit_txt = UIUtil.get_text_by_id("Bizarre_92upgrade_max") .. string.format("%d/%d", CsSceneActivityModuleUtil.BazzarTodayCoinGet(), coin_limit)
+  local limit_txt = UIUtil.get_text_by_id("Bizarre_92upgrade_max") .. string.format("%s/%s", TextMapFormatUtil.FormatInteger(CsSceneActivityModuleUtil.BazzarTodayCoinGet()), TextMapFormatUtil.FormatInteger(coin_limit))
   UIUtil.set_text(self._text_maxlimit, limit_txt)
 end
 

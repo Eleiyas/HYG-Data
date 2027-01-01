@@ -34,6 +34,11 @@ function tracking_module:set_cur_track_type(track_type)
   CsTrackingModuleUtil.SetCurTrackType(track_type)
 end
 
+function tracking_module:has_finish_change(track_type)
+  local change_data = CsTrackingModuleUtil.GetLastChangeInfoByTrackType(track_type)
+  return not_null(change_data) and change_data.changeType == TrackingChangeType.Finish
+end
+
 function tracking_module:is_cur_track_type(track_type)
   return CsTrackingModuleUtil.IsCurTrackType(track_type)
 end

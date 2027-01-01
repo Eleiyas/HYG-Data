@@ -7,14 +7,25 @@ function theme_season_module:_init_data()
   self._end_timestamp = 0
   self._exchanged_graduate_ids = {}
   self._purchased_product_ids = {}
+  self._bp_goods_dict = nil
+  self._bp_goods_prefetching = false
   self._claimed_story_reward_ids = {}
   self._npc_exchanged_goods = {}
+  self._npc_goods_exchange_pending = false
+  if self.cancel_open_impression_hall then
+    self:cancel_open_impression_hall()
+  end
   self._debug_mode = false
+  self._force_season_ended = false
+  self._npc_stage_enabled = true
   self._daily_group_id = 0
   self._daily_mission_map = {}
   self._daily_mission_list = {}
   self._daily_reward_pending = {}
   self._daily_mission_cfg_cache = nil
+  self._daily_tracking_first_login_handled = false
+  self._pending_daily_tracking_group_id = 0
+  self._waiting_daily_tracking_confirm = false
   self._act_open_activity_id_cache = {}
   self._expired_season_task_ids = {}
   self._pending_expired_dialog = false
@@ -104,6 +115,14 @@ function theme_season_module:set_debug_mode(on)
   self._debug_mode = on == true
 end
 
+function theme_season_module:is_npc_stage_enabled()
+  return self._npc_stage_enabled == true
+end
+
+function theme_season_module:set_npc_stage_enabled(on)
+  self._npc_stage_enabled = on == true
+end
+
 function theme_season_module:update_npc_exchange_data(notify)
   if notify == nil then
     return
@@ -145,6 +164,13 @@ function theme_season_module:is_npc_goods_exchanged(npc_id, goods_config_id)
     return false
   end
   return set[goods_config_id] == true
+end
+
+function theme_season_module:can_repeat_exchange(data)
+  if not data or (data.get_state or 0) ~= 2 then
+    return false
+  end
+  return 0 < (data.repeat_cost_item_id or 0) and 0 < (data.repeat_cost_item_count or 0)
 end
 
 function theme_season_module:get_npc_id_by_goods_config_id(goods_config_id)
@@ -206,6 +232,9 @@ end
 function theme_season_module:_set_season_state(state)
   local prev_state = self._cur_season_state
   self._cur_season_state = state
+  if prev_state ~= state then
+    self:invalidate_npc_goods_cache()
+  end
   if state == theme_season_module.season_state.ended then
     self:_clear_daily_mission_tracking()
   end
@@ -228,6 +257,10 @@ function theme_season_module:_is_season_activity_closed(activity_data)
 end
 
 function theme_season_module:update_season_time_state()
+  if self._force_season_ended then
+    self:_set_season_state(theme_season_module.season_state.ended)
+    return
+  end
   if not self:is_open_state_unlocked() then
     self:_set_season_time_unavailable()
     return
@@ -249,7 +282,7 @@ function theme_season_module:update_season_time_state()
   end
   local activity_data = activity_center_module:get_activity_by_id(activity_id)
   if activity_data == nil then
-    if self:is_season_active() then
+    if self:is_season_active() or CsActivityCenterModuleUtil.IsActivityWindowExisted(activity_id) then
       self:_set_season_state(theme_season_module.season_state.ended)
     else
       self:_set_season_time_unavailable()
@@ -270,6 +303,15 @@ function theme_season_module:update_season_time_state()
   else
     self:_set_season_state(theme_season_module.season_state.active)
   end
+end
+
+function theme_season_module:set_force_season_ended(on)
+  self._force_season_ended = on == true
+  self:update_season_time_state()
+end
+
+function theme_season_module:is_force_season_ended()
+  return self._force_season_ended == true
 end
 
 function theme_season_module:get_open_timestamp()
@@ -410,22 +452,33 @@ function theme_season_module:get_task_unlock_timestamp(task_id)
   return 0
 end
 
-function theme_season_module:get_chapter_activity_id(story_task_cfg)
-  local begin_task_id = story_task_cfg and story_task_cfg.begintask or 0
-  if begin_task_id <= 0 then
+function theme_season_module:_get_chapter_open_task_id(story_task_cfg)
+  if story_task_cfg == nil then
     return 0
   end
-  local cached = self._chapter_activity_id_cache[begin_task_id]
+  local revert_task_id = story_task_cfg.reverttask or 0
+  if 0 < revert_task_id then
+    return revert_task_id
+  end
+  return story_task_cfg.begintask or 0
+end
+
+function theme_season_module:get_chapter_activity_id(story_task_cfg)
+  local open_task_id = self:_get_chapter_open_task_id(story_task_cfg)
+  if open_task_id <= 0 then
+    return 0
+  end
+  local cached = self._chapter_activity_id_cache[open_task_id]
   if cached ~= nil and 0 < cached then
     return cached
   end
   local activity_id = 0
-  local activity_ids = list_to_table(CsTaskModuleUtil.GetTaskFinishOpenedActivityIds(begin_task_id))
+  local activity_ids = list_to_table(CsTaskModuleUtil.GetTaskFinishOpenedActivityIds(open_task_id))
   if activity_ids and 0 < #activity_ids then
     activity_id = activity_ids[1] or 0
   end
   if 0 < activity_id then
-    self._chapter_activity_id_cache[begin_task_id] = activity_id
+    self._chapter_activity_id_cache[open_task_id] = activity_id
   end
   return activity_id
 end
@@ -573,7 +626,6 @@ function theme_season_module:build_story_acts_data(season_id)
         id = part_cfg.id,
         title = part_cfg.title or "",
         desc = part_cfg.desc or "",
-        pv = part_cfg.pv or 0,
         start_time = chapters[1] and chapters[1].start_time or 0,
         unlock_reason = chapters[1] and chapters[1].unlock_reason or self.CHAPTER_UNLOCK_REASON.NONE,
         unlock_remaining = chapters[1] and chapters[1].unlock_remaining or 0,
@@ -615,11 +667,28 @@ function theme_season_module:get_season_memo_task_id(story_task_id)
   if #task_ids == 0 then
     return 0
   end
+  local memo_task_ids = self:_get_season_memo_task_id_set()
+  for _, task_id in ipairs(task_ids) do
+    if memo_task_ids[task_id] then
+      return task_id
+    end
+  end
+  return 0
+end
+
+function theme_season_module:is_task_in_season_memo(task_id)
+  if task_id == nil or task_id <= 0 then
+    return false
+  end
+  return self:_get_season_memo_task_id_set()[task_id] == true
+end
+
+function theme_season_module:_get_season_memo_task_id_set()
+  local memo_task_ids = {}
   local category = memo_module:get_memo_category_data(memo_module.tab_type.task, self:_get_season_memo_category_id())
   if category == nil then
-    return 0
+    return memo_task_ids
   end
-  local memo_task_ids = {}
   
   local function collect(grouping)
     if grouping == nil or grouping.nodes == nil then
@@ -638,12 +707,7 @@ function theme_season_module:get_season_memo_task_id(story_task_id)
     collect(grouping)
   end
   collect(category.bottom_grouping)
-  for _, task_id in ipairs(task_ids) do
-    if memo_task_ids[task_id] then
-      return task_id
-    end
-  end
-  return 0
+  return memo_task_ids
 end
 
 function theme_season_module:get_graduation_items()
@@ -653,7 +717,6 @@ function theme_season_module:get_graduation_items()
   end
   local all_cfgs = self:get_theme_season_graduate_cfg()
   local items = {}
-  local is_bp_purchased = self:has_purchased_bp()
   local finished_story_count = self:get_season_finished_story_task_count(season_id)
   local state_enum = self.GRADUATE_EXCHANGE_STATE
   for _, cfg in pairs(all_cfgs) do
@@ -664,8 +727,6 @@ function theme_season_module:get_graduation_items()
       local required_count = cfg.finishstorytaskcount or 0
       if self:is_graduate_exchanged(cfg.id) then
         exchange_state = state_enum.EXCHANGED
-      elseif not is_bp_purchased then
-        exchange_state = state_enum.LOCKED
       elseif 0 < required_count and finished_story_count < required_count then
         exchange_state = state_enum.LOCKED
       elseif 0 < cost_item_id and 0 < cost_item_count and cost_item_count > back_bag_module:get_coin_or_item_num(cost_item_id) then
@@ -687,6 +748,15 @@ function theme_season_module:get_graduation_items()
     return a.config_id < b.config_id
   end)
   return items
+end
+
+function theme_season_module:has_graduation_exchangeable()
+  for _, item in ipairs(self:get_graduation_items()) do
+    if item.exchange_state == self.GRADUATE_EXCHANGE_STATE.AVAILABLE then
+      return true
+    end
+  end
+  return false
 end
 
 function theme_season_module:is_in_theme_season_scene()
@@ -938,6 +1008,31 @@ function theme_season_module:get_daily_mission_rewards(tracker_id)
   return rewards
 end
 
+function theme_season_module:set_active_exchange_stage(stage)
+  self._active_exchange_stage = stage
+end
+
+function theme_season_module:clear_active_exchange_stage(stage)
+  if self._active_exchange_stage == stage then
+    self._active_exchange_stage = nil
+  end
+end
+
+function theme_season_module:get_active_exchange_stage()
+  local stage = self._active_exchange_stage
+  if stage and stage.is_ready and stage:is_ready() then
+    return stage
+  end
+  return nil
+end
+
+function theme_season_module:refresh_active_exchange_stage_visible()
+  local stage = self._active_exchange_stage
+  if stage and stage.refresh_content_visible then
+    stage:refresh_content_visible()
+  end
+end
+
 function theme_season_module:invalidate_npc_goods_cache()
   self._npc_goods_cache = nil
   self._exchange_npc_list_cache = nil
@@ -977,6 +1072,19 @@ function theme_season_module:get_season_npc_id_set()
   end
   self._season_npc_id_set_cache = season_npc_set
   return season_npc_set
+end
+
+function theme_season_module:is_npc_awaiting_season_rerun(npc_id)
+  if not npc_id or npc_id <= 0 then
+    return false
+  end
+  if not self:is_season_ended() then
+    return false
+  end
+  if not self:get_season_npc_id_set()[npc_id] then
+    return false
+  end
+  return not CsCompanionStarModuleUtil.IsNpcFinishSecondaryEncounter(npc_id)
 end
 
 function theme_season_module:get_exchange_npc_list()
@@ -1041,13 +1149,35 @@ function theme_season_module:is_npc_exchange_line_completed(npc_id)
   return has_counted_goods
 end
 
+function theme_season_module:get_default_impression_hall_npc_id(start_index)
+  local season_npcs = {}
+  for _, entry in ipairs(self:get_exchange_npc_list()) do
+    if entry.is_season then
+      season_npcs[#season_npcs + 1] = entry.npc_id
+    end
+  end
+  local count = #season_npcs
+  if count == 0 then
+    return 0
+  end
+  start_index = start_index or 1
+  for offset = 0, count - 1 do
+    local npc_id = season_npcs[(start_index - 1 + offset) % count + 1]
+    if not self:is_npc_exchange_line_completed(npc_id) then
+      return npc_id
+    end
+  end
+  return season_npcs[1]
+end
+
 function theme_season_module:get_npc_exchange_data(npc_id)
   if npc_id == nil or npc_id <= 0 then
     return {
       free_items = {},
       free_final = nil,
       premium_items = {},
-      premium_final = nil
+      premium_final = nil,
+      hidden_goods_ids = {}
     }
   end
   if self._npc_goods_cache == nil then
@@ -1071,7 +1201,10 @@ function theme_season_module:_build_npc_exchange_data(npc_id)
       cost_item_id = cfg.costitemid or 0,
       cost_item_count = cfg.costitemcount or 0,
       item_id = cfg.itemid or 0,
-      item_count = cfg.itemcount or 0
+      item_count = cfg.itemcount or 0,
+      repeat_cost_item_id = cfg.repeatcostitemid or 0,
+      repeat_cost_item_count = cfg.repeatcostitemcount or 0,
+      season_limited = cfg.seasonlimited == true
     }
     if cfg.bp and cfg.bp == 1 then
       premium_entries[#premium_entries + 1] = entry
@@ -1087,10 +1220,11 @@ function theme_season_module:_build_npc_exchange_data(npc_id)
   end)
   local current_level = self:get_npc_current_level(npc_id)
   local has_bp = self:has_purchased_bp()
+  local season_ended = self:is_season_ended() and self:is_season_npc(npc_id)
   local free_items, free_final = self:_split_items_and_final(free_entries, npc_id, current_level, has_bp)
   local premium_items, premium_final
   if 0 < #premium_entries then
-    local paired = self:_pair_exchange_lines(free_entries, premium_entries, npc_id, current_level, has_bp)
+    local paired = self:_pair_exchange_lines(free_entries, premium_entries, npc_id, current_level, has_bp, season_ended)
     premium_items = {}
     for i = 1, #paired - 1 do
       premium_items[#premium_items + 1] = paired[i]
@@ -1100,16 +1234,32 @@ function theme_season_module:_build_npc_exchange_data(npc_id)
     premium_items = {}
     premium_final = nil
   end
+  local hidden_goods_ids = {}
+  if season_ended then
+    local final_premium = premium_final and premium_final.premium_item or nil
+    if final_premium and final_premium.season_limited then
+      hidden_goods_ids[final_premium.config_id] = true
+      if premium_final.basic_item then
+        hidden_goods_ids[premium_final.basic_item.config_id] = true
+      end
+      premium_final = nil
+    end
+    if free_final and free_final.season_limited then
+      hidden_goods_ids[free_final.config_id] = true
+      free_final = nil
+    end
+  end
   return {
     free_items = free_items,
     free_final = free_final,
     premium_items = premium_items,
     premium_final = premium_final,
-    current_level = current_level
+    current_level = current_level,
+    hidden_goods_ids = hidden_goods_ids
   }
 end
 
-function theme_season_module:_pair_exchange_lines(free_entries, premium_entries, npc_id, current_level, has_bp)
+function theme_season_module:_pair_exchange_lines(free_entries, premium_entries, npc_id, current_level, has_bp, season_ended)
   local free_by_level = {}
   for _, entry in ipairs(free_entries) do
     free_by_level[entry.level] = entry
@@ -1163,8 +1313,12 @@ function theme_season_module:_pair_exchange_lines(free_entries, premium_entries,
         count = free_e.item_count,
         cost_item_id = free_e.cost_item_id,
         cost_item_count = free_e.cost_item_count,
+        repeat_cost_item_id = free_e.repeat_cost_item_id,
+        repeat_cost_item_count = free_e.repeat_cost_item_count,
         get_state = basic_exchanged and 2 or level_state == LEVEL_STATE.CURRENT and 1 or 0,
-        lock_state = 1
+        lock_state = 1,
+        lock_state_ui = 1,
+        season_limited = free_e.season_limited
       }
     end
     local premium_item_data
@@ -1188,9 +1342,13 @@ function theme_season_module:_pair_exchange_lines(free_entries, premium_entries,
         count = prem_e.item_count,
         cost_item_id = prem_e.cost_item_id,
         cost_item_count = prem_e.cost_item_count,
+        repeat_cost_item_id = prem_e.repeat_cost_item_id,
+        repeat_cost_item_count = prem_e.repeat_cost_item_count,
         get_state = prem_get_state,
         lock_state = prem_lock_state,
-        is_premium = true
+        lock_state_ui = (prem_lock_state == 1 or season_ended) and 1 or 0,
+        is_premium = true,
+        season_limited = prem_e.season_limited
       }
     end
     result[#result + 1] = {
@@ -1201,7 +1359,7 @@ function theme_season_module:_pair_exchange_lines(free_entries, premium_entries,
     }
   end
   if 0 < #result then
-    result[#result].level_state = LEVEL_STATE.FINAL
+    result[#result].is_final = true
   end
   return result
 end
@@ -1228,15 +1386,19 @@ function theme_season_module:_split_items_and_final(entries, npc_id, current_lev
       count = entry.item_count,
       cost_item_id = entry.cost_item_id,
       cost_item_count = entry.cost_item_count,
+      repeat_cost_item_id = entry.repeat_cost_item_id,
+      repeat_cost_item_count = entry.repeat_cost_item_count,
       level = level,
       level_state = level_state,
       get_state = self:is_npc_goods_exchanged(npc_id, entry.id) and 2 or level_state == LEVEL_STATE.CURRENT and 1 or 0,
-      lock_state = 1
+      lock_state = 1,
+      lock_state_ui = 1,
+      season_limited = entry.season_limited
     }
   end
   
   local final_item = calc_item_state(entries[#entries])
-  final_item.level_state = LEVEL_STATE.FINAL
+  final_item.is_final = true
   local items = {}
   for i = 1, #entries - 1 do
     items[#items + 1] = calc_item_state(entries[i])
@@ -1300,6 +1462,64 @@ function theme_season_module:is_act_opened_by_data(act_data)
   return act_data.unlock_reason ~= self.CHAPTER_UNLOCK_REASON.PREV_TASK
 end
 
+function theme_season_module:get_first_act_start_ts()
+  local first_part_id = self:get_story_part_ids()[1]
+  if first_part_id == nil then
+    return 0
+  end
+  return self:get_activity_start_ts(self:_get_act_open_activity_id(first_part_id))
+end
+
+function theme_season_module:_is_first_act_activity_opened()
+  local first_part_id = self:get_story_part_ids()[1]
+  if first_part_id == nil then
+    return false
+  end
+  local activity_id = self:_get_act_open_activity_id(first_part_id)
+  if activity_id <= 0 then
+    return false
+  end
+  local activity_data = activity_center_module:get_activity_by_id(activity_id)
+  if activity_data == nil or activity_data.IsAdvance then
+    return false
+  end
+  return activity_data.State ~= activity_center_module.activity_state.None
+end
+
+function theme_season_module:is_season_pv_open()
+  local first_part_id = self:get_story_part_ids()[1]
+  if first_part_id == nil then
+    return true
+  end
+  local activity_id = self:_get_act_open_activity_id(first_part_id)
+  if activity_id <= 0 then
+    return true
+  end
+  if self:_is_first_act_activity_opened() then
+    return true
+  end
+  local start_ts = self:get_activity_start_ts(activity_id)
+  return 0 < start_ts and start_ts <= TimeUtil.ServerUtcTimeSeconds
+end
+
+function theme_season_module:get_story_btn_state()
+  if not OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateWorldStationPerformance) then
+    return self.STORY_BTN_STATE.LOCKED, 0
+  end
+  if self:_is_first_act_activity_opened() then
+    return self.STORY_BTN_STATE.OPEN, 0
+  end
+  local remain = self:get_first_act_start_ts() - TimeUtil.ServerUtcTimeSeconds
+  if 0 < remain then
+    return self.STORY_BTN_STATE.COUNTDOWN, remain
+  end
+  return self.STORY_BTN_STATE.OPEN, 0
+end
+
+function theme_season_module:is_story_unlocked()
+  return OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateThemeSeasonConchDoor)
+end
+
 function theme_season_module:_is_act_open_time_reached(part_id)
   if not self:is_season_active() then
     return false
@@ -1328,7 +1548,7 @@ function theme_season_module:get_pending_act_open_tip_part_id()
   end
   local part_ids = self:get_story_part_ids()
   local has_unshown = false
-  for i = 2, #part_ids do
+  for i = 1, #part_ids do
     if not self:_is_act_open_tip_shown(part_ids[i]) then
       has_unshown = true
       break
@@ -1337,14 +1557,17 @@ function theme_season_module:get_pending_act_open_tip_part_id()
   if not has_unshown then
     return 0
   end
-  local pending_id = 0
-  for i = 2, #part_ids do
+  local latest_id = 0
+  for i = 1, #part_ids do
     local part_id = part_ids[i]
-    if self:_is_act_open_time_reached(part_id) and not self:_is_act_open_tip_shown(part_id) then
-      pending_id = part_id
+    if self:_is_act_open_time_reached(part_id) then
+      latest_id = part_id
     end
   end
-  return pending_id
+  if self:_is_act_open_tip_shown(latest_id) then
+    return 0
+  end
+  return latest_id
 end
 
 function theme_season_module:mark_act_open_tip_shown_through(part_id)
@@ -1353,7 +1576,7 @@ function theme_season_module:mark_act_open_tip_shown_through(part_id)
   end
   local rp_type = red_point_module.red_point_type.theme_season_act_open_tip_shown
   local part_ids = self:get_story_part_ids()
-  for i = 2, #part_ids do
+  for i = 1, #part_ids do
     local id = part_ids[i]
     if self:_is_act_open_time_reached(id) then
       red_point_module:record_with_id(rp_type, id)
@@ -1362,6 +1585,14 @@ function theme_season_module:mark_act_open_tip_shown_through(part_id)
       break
     end
   end
+end
+
+function theme_season_module:_mark_first_act_tip_with_season()
+  local first_part_id = self:get_story_part_ids()[1]
+  if first_part_id == nil or not self:_is_act_open_time_reached(first_part_id) then
+    return
+  end
+  red_point_module:record_with_id(red_point_module.red_point_type.theme_season_act_open_tip_shown, first_part_id)
 end
 
 local HUD_ENTRY_TIP_KIND_SEASON = 1
@@ -1375,12 +1606,13 @@ function theme_season_module:get_hud_entry_tip(season_id)
   if part_id <= 0 then
     return nil
   end
-  return "ThemeSeason_UI_088", self:get_story_part_title(part_id), HUD_ENTRY_TIP_KIND_ACT, part_id
+  return "ThemeSeason_UI_091", nil, HUD_ENTRY_TIP_KIND_ACT, part_id
 end
 
 function theme_season_module:mark_hud_entry_tip(kind, id)
   if kind == HUD_ENTRY_TIP_KIND_SEASON then
     red_point_module:record_with_id(red_point_module.red_point_type.theme_season_entry_tip_shown, id)
+    self:_mark_first_act_tip_with_season()
   elseif kind == HUD_ENTRY_TIP_KIND_ACT then
     self:mark_act_open_tip_shown_through(id)
   end
@@ -1401,7 +1633,7 @@ function theme_season_module:mark_story_act_seen(act_id)
 end
 
 function theme_season_module:has_story_new_content()
-  if not self:is_season_active() then
+  if not self:is_season_active() or not self:is_story_unlocked() then
     return false
   end
   for _, act in ipairs(self:build_story_acts_data()) do
@@ -1420,7 +1652,7 @@ function theme_season_module:get_story_act_red_point_type(act_data)
       end
     end
   end
-  if act_data and self:is_act_opened_by_data(act_data) and self:is_story_act_new(act_data.id) then
+  if act_data and self:is_story_unlocked() and self:is_act_opened_by_data(act_data) and self:is_story_act_new(act_data.id) then
     return RedPointType.NewRp
   end
   return RedPointType.None
@@ -1431,6 +1663,7 @@ function theme_season_module:get_story_red_point_type()
     return RedPointType.None
   end
   local acts = self:build_story_acts_data()
+  local can_show_new = self:is_story_unlocked()
   local has_new = false
   for _, act in ipairs(acts) do
     if act.chapters then
@@ -1440,7 +1673,7 @@ function theme_season_module:get_story_red_point_type()
         end
       end
     end
-    if not has_new and self:is_act_opened_by_data(act) and self:is_story_act_new(act.id) then
+    if can_show_new and not has_new and self:is_act_opened_by_data(act) and self:is_story_act_new(act.id) then
       has_new = true
     end
   end
@@ -1473,20 +1706,56 @@ function theme_season_module:npc_has_claimable_premium(npc_id)
   return false
 end
 
-function theme_season_module:is_npc_all_goods_obtained(npc_id)
+function theme_season_module:get_npc_exchange_progress(npc_id)
   if not npc_id or npc_id <= 0 then
-    return false
+    return 0, 0
   end
   local rows = self:_get_npc_goods_cfg_index()[npc_id]
-  if rows == nil or #rows == 0 then
-    return false
+  if rows == nil then
+    return 0, 0
   end
+  local hidden_goods_ids = self:get_npc_exchange_data(npc_id).hidden_goods_ids or {}
+  local obtained = 0
+  local total = 0
   for _, cfg in ipairs(rows) do
-    if not self:is_npc_goods_exchanged(npc_id, cfg.id) then
-      return false
+    if not hidden_goods_ids[cfg.id] then
+      total = total + 1
+      if self:is_npc_goods_exchanged(npc_id, cfg.id) then
+        obtained = obtained + 1
+      end
     end
   end
-  return true
+  return obtained, total
+end
+
+function theme_season_module:get_season_exchange_progress()
+  local obtained = 0
+  local total = 0
+  for _, entry in ipairs(self:get_exchange_npc_list()) do
+    if entry.is_season then
+      local npc_obtained, npc_total = self:get_npc_exchange_progress(entry.npc_id)
+      obtained = obtained + npc_obtained
+      total = total + npc_total
+    end
+  end
+  local exchanged_state = self.GRADUATE_EXCHANGE_STATE.EXCHANGED
+  for _, item in ipairs(self:get_graduation_items()) do
+    total = total + 1
+    if item.exchange_state == exchanged_state then
+      obtained = obtained + 1
+    end
+  end
+  return obtained, total
+end
+
+function theme_season_module:is_npc_all_goods_obtained(npc_id)
+  local obtained, total = self:get_npc_exchange_progress(npc_id)
+  return 0 < total and obtained == total
+end
+
+function theme_season_module:is_season_all_goods_obtained()
+  local obtained, total = self:get_season_exchange_progress()
+  return 0 < total and obtained == total
 end
 
 function theme_season_module:get_npc_exchange_red_point_type(npc_id)
@@ -1495,19 +1764,6 @@ function theme_season_module:get_npc_exchange_red_point_type(npc_id)
   end
   if self:npc_has_claimable_premium(npc_id) then
     return RedPointType.GiftRP
-  end
-  return RedPointType.None
-end
-
-function theme_season_module:get_impression_red_point_type()
-  if not self:is_season_active() then
-    return RedPointType.None
-  end
-  local npc_list = self:get_exchange_npc_list()
-  for _, entry in ipairs(npc_list) do
-    if entry.is_season and self:npc_has_claimable_premium(entry.npc_id) then
-      return RedPointType.GiftRP
-    end
   end
   return RedPointType.None
 end
@@ -1527,11 +1783,8 @@ function theme_season_module:is_item_cost_affordable(item)
   return cost_item_count <= back_bag_module:get_coin_or_item_num(cost_item_id)
 end
 
-function theme_season_module:npc_has_affordable_exchange(npc_id)
-  if not npc_id or npc_id <= 0 then
-    return false
-  end
-  if not self:is_season_npc(npc_id) then
+function theme_season_module:has_affordable_exchange_item(npc_id)
+  if not self:has_npc_exchange_goods(npc_id) then
     return false
   end
   local exchange_data = self:get_npc_exchange_data(npc_id)
@@ -1555,30 +1808,99 @@ function theme_season_module:npc_has_affordable_exchange(npc_id)
   return false
 end
 
-function theme_season_module:should_show_npc_exchange_tips(npc_id)
+function theme_season_module:npc_has_affordable_exchange(npc_id)
+  if not self:is_season_npc(npc_id) then
+    return false
+  end
+  return self:has_affordable_exchange_item(npc_id)
+end
+
+function theme_season_module:is_npc_exchange_track_enabled(npc_id)
+  if not npc_id or npc_id <= 0 then
+    return false
+  end
+  return RemoteSaveUtil.get_npc(npc_id, RemoteSaveID.theme_season_exchange_track, 1) ~= 0
+end
+
+function theme_season_module:set_npc_exchange_track_enabled(npc_id, enabled)
+  if not npc_id or npc_id <= 0 then
+    return
+  end
+  RemoteSaveUtil.set_npc_bool(npc_id, RemoteSaveID.theme_season_exchange_track, enabled)
+end
+
+function theme_season_module:is_npc_exchange_track_hit(npc_id)
   if not self:is_season_active() then
     return false
   end
-  if self:npc_has_claimable_premium(npc_id) then
+  if not self:is_npc_exchange_track_enabled(npc_id) then
     return false
   end
   return self:npc_has_affordable_exchange(npc_id)
 end
 
-function theme_season_module:should_show_impression_tips()
-  if not self:is_season_active() then
-    return false
+function theme_season_module:get_npc_exchange_red_point(npc_id)
+  if self:npc_has_claimable_premium(npc_id) then
+    return RedPointType.GiftRP
   end
-  if self:get_impression_red_point_type() == RedPointType.GiftRP then
-    return false
+  if self:is_npc_exchange_track_hit(npc_id) then
+    return RedPointType.StrongRP
   end
-  local npc_list = self:get_exchange_npc_list()
-  for _, entry in ipairs(npc_list) do
-    if entry.is_season and self:npc_has_affordable_exchange(entry.npc_id) then
-      return true
+  return RedPointType.None
+end
+
+function theme_season_module:get_exchange_item_red_point(item, ignore_track)
+  if item == nil then
+    return RedPointType.None
+  end
+  local npc_id = self:get_npc_id_by_goods_config_id(item.config_id or 0)
+  if npc_id <= 0 then
+    return RedPointType.None
+  end
+  if self:get_season_npc_id_set()[npc_id] and not self:is_season_active() then
+    return RedPointType.None
+  end
+  if self:is_premium_item_free_claimable(item) then
+    return RedPointType.GiftRP
+  end
+  if not ignore_track and not self:is_npc_exchange_track_enabled(npc_id) then
+    return RedPointType.None
+  end
+  return self:is_item_cost_affordable(item) and RedPointType.StrongRP or RedPointType.None
+end
+
+function theme_season_module:get_star_bay_exchange_tab_red_point(npc_id)
+  if not self:has_npc_exchange_goods(npc_id) then
+    return RedPointType.None
+  end
+  if self:is_season_npc(npc_id) then
+    if not self:is_season_active() then
+      return RedPointType.None
+    end
+    if self:npc_has_claimable_premium(npc_id) then
+      return RedPointType.GiftRP
     end
   end
-  return false
+  return self:has_affordable_exchange_item(npc_id) and RedPointType.StrongRP or RedPointType.None
+end
+
+function theme_season_module:get_exchange_track_red_point_type()
+  if not self:is_season_active() then
+    return RedPointType.None
+  end
+  local has_strong = false
+  for _, entry in ipairs(self:get_exchange_npc_list()) do
+    if entry.is_season then
+      local rp = self:get_npc_exchange_red_point(entry.npc_id)
+      if rp == RedPointType.GiftRP then
+        return RedPointType.GiftRP
+      end
+      if rp == RedPointType.StrongRP then
+        has_strong = true
+      end
+    end
+  end
+  return has_strong and RedPointType.StrongRP or RedPointType.None
 end
 
 function theme_season_module:get_footprint_red_point_type()
@@ -1605,6 +1927,9 @@ function theme_season_module:get_season_codex_red_point_type()
 end
 
 function theme_season_module:get_season_entry_red_point_type()
+  if not self:is_season_active() then
+    return RedPointType.None
+  end
   if self:get_footprint_red_point_type() == RedPointType.GiftRP then
     return RedPointType.GiftRP
   end
@@ -1612,11 +1937,15 @@ function theme_season_module:get_season_entry_red_point_type()
   if story_rp == RedPointType.GiftRP then
     return RedPointType.GiftRP
   end
-  if self:get_impression_red_point_type() == RedPointType.GiftRP then
+  local exchange_rp = self:get_exchange_track_red_point_type()
+  if exchange_rp == RedPointType.GiftRP then
     return RedPointType.GiftRP
   end
   if self:get_season_codex_red_point_type() == RedPointType.GiftRP then
     return RedPointType.GiftRP
+  end
+  if exchange_rp == RedPointType.StrongRP then
+    return RedPointType.StrongRP
   end
   if story_rp == RedPointType.NewRp then
     return RedPointType.NewRp
@@ -1627,8 +1956,10 @@ end
 local GIFT_BLOCK_TIP_TEXT_ID = {
   [theme_season_module.GIFT_BLOCK_REASON.NOT_FRIEND] = "ThemeSeason_UI_051",
   [theme_season_module.GIFT_BLOCK_REASON.SEASON_NOT_OPEN] = "ThemeSeason_UI_052",
-  [theme_season_module.GIFT_BLOCK_REASON.ALREADY_HAS_BP] = "ThemeSeason_UI_053"
+  [theme_season_module.GIFT_BLOCK_REASON.ALREADY_HAS_BP] = "ThemeSeason_UI_053",
+  [theme_season_module.GIFT_BLOCK_REASON.BRAZIL_MINOR] = "BP_BrazilLaw"
 }
+local FORBID_BP_GIFT_REASON_NONE = 0
 local BP_TYPE = {
   SINGLE_COMMON = "SINGLE_BP_COMMON",
   SINGLE_LUXURY = "SINGLE_BP_LUXURY",
@@ -1715,6 +2046,10 @@ local PURCHASE_CONFIRM_TEXT_ID = {
   DOUBLE = "ThemeSeason_UI_054",
   COUPON_ONLY = "ThemeSeason_UI_055"
 }
+local UNLOCK_BP_BLOCK_TIP_TEXT_ID = {
+  [theme_season_module.UNLOCK_BP_BLOCK_REASON.FUNC_NOT_OPEN] = "CommonTips_FunctionNotEnabled",
+  [theme_season_module.UNLOCK_BP_BLOCK_REASON.ALREADY_OWNED] = "ThemeSeason_UI_BpItemOwned"
+}
 local BP_TYPE_UPGRADE = {
   [BP_TYPE.SINGLE_COMMON_TO_LUXURY] = true,
   [BP_TYPE.SINGLE_TO_DOUBLE_COMMON] = true,
@@ -1753,6 +2088,27 @@ function theme_season_module:is_bp_item_exchange_mode()
   return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwtichOpenBpItemExchange)
 end
 
+function theme_season_module:prefetch_bp_goods()
+  if self._bp_goods_prefetching or self:is_bp_item_exchange_mode() then
+    return
+  end
+  self._bp_goods_prefetching = true
+  curio_emporium_module:query_bp_goods(function(success, goods_dict)
+    self._bp_goods_prefetching = false
+    if success and goods_dict ~= nil then
+      self._bp_goods_dict = goods_dict
+    end
+  end)
+end
+
+function theme_season_module:get_bp_goods_dict()
+  return self._bp_goods_dict
+end
+
+function theme_season_module:set_bp_goods_dict(goods_dict)
+  self._bp_goods_dict = goods_dict
+end
+
 function theme_season_module:get_bp_purchasing_items(bp_type)
   return self:get_bp_purchasing_items_by_cfg(self:get_bp_price_by_type(bp_type))
 end
@@ -1772,6 +2128,24 @@ end
 function theme_season_module:get_season_daily_reward_items(season_id)
   local season_cfg = season_id and self:get_theme_season_cfg_by_id(season_id) or self:get_cur_season_cfg()
   return self:_parse_reward_list(season_cfg and season_cfg.dailyreward or "")
+end
+
+function theme_season_module:get_bp_show_sort_rules(season_id)
+  local season_cfg = season_id and self:get_theme_season_cfg_by_id(season_id) or self:get_cur_season_cfg()
+  local entries = self:_parse_reward_list(season_cfg and season_cfg.bpshowsort or "")
+  local rules = {}
+  local seen = {}
+  for i = 1, #entries do
+    local item_id = entries[i].item_id
+    if not seen[item_id] then
+      seen[item_id] = true
+      rules[#rules + 1] = {
+        item_id = item_id,
+        index = entries[i].count
+      }
+    end
+  end
+  return rules
 end
 
 function theme_season_module:get_bp_entitlement(exclude_product_id)
@@ -1844,6 +2218,95 @@ function theme_season_module:get_gift_bp_unlock_name(gift_item_id)
     return self:get_bp_name(false, false)
   end
   return ""
+end
+
+function theme_season_module:get_unlock_bp_item_id(is_luxury)
+  local CONST = theme_season_module.CONST_TYPE
+  return self:get_const_value(is_luxury and CONST.UNLOCK_LUXURY_BP_ITEM or CONST.UNLOCK_COMMON_BP_ITEM)
+end
+
+function theme_season_module:get_usable_unlock_bp_item_id(prefer_luxury)
+  local first_is_luxury = prefer_luxury ~= false
+  local item_id = self:get_unlock_bp_item_id(first_is_luxury)
+  if self:_is_unlock_bp_item_usable(item_id) then
+    return item_id
+  end
+  item_id = self:get_unlock_bp_item_id(not first_is_luxury)
+  if self:_is_unlock_bp_item_usable(item_id) then
+    return item_id
+  end
+  return 0
+end
+
+function theme_season_module:_is_unlock_bp_item_usable(item_id)
+  return 0 < item_id and 0 < back_bag_module:get_item_num(item_id) and self:get_unlock_bp_block_reason(item_id) == theme_season_module.UNLOCK_BP_BLOCK_REASON.NONE
+end
+
+function theme_season_module:is_luxury_unlock_bp_item(item_id)
+  if item_id == nil or item_id <= 0 then
+    return nil
+  end
+  if item_id == self:get_unlock_bp_item_id(true) then
+    return true
+  end
+  if item_id == self:get_unlock_bp_item_id(false) then
+    return false
+  end
+  return nil
+end
+
+function theme_season_module:get_unlock_bp_block_reason(item_id)
+  local REASON = theme_season_module.UNLOCK_BP_BLOCK_REASON
+  local is_luxury = self:is_luxury_unlock_bp_item(item_id)
+  if is_luxury == nil then
+    return nil
+  end
+  if not self:is_open_state_unlocked() then
+    return REASON.FUNC_NOT_OPEN
+  end
+  if not self:is_season_active() then
+    return REASON.SEASON_INACTIVE
+  end
+  if self:is_season_closing(theme_season_module.CONST_TYPE.FORBID_BUY_BP_MINUTES) then
+    return REASON.SEASON_CLOSING
+  end
+  local owns = self:get_bp_entitlement()
+  if owns.luxury or not is_luxury and owns.common then
+    return REASON.ALREADY_OWNED
+  end
+  return REASON.NONE
+end
+
+function theme_season_module:try_block_unlock_bp_with_tip(item_id)
+  local REASON = theme_season_module.UNLOCK_BP_BLOCK_REASON
+  local reason = self:get_unlock_bp_block_reason(item_id)
+  if reason == nil then
+    Logger.LogError(string.format("道具%s不是通用BP券，却走到了BP券使用流程，检查道具选项配置", tostring(item_id)))
+    return true
+  end
+  if reason == REASON.NONE then
+    return false
+  end
+  if reason == REASON.SEASON_CLOSING then
+    UIUtil.show_tips_by_text_id("ThemeSeason_UI_039", UIUtil.format_left_time(self:get_remaining_seconds()))
+  elseif reason == REASON.SEASON_INACTIVE then
+    UIUtil.show_tips_by_text_id(self:is_season_ended() and "ThemeSeason_UI_007" or "ThemeSeason_UI_010")
+  else
+    UIUtil.show_tips_by_text_id(UNLOCK_BP_BLOCK_TIP_TEXT_ID[reason])
+  end
+  return true
+end
+
+function theme_season_module:_get_unlock_bp_text_args(item_id)
+  return item_module:get_item_name_by_id(item_id) or "", self:get_season_name() or ""
+end
+
+function theme_season_module:get_unlock_bp_purchase_tip_text(item_id)
+  return UIUtil.get_text_by_id("ThemeSeason_UI_HasBpItemTip", self:_get_unlock_bp_text_args(item_id))
+end
+
+function theme_season_module:get_unlock_bp_use_confirm_text(item_id)
+  return UIUtil.get_text_by_id("ThemeSeason_UI_UseBpItemConfirm", self:_get_unlock_bp_text_args(item_id))
 end
 
 function theme_season_module:get_bp_current_tier()
@@ -1983,7 +2446,19 @@ function theme_season_module:get_gift_block_reason(friend_data)
   if friend_data.theme_season_id == self:get_cur_season_id() and friend_data.has_single_bp then
     return REASON.ALREADY_HAS_BP
   end
+  if self:_is_bp_gift_forbidden_by_server(friend_data) and self:is_brazil_minor_gift_bp_closed() then
+    return REASON.BRAZIL_MINOR
+  end
   return REASON.NONE
+end
+
+function theme_season_module:_is_bp_gift_forbidden_by_server(friend_data)
+  local reason = friend_data.forbid_bp_gift_reason
+  return reason ~= nil and reason ~= FORBID_BP_GIFT_REASON_NONE
+end
+
+function theme_season_module:is_brazil_minor_gift_bp_closed()
+  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseBrazilMinorGiftBp)
 end
 
 function theme_season_module:build_gift_target_list()
@@ -2105,6 +2580,53 @@ function theme_season_module:get_bp_purchase_confirm_text(product_id)
   return UIUtil.get_text_by_id(PURCHASE_CONFIRM_TEXT_ID.DOUBLE, info.bp_name, info.single_bp_name, info.gift_item_name)
 end
 
+function theme_season_module:_apply_bp_show_sort(items, rules)
+  if #rules == 0 or #items == 0 then
+    return items
+  end
+  local rule_order = {}
+  for i = 1, #rules do
+    rule_order[rules[i].item_id] = i
+  end
+  local pinned = {}
+  local rest = {}
+  for i = 1, #items do
+    local item = items[i]
+    local order = rule_order[item.item_id]
+    if order then
+      pinned[#pinned + 1] = {
+        item = item,
+        index = rules[order].index,
+        order = order
+      }
+    else
+      rest[#rest + 1] = item
+    end
+  end
+  if #pinned == 0 then
+    return items
+  end
+  table.sort(pinned, function(a, b)
+    if a.index ~= b.index then
+      return a.index < b.index
+    end
+    return a.order < b.order
+  end)
+  local result = {}
+  local p, r = 1, 1
+  for pos = 1, #items do
+    local next_pinned = pinned[p]
+    if next_pinned and (pos >= next_pinned.index or r > #rest) then
+      result[pos] = next_pinned.item
+      p = p + 1
+    else
+      result[pos] = rest[r]
+      r = r + 1
+    end
+  end
+  return result
+end
+
 function theme_season_module:get_bp_bonus_items()
   local season_id = self:get_cur_season_id()
   if season_id <= 0 then
@@ -2156,7 +2678,7 @@ function theme_season_module:get_bp_bonus_items()
     end
     return a.count > b.count
   end)
-  return items
+  return self:_apply_bp_show_sort(items, self:get_bp_show_sort_rules(season_id))
 end
 
 local function get_tip_shown_red_point_type()

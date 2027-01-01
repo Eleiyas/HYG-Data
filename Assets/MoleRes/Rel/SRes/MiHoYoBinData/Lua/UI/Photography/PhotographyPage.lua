@@ -143,8 +143,9 @@ function M:init()
       rotate_allow_check_click_ui = true
     }
   }
-  self.config.ability_name = "TakePhoto"
+  self.config.ability_name = ""
   self.config.auto_ability = false
+  self.config.enable_ui_state = false
   self._is_on_capture_flsh = false
   self._capture_flash_time = 0
   self._capture_flash_percent = 0
@@ -202,8 +203,18 @@ function M:set_active(active)
   base.set_active(self, active)
 end
 
+function M:_can_update_fov()
+  if self._session_close_handled then
+    return false
+  end
+  if CsGameplayUtilitiesCameraUtil.IsInPhotographyMode() then
+    return true
+  end
+  return CsGameplayUtilitiesCameraUtil.QueryFovRatio() > 0
+end
+
 function M:_update_fov(immediately)
-  if not CsGameplayUtilitiesCameraUtil.IsInPhotographyMode() then
+  if not self:_can_update_fov() then
     return
   end
   if not immediately then
@@ -229,10 +240,25 @@ function M:register_events()
   self:add_evt_listener(EventID.ControllerUIChange, function(layout_version)
     UIUtil.set_active(self._obj_key_tips, InputManagerIns:is_key_mouse())
   end)
+  self:add_evt_listener(EventID.CameraControl.ClosePhotographCamera, function()
+    if self._session_close_handled then
+      return
+    end
+    self._session_close_handled = true
+    self:_on_press_close(true)
+  end)
+end
+
+function M:can_start_ability()
+  return GameplayUtilities_Avatar.PhotographyUIValidateState()
 end
 
 function M:on_open()
   base.on_open(self)
+  self._preview_session_id = (self._preview_session_id or 0) + 1
+  self._pending_preview_result = nil
+  self._is_preview_completion_pending = false
+  self._session_close_handled = false
   self.is_world_owner = CsGameplayUtilitiesPlayerUtil.IsLocalPlayerSceneOwner()
   self:start_ability()
   self._expression_id = 0
@@ -243,6 +269,8 @@ function M:on_open()
   self:_init_photography_mode()
   self._camera_focus_moved = false
   self:_refresh_fine_tuning_switch()
+  UIUtil.set_active(self._wheel_obj, true)
+  UIUtil.set_active(self._obj_content, true)
   UIUtil.set_active(self._btn_npc_reaction, true)
   UIUtil.set_active(self._obj_npc_come_icon, false)
   self._anim_npc_come_light:Stop()
@@ -277,23 +305,53 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  if self._preview_panel then
+    self._preview_panel:reset_after_parent_disable()
+  end
+  local pending_result = self._pending_preview_result
+  if pending_result and pending_result.session_id == self._preview_session_id then
+    self._is_preview_completion_pending = true
+    CsCoroutineManagerUtil.InvokeNextFrame(function()
+      if self._preview_session_id ~= pending_result.session_id then
+        return
+      end
+      self._is_preview_completion_pending = false
+      if self._pending_preview_result ~= pending_result then
+        return
+      end
+      self._pending_preview_result = nil
+      self:_handle_preview_saved(pending_result.photo_id, pending_result.session_id)
+    end)
+  end
   bubble_tip_data:set_limit(self, 2)
   self._ui_state_group_expression:SetState(0)
+  self:_refresh_mode_btn_select()
   UniversalRenderPipeline.EnableExcludeInCameraCapture()
   self._remove_lerp_timer = -1
   CsPhotographyManagerUtil.MouseForceShow = true
   self._fly_item:abort()
   self._dt_fly_finish:DORewind()
   UIUtil.set_active(self._obj_key_tips, InputManagerIns:is_key_mouse())
+  if self._pushed then
+    self._pushed = false
+    if not self.performance_camera and not CsGameplayUtilitiesCameraUtil.IsInPhotographyMode() then
+      self._session_close_handled = false
+      CsGameplayUtilitiesCameraUtil.SwitchPhotographyMode(self._photography_mode)
+    end
+  end
 end
 
 function M:on_close()
+  self._pending_preview_result = nil
+  self._is_preview_completion_pending = false
   base.on_close(self)
   self:stop_ability()
   self._invite_npc_panel:clear_all()
+  EventCenter.Broadcast(EventID.Performance.LuaCameraClose, nil)
 end
 
 function M:on_disable()
+  self._pushed = true
   bubble_tip_data:clear_limit(self)
   base.on_disable(self)
   UniversalRenderPipeline.DisableExcludeInCameraCapture()
@@ -308,7 +366,6 @@ function M:on_disable()
     CsPhotographyModuleUtil.ClearAffairPhotoTargetCache()
   end
   self._fly_item:abort()
-  EventCenter.Broadcast(EventID.Performance.LuaCameraClose, nil)
 end
 
 function M:update(deltaTime)
@@ -415,13 +472,24 @@ function M:_on_press_close(force)
   if not force and self:_check_performance_camera() or self._taking_photo then
     return
   end
+  if not force and self._is_preview_completion_pending then
+    return
+  end
+  local broadcastToSession = not self._session_close_handled
+  self._session_close_handled = true
   self:close_self()
-  EventCenter.Broadcast(EventID.CameraControl.ClosePhotographCamera)
+  if broadcastToSession then
+    EventCenter.Broadcast(EventID.CameraControl.ClosePhotographCamera, 0)
+  end
 end
 
 function M:on_destroy()
   base.on_destroy(self)
-  EventCenter.Broadcast(EventID.CameraControl.ClosePhotographCamera)
+  local should_broadcast = not self._session_close_handled
+  self._session_close_handled = true
+  if should_broadcast then
+    EventCenter.Broadcast(EventID.CameraControl.ClosePhotographCamera, 0)
+  end
 end
 
 function M:_build_player_info()
@@ -450,9 +518,13 @@ function M:_build_player_info()
 end
 
 function M:_take_capture(action)
-  if self._taking_photo then
+  if self:_try_block_player_camera() then
     return
   end
+  if self._taking_photo or self._is_preview_completion_pending then
+    return
+  end
+  local capture_session_id = self._preview_session_id
   if CsAlbumManagerUtil.localPhotoCount >= CsAlbumManagerUtil.MaxPhotoCount then
     UIUtil.show_tips_by_text_id("UI_Camera_Photo_Count_Limit_Tip")
     return
@@ -469,37 +541,48 @@ function M:_take_capture(action)
   UIUtil.set_active(self._shutter_eff, false)
   UIUtil.set_active(self._shutter_eff, true)
   CsCoroutineManagerUtil.Invoke(0.2833333, function()
+    if not self.is_active or self._preview_session_id ~= capture_session_id then
+      if self._preview_session_id == capture_session_id then
+        UIUtil.set_active(self._shutter_eff, false)
+        self._taking_photo = false
+      end
+      return
+    end
     UIUtil.set_active(self._shutter_eff, false)
     local x_offset = (1 - self._trans_inner.rect.width / UIManagerInstance.canvas_rect.rect.width) / 2
     local y_offset = (1 - self._trans_inner.rect.height / UIManagerInstance.canvas_rect.rect.height) / 2
     CsCameraManagerUtil.CreatePictureCenter(x_offset, y_offset, function(guid)
+      if not self.is_active or self._preview_session_id ~= capture_session_id then
+        if guid then
+          CsCameraManagerUtil.DiscardPhotoTexture(guid)
+        end
+        if self._preview_session_id == capture_session_id then
+          self._taking_photo = false
+        end
+        return
+      end
       local sprite = CsCameraManagerUtil.GetPhoto(guid)
       CsPhotographyModuleUtil.CacheQueryingEntityGuids()
       if is_null(sprite) == false then
         local clothing_and_appearance_info = CsPhotographyManagerUtil.DetectPlayerClothingAndAppearanceInfos()
+        local preview_session_id = capture_session_id
         local data = {
           mode = photo_module.PreviewMode.CameraPhoto,
           sprite = sprite,
           guid = guid,
+          is_session_valid = function()
+            return self.is_active and self._preview_session_id == preview_session_id
+          end,
           clothing_and_appearance_info = clothing_and_appearance_info,
           bp_photography_mode = self._photography_mode,
           bp_player_expression_id = self._expression_id,
           bp_invite_npc = self._invite_npc_panel:get_invited_npc_str(),
           bp_player_info = player_info,
           action = function(photo_id)
-            if not self.is_active then
+            if self._preview_session_id ~= preview_session_id then
               return
             end
-            self:show_main_panel()
-            if self.performance_camera then
-              self:_on_press_close(true)
-            elseif photo_id and photo_id ~= 0 then
-              if self._is_tracking_affair then
-                self:_check_affair_photo_complete(photo_id)
-              else
-                self:check_task_complete(photo_id)
-              end
-            end
+            self:_handle_preview_saved(photo_id, preview_session_id)
           end
         }
         InputManagerIns:set_mouse_active(true, false)
@@ -510,6 +593,25 @@ function M:_take_capture(action)
       self._taking_photo = false
     end)
   end)
+end
+
+function M:_handle_preview_saved(photo_id, preview_session_id)
+  if self._preview_session_id ~= preview_session_id then
+    return
+  end
+  if not self.is_active then
+    self._pending_preview_result = {photo_id = photo_id, session_id = preview_session_id}
+    return
+  end
+  self:show_main_panel()
+  if self.performance_camera then
+    self:_on_press_close(true)
+  elseif photo_id and photo_id ~= 0 then
+    self:_check_affair_photo_complete(photo_id)
+    if not self._is_tracking_affair then
+      self:check_task_complete(photo_id)
+    end
+  end
 end
 
 function M:on_level_destroy()
@@ -534,9 +636,15 @@ function M:_bind_callback()
     if self:_check_performance_camera() then
       return
     end
+    if self:_try_block_player_camera() then
+      return
+    end
     photo_module:open_album_page()
   end)
   self:bind_callback(self._btn_setting, function()
+    if self:_try_block_player_camera() then
+      return
+    end
     self._setting_panel:set_active(true)
   end)
   self:bind_callback(self._toggle_hide_ui, pack(self, M._on_hide_ui_toggle_changed))
@@ -546,6 +654,9 @@ function M:_bind_callback()
 end
 
 function M:_press_invite_npc()
+  if self:_try_block_player_camera() then
+    return
+  end
   CsPhotographyManagerUtil.UpdateAllInvitationNpc()
   if self._invite_npc_panel:has_npc_invitation_count() then
     self:hide_main_panel()
@@ -575,11 +686,16 @@ function M:set_player_ctrl_cfg(move_ctrl, camera_ctrl, ability_ctrl)
     ability = ability_ctrl
   }
   self.config.player_ctrl_cfg.ctrl_cfg = ctrl_cfg
-  player_controller:apply_player_ctrl_cfg(self, {ctrl_cfg = ctrl_cfg})
+  if self.is_active and UIManagerInstance:is_top(self.guid) then
+    player_controller:apply_player_ctrl_cfg(self, {ctrl_cfg = ctrl_cfg})
+  end
 end
 
 function M:_press_npc_reaction()
   if self:_check_performance_camera() then
+    return
+  end
+  if self:_try_block_player_camera() then
     return
   end
   self._anim_npc_come_light:Stop()
@@ -620,6 +736,9 @@ function M:_on_camera_position_offset(dir)
 end
 
 function M:_on_reset()
+  if self:_try_block_player_camera() then
+    return
+  end
   if self._photography_mode == PhotographyMode.SelfPortrait then
     self._camera_stand_switch:SetStage(0, false)
     CsGameplayUtilitiesCameraUtil.SwitchSelfieLocation(0)
@@ -633,6 +752,9 @@ end
 
 function M:_on_camera_stand_switch(stage)
   if self:_check_performance_camera() then
+    return
+  end
+  if self:_try_block_player_camera() then
     return
   end
   CsGameplayUtilitiesCameraUtil.SwitchSelfieLocation(stage)
@@ -661,6 +783,9 @@ function M:_on_mode_switch(mode)
 end
 
 function M:_change_to_first()
+  if self:_try_block_player_camera() then
+    return
+  end
   if self._need_refresh_express_btn then
     self:_stop_player_expression()
   end
@@ -673,11 +798,17 @@ function M:_change_to_first()
 end
 
 function M:_change_to_third()
+  if self:_try_block_player_camera() then
+    return
+  end
   self._ui_state_group_expression:SetState(0)
   self:_change_photography_mode(PhotographyMode.ThirdPerson)
 end
 
 function M:_change_to_selfie()
+  if self:_try_block_player_camera() then
+    return
+  end
   if self._need_refresh_express_btn then
     self:_stop_player_expression()
   end
@@ -778,7 +909,10 @@ function M:_press_expression()
   if self:_check_performance_camera() then
     return
   end
-  if GameplayUtilities_Avatar.UIValidateState(StateTags.Tags.state_system_reaction) == false then
+  if self:_try_block_player_camera() then
+    return
+  end
+  if not Lua3CUtil.can_enter_function_entrance(FunctionEntranceType.ChatAction, false) then
     return
   end
   if self._photography_mode == PhotographyMode.ThirdPerson or self._photography_mode == PhotographyMode.SelfPortrait then
@@ -883,10 +1017,14 @@ function M:_refresh_fine_tuning_switch()
   else
     self._ui_state_group_first:SetState(0)
   end
+  self:_refresh_mode_btn_select()
+  UIUtil.set_active(self._obj_role_position, self._photography_mode == PhotographyMode.ThirdPerson)
+end
+
+function M:_refresh_mode_btn_select()
   self._btn_third:SetSelect(self._photography_mode == PhotographyMode.ThirdPerson)
   self._btn_selfie:SetSelect(self._photography_mode == PhotographyMode.SelfPortrait)
   self._btn_first:SetSelect(self._photography_mode == PhotographyMode.FirstPerson)
-  UIUtil.set_active(self._obj_role_position, self._photography_mode == PhotographyMode.ThirdPerson)
 end
 
 local ExpressionBtnState = {UnSelect = 0, Select = 1}
@@ -929,6 +1067,13 @@ function M:_check_performance_camera()
     return true
   end
   return false
+end
+
+function M:_try_block_player_camera()
+  if self.performance_camera then
+    return false
+  end
+  return photo_module:try_block_camera_with_tip()
 end
 
 function M:_refresh_tracking()
@@ -1043,7 +1188,7 @@ function M:fly_save_photo_item(photo_id, callback)
     local pos = self._trans_fly_pic.parent:InverseTransformPoint(self._btn_album.transform.position)
     local target_pos = Vector2(pos.x, pos.y)
     local start_pos = Vector2.zero
-    local duration = 0.4
+    local duration = 0.28
     self._fly_item:set_extra_data({
       sprite = sprite,
       start_pos = start_pos,
@@ -1082,22 +1227,23 @@ function M:_check_affair_photo_complete(photo_id)
   if not photo_id or photo_id == 0 then
     return
   end
-  if CsPhotographyModuleUtil.IsAffairPhotoTargetInFrame(self._affair_npc_id, self._affair_affair_id) then
-    local has_affair, affair_data = CsNpcGrowthModuleUtil.TryGetAffairData(self._affair_npc_id, self._affair_affair_id)
-    if not has_affair or is_null(affair_data) then
-      return
-    end
-    if affair_data.AffairId == 206 then
-      CsPhotographyModuleUtil.RequestUploadAffairPhoto(self._affair_npc_id, self._affair_affair_id, photo_id)
-    elseif affair_data.AffairId == 41 then
-      CsPhotographyModuleUtil.RequestAffairPhotoComplete(self._affair_npc_id, self._affair_affair_id, photo_id)
-    end
-    CsCoroutineManagerUtil.Invoke(1, function()
-      if self.is_active then
-        self:_refresh_tracking()
+  local has_tracking, npc_id, affair_id = CsPhotographyModuleUtil.TryGetTrackingPhotoAffair()
+  if has_tracking and CsPhotographyModuleUtil.IsAffairPhotoTargetInFrame(npc_id, affair_id) then
+    local has_affair, affair_data = CsNpcGrowthModuleUtil.TryGetAffairData(npc_id, affair_id)
+    if has_affair and not is_null(affair_data) then
+      if affair_data.AffairId == 206 then
+        CsPhotographyModuleUtil.RequestUploadAffairPhoto(npc_id, affair_id, photo_id)
+      elseif affair_data.AffairId == 41 then
+        CsPhotographyModuleUtil.RequestAffairPhotoComplete(npc_id, affair_id, photo_id)
       end
-    end)
+      CsCoroutineManagerUtil.Invoke(1, function()
+        if self.is_active then
+          self:_refresh_tracking()
+        end
+      end)
+    end
   end
+  CsPhotographyModuleUtil.CheckAffairPhotoCompleteAndRequest(photo_id)
 end
 
 return M

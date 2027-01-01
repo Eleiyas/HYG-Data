@@ -9,6 +9,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self._item = self:add_panel(item_module.item_v2_panel_cls_name, self._trans_item)
 end
 
 function M:on_destroy()
@@ -28,13 +29,9 @@ function M:refresh(cfg_id, need_count)
     return
   end
   UIUtil.set_text(self._txt_name, cfg.name or "")
-  if string.is_valid(cfg.icon) then
-    UIUtil.set_image(self._img_icon, cfg.icon, self:get_load_proxy())
-  end
+  self._item:set_item_data(self._cfg_id, nil)
+  self._item:bind_item_info_btn(self._cfg_id)
   UIUtil.set_text(self._txt_num, "x" .. tostring(self._need_count))
-  if not_null(self._state_group_rank) then
-    self._state_group_rank:SetState(cfg.rank)
-  end
 end
 
 function M:_format_num_text(owned, need)

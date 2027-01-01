@@ -190,6 +190,9 @@ function M:_on_reward_item_click(item_id)
 end
 
 function M:_claim_reward()
+  if theme_season_module:try_block_theme_season_with_tip() then
+    return
+  end
   local bp_story_id = self._data and self._data.id or 0
   if bp_story_id <= 0 then
     return

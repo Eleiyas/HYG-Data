@@ -200,7 +200,7 @@ function M:_on_target_gift_click(data)
       num = ctx.gift_item_num or 1
     }
   end
-  common_ui_module:show_item_common_confirm_dialog(string.is_valid(ctx.confirm_title_key) and UIUtil.get_text_by_id(ctx.confirm_title_key) or "", confirm_text, items, UIUtil.get_text_by_id("Common_No"), nil, UIUtil.get_text_by_id("Common_Yes"), function()
+  common_ui_module:show_item_common_confirm_dialog(string.is_valid(ctx.confirm_title_key) and UIUtil.get_text_by_id(ctx.confirm_title_key) or "", confirm_text, items, UIUtil.get_text_by_id("Common_No"), nil, UIUtil.get_text_by_id("Common_Confirm"), function()
     self:_do_gift(data)
   end, true, nil)
 end

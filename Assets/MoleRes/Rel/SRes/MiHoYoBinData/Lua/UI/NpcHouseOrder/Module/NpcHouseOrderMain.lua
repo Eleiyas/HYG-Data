@@ -17,8 +17,6 @@ function npc_house_order_module:add_event()
   self._events[EventID.LuaCloseHouseOrderTip] = pack(self, npc_house_order_module._close_tip)
   self._events[EventID.LuaShowHouseOrderFinish] = pack(self, npc_house_order_module._on_house_order_finish)
   self._events[EventID.LuaShowHouseOrderDetail] = pack(self, npc_house_order_module._show_order_detail)
-  self._events[EventID.OnVirtualNpcCreateComplete] = pack(self, npc_house_order_module._on_npc_create)
-  self._events[EventID.LuaReleaseForcedNpc] = pack(self, npc_house_order_module._release_forced_npc)
   self._events[EventID.NpcHouseOrderSwitchCameraPoint] = pack(self, npc_house_order_module._on_switch_camera_point)
   self._events[EventID.LuaSetLoadingState] = pack(self, npc_house_order_module.on_loading_end)
   self._events[EventID.WorldEdit.Common.OnExitRuntimeEditModeSuccess] = pack(self, npc_house_order_module._do_submit_order)
@@ -47,32 +45,6 @@ function npc_house_order_module:remove_event()
       lua_event_module:remove_listener(event_id, fun)
     end
     self._lua_events = nil
-  end
-end
-
-function npc_house_order_module:_release_forced_npc()
-  if self.house_order_data and self.house_order_data.force_pulled then
-    CsNpcUtil.ResumeNpc(self.house_order_data.npc_guid, self.house_order_data.npc_id)
-    self.house_order_data.force_pulled = false
-  end
-  if self.edit_order_data and self.edit_order_data.force_pulled then
-    CsNpcUtil.ResumeNpc(self.edit_order_data.npc_guid, self.edit_order_data.npc_id)
-    self.edit_order_data.force_pulled = false
-  end
-end
-
-function npc_house_order_module:_on_npc_create(guid)
-  if self.house_order_data and self.house_order_data.npc_guid == guid and self.house_order_data.wait_for_create then
-    self.house_order_data.wait_for_create = false
-    CsCoroutineManagerUtil.InvokeNextFrame(function()
-      self:_internal_play_accept_performance()
-    end)
-  end
-  if self.edit_order_data and self.edit_order_data.npc_guid == guid and self.edit_order_data.wait_for_create then
-    self.edit_order_data.wait_for_create = false
-    CsCoroutineManagerUtil.InvokeNextFrame(function()
-      self:_internal_play_evaluate_performance()
-    end)
   end
 end
 
@@ -110,8 +82,16 @@ function npc_house_order_module:show_delivery_performance()
       if self.camera_ctrl then
         self.camera_ctrl:SwitchToCameraPointByName("Stand", true)
       end
+      local graph = CsPerformanceManagerUtil.GetCurGraph()
+      local found, actor = false
+      if graph then
+        found, actor = graph:TryGetActor("Actor0")
+      end
       local succ, pos = self:_get_empty_pos()
-      if succ then
+      if found and actor and actor.IsValid and succ then
+        EntityUtil.hide_or_show_avatar(actor.Guid, true, 0)
+        EntityUtil.stop_avavar_move(actor.Guid)
+        EntityUtil.set_entity_position_by_guid(actor.Guid, pos.x, pos.y, pos.z)
         local target_quaternion
         if self.camera_look and self.camera_target then
           self.camera_look:LookAt(self.camera_target)
@@ -119,15 +99,12 @@ function npc_house_order_module:show_delivery_performance()
           self.camera_look:SetLocalEulerAnglesZ(0)
           target_quaternion = self.camera_look.rotation
         end
-        self.delivery_npc = EntityUtil.create_virtual_npc(self.edit_order_data.npc_id, pos, target_quaternion or Quaternion.identity)
-        if self.delivery_npc ~= 0 then
-          EventCenter.Broadcast(EventID.Performance.OnNpcHouseOrderShowPageEnd, self.delivery_npc)
-          CsCoroutineManagerUtil.InvokeNextFrame(function()
-            UIManagerInstance:open("UI/NpcHouseOrder/MiYouZhuEndPage")
-          end)
-        else
-          on_early_stop()
-        end
+        target_quaternion = target_quaternion or Quaternion.identity
+        EntityUtil.set_entity_rotation_by_guid(actor.Guid, target_quaternion.x, target_quaternion.y, target_quaternion.z, target_quaternion.w)
+        EventCenter.Broadcast(EventID.Performance.OnNpcHouseOrderShowPageEnd, actor.Guid)
+        CsCoroutineManagerUtil.InvokeNextFrame(function()
+          UIManagerInstance:open("UI/NpcHouseOrder/MiYouZhuEndPage")
+        end)
       else
         on_early_stop()
       end
@@ -147,11 +124,7 @@ function npc_house_order_module:_get_empty_pos()
 end
 
 function npc_house_order_module:delivery_performance_end()
-  if self.delivery_npc and self.delivery_npc ~= 0 then
-    EntityUtil.destroy_entity_by_guid(self.delivery_npc)
-  end
   EntityUtil.hide_or_show_all_avatar(true, 0.1, true)
-  self.delivery_npc = 0
   CsPlayerVisitModuleUtil.WorldTempCloseVisitReq(player_visit_module.world_temp_close_visit_reason.npc_room_edit, true)
 end
 
@@ -238,6 +211,11 @@ function npc_house_order_module:_on_switch_camera_point(data)
 end
 
 function npc_house_order_module:on_loading_end(state)
+  if self._screenshot_original_lod_bias ~= nil then
+    QualitySettings.lodBias = self._screenshot_original_lod_bias
+    self._screenshot_original_lod_bias = nil
+  end
+  GameplayUtilities.MiTai.UnregisterRoomStreamingAnchor()
   npc_house_order_module:dispose_camera_controller()
   self:_close_tip()
   if state then
@@ -270,13 +248,7 @@ function npc_house_order_module:_on_world_temp_close_count_down()
   if not self.house_order_data or not GameSceneUtility.IsCurrentSceneNpcHome(self.house_order_data.npc_id) then
     return
   end
-  self.house_order_data.force_pulled = false
-  self.house_order_data.npc_guid = 0
-  self.house_order_data.wait_for_create = false
-  npc_house_order_module:pull_npc_to_home_for_accept(self.house_order_data.npc_id)
-  if self.house_order_data.force_pulled == false then
-    self:_internal_play_accept_performance()
-  end
+  self:_internal_play_accept_performance()
 end
 
 function npc_house_order_module:_on_world_temp_close_visit_failed()
@@ -290,17 +262,14 @@ function npc_house_order_module:_on_world_temp_close_visit_failed()
 end
 
 function npc_house_order_module:_internal_play_accept_performance()
-  local npc_entity = GameplayUtilities_Entities.GetEntity(self.house_order_data.npc_guid)
-  if npc_entity then
-    UIManagerInstance:close_all_stack_window_without_main_page()
-    
-    local function accept_callback()
-      self:_release_forced_npc()
-      CsPlayerVisitModuleUtil.WorldTempCloseVisitReq(player_visit_module.world_temp_close_visit_reason.npc_room_edit, true)
-    end
-    
-    CsPerformanceManagerUtil.ShowPerformance(self.house_order_data.quest_cfg.performancid1, accept_callback, npc_entity.Guid)
+  CsMiTaiModuleUtil.curOrder = CsMiTaiModuleUtil.FindOrder(self.house_order_data.order.OrderCfgId)
+  UIManagerInstance:close_all_stack_window_without_main_page()
+  
+  local function accept_callback()
+    CsPlayerVisitModuleUtil.WorldTempCloseVisitReq(player_visit_module.world_temp_close_visit_reason.npc_room_edit, true)
   end
+  
+  CsPerformanceManagerUtil.ShowPerformance(self.house_order_data.quest_cfg.performancid1, accept_callback)
 end
 
 function npc_house_order_module:play_evaluate_performance(order)
@@ -309,30 +278,21 @@ function npc_house_order_module:play_evaluate_performance(order)
     self.edit_order_data = {
       order = order,
       quest_cfg = quest_cfg,
-      npc_id = quest_cfg.npcid,
-      force_pulled = false,
-      npc_guid = 0,
-      wait_for_create = false
+      npc_id = quest_cfg.npcid
     }
-    npc_house_order_module:pull_npc_to_home_evaluate(quest_cfg.npcid)
-    if self.edit_order_data.force_pulled == false then
-      self:_internal_play_evaluate_performance()
-    end
+    self:_internal_play_evaluate_performance()
   end
 end
 
 function npc_house_order_module:_internal_play_evaluate_performance()
-  local npc_entity = GameplayUtilities_Entities.GetEntity(self.edit_order_data.npc_guid)
-  if npc_entity then
-    UIManagerInstance:close_all_stack_window_without_main_page()
-    
-    local function finish_callback()
-      self:delivery_performance_end()
-      self:exit_order_camera()
-    end
-    
-    CsPerformanceManagerUtil.ShowPerformance(self.edit_order_data.quest_cfg.performancid2, finish_callback, npc_entity.Guid)
+  UIManagerInstance:close_all_stack_window_without_main_page()
+  
+  local function finish_callback()
+    self:delivery_performance_end()
+    self:exit_order_camera()
   end
+  
+  CsPerformanceManagerUtil.ShowPerformance(self.edit_order_data.quest_cfg.performancid2, finish_callback)
 end
 
 function npc_house_order_module:add_entry(uiwindow, entry_pool, active_entries, prefab_transform, parent_transform, panel_class, refresh_callback)
@@ -836,8 +796,16 @@ function npc_house_order_module:_do_settle_order(args)
     if is_success then
       CsBlackScreenManagerUtil.ShowBlackScreen(0.25, Color.black, function()
         CsGameplayUtilitiesCameraUtil.PushState("RoomEditPhoto")
+        GameplayUtilities.MiTai.RegisterRoomStreamingAnchor()
+        self._screenshot_original_lod_bias = QualitySettings.lodBias
+        QualitySettings.lodBias = 5
         CsCoroutineManagerUtil.InvokeAfterFrames(20, function()
           GameplayUtilities.MiTai.CaptureAndSaveNpcHouseOrderScreenShot(args.orderId, function(success)
+            if self._screenshot_original_lod_bias ~= nil then
+              QualitySettings.lodBias = self._screenshot_original_lod_bias
+              self._screenshot_original_lod_bias = nil
+            end
+            GameplayUtilities.MiTai.UnregisterRoomStreamingAnchor()
             EntityUtil.hide_or_show_all_avatar(true, 0, true)
             CsGameplayUtilitiesCameraUtil.PopState("RoomEditPhoto")
             if not success then

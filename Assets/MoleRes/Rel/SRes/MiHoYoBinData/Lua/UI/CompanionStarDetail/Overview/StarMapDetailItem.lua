@@ -5,7 +5,6 @@ function M:on_create()
   base.on_create(self)
   local extra_data = self:get_extra_data()
   self._curr_lv_cfgs = extra_data and extra_data.cfgs or {}
-  self._funtion = extra_data.call_funtion
   self._detial_item = {}
 end
 
@@ -16,7 +15,7 @@ end
 function M:set_data()
 end
 
-function M:refresh_detail(cfgs, status, is_last)
+function M:refresh_detail(cfgs, status)
   self._curr_lv_cfgs = cfgs
   UIUtil.set_text(self._txt_like_level, self._curr_lv_cfgs[1].favorlevel)
   self._ui_state_group:SetState(status)
@@ -39,11 +38,6 @@ function M:refresh_detail(cfgs, status, is_last)
     else
       UIUtil.set_active(self._detial_item[i].rect_trans, false)
     end
-  end
-  if is_last then
-    CsCoroutineManagerUtil.InvokeNextFrame(function()
-      self._funtion()
-    end)
   end
 end
 

@@ -75,11 +75,12 @@ function M:refresh(index, model)
   self.holder:set_detail_msg_index(self._index)
   local data = self.holder:get_message_data(index)
   UIUtil.set_text(self._txt_name, data.PlayerNickname)
-  UIUtil.set_text(self._txt_time, os.date("%Y/%m/%d", data.Timestamp))
+  local date_time = TimeUtil.ChangeServerUtcTimeToServerLocalTime(data.Timestamp)
+  UIUtil.set_text(self._txt_time, TextMapFormatUtil.FormatDateYMD(date_time))
   UIUtil.set_text(self._txt_msg, data.Content)
-  UIUtil.set_text(self._txt_limit, "<size=64>" .. self._index .. "</size>" .. [[
+  UIUtil.set_text(self._txt_limit, "<size=64>" .. TextMapFormatUtil.FormatInteger(self._index) .. "</size>" .. [[
 
-/]] .. self.holder:get_message_count())
+/]] .. TextMapFormatUtil.FormatInteger(self.holder:get_message_count()))
   local head_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), data.AvatarId)
   if head_cfg then
     UIUtil.set_image(self._img_head, head_cfg.respath, self:get_load_proxy())

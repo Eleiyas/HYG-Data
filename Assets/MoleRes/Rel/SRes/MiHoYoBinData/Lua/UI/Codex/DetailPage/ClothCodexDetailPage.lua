@@ -3,6 +3,8 @@ local M = G.Class("ClothCodexDetailPage", base_class)
 local base = base_class
 local CAM_STATE = "CodexAppearance1"
 local MAX_TEMP_PLAYER_RETRY = 180
+local MAX_TEMP_PLAYER_READY_RETRY = 1800
+local TEMP_PLAYER_READY_POLL_INTERVAL = 60
 local TARGET_SCREEN_RATIO = 0.3
 
 function M:init()
@@ -12,8 +14,10 @@ function M:init()
   self._look_target = nil
   self._player_root = nil
   self._temp_player_created = false
+  self._applied_suite_key = nil
   self._temp_player_retry_coroutine = nil
   self._temp_player_retry_count = 0
+  self._temp_player_ready_retry_count = 0
   self._camera_retry_coroutine = nil
   self._screen_pos_coroutine = nil
   self._defer_first_temp_player_create = false
@@ -68,7 +72,6 @@ function M:on_disable()
   self._follow_base_pos = nil
   self._look_base_pos = nil
   self._cached_dx = nil
-  ModelPreviewManagerIns:hide()
   base.on_disable(self)
 end
 
@@ -82,7 +85,7 @@ function M:on_destroy()
   self._follow_base_pos = nil
   self._look_base_pos = nil
   self._cached_dx = nil
-  ModelPreviewManagerIns:hide()
+  self:_release_model_preview()
   base.on_destroy(self)
 end
 
@@ -221,7 +224,7 @@ function M:_refresh_left_display()
   end
   UIUtil.set_text(self._txt_title, self:_get_page_title())
   UIUtil.set_active(self._obj_outline, is_package)
-  ModelPreviewManagerIns:hide()
+  self:_hide_model_preview()
   UIUtil.set_active(self._trans_pic_group, false)
   UIUtil.set_active(self._img_item_icon, false)
   self:_refresh_cloth_model(is_package)
@@ -232,7 +235,7 @@ function M:_refresh_left_gm_mode()
   self._ui_state_group:SetState(0)
   UIUtil.set_text(self._txt_title, "GM_" .. tostring(self._gm_item_id))
   UIUtil.set_active(self._obj_outline, false)
-  ModelPreviewManagerIns:hide()
+  self:_hide_model_preview()
   UIUtil.set_active(self._trans_pic_group, false)
   UIUtil.set_active(self._img_item_icon, false)
   UIUtil.set_active(self._txt_date, false)
@@ -246,8 +249,7 @@ function M:_refresh_cloth_model(is_package)
     self:_pop_camera()
     self:_clear_camera_retry()
     local item_id = self._gm_mode and self._gm_item_id or self.item_data.IdCfg.id
-    ModelPreviewManagerIns:set_use_separate_scale(false)
-    ModelPreviewManagerIns:show_item_by_id(self._trans_model, item_id)
+    self:_show_model_preview(item_id)
     return
   end
   if is_null(self._player_root) then
@@ -259,18 +261,22 @@ function M:_refresh_cloth_model(is_package)
   end
   if self._temp_player_created and not CsAppearanceManagerUtil.HasTempPlayer() then
     self._temp_player_created = false
+    self._applied_suite_key = nil
   end
   if self._defer_first_temp_player_create and not self._temp_player_created then
     self:_schedule_temp_player_retry(is_package)
     return
   end
+  local suite_ids = self:_collect_suite_ids()
   if not self._temp_player_created then
-    CsAppearanceManagerUtil.CreateTempPlayerForCodex(self._player_root)
+    CsAppearanceManagerUtil.CreateTempPlayerForCodexWithSuite(self._player_root, suite_ids)
     self._temp_player_created = CsAppearanceManagerUtil.HasTempPlayer()
     if not self._temp_player_created then
       self:_schedule_temp_player_retry(is_package)
       return
     end
+    self._temp_player_ready_retry_count = 0
+    self._applied_suite_key = self:_get_suite_key(suite_ids)
   end
   if not CsAppearanceManagerUtil.IsTempPlayerDressUpReady() then
     self:_schedule_temp_player_retry(is_package)
@@ -278,15 +284,30 @@ function M:_refresh_cloth_model(is_package)
   end
   self:_clear_temp_player_retry()
   self._player_rotation_y = 0
-  local ids = self.item_data.PackageItemIds
-  if ids and 0 < ids.Count then
-    local arr = {}
+  local suite_key = self:_get_suite_key(suite_ids)
+  if 0 < #suite_ids and suite_key ~= self._applied_suite_key then
+    CsAppearanceManagerUtil.TempPlayerPutOnCodexSuite(suite_ids)
+    self._applied_suite_key = suite_key
+  end
+  self:_push_camera()
+end
+
+function M:_collect_suite_ids()
+  local arr = {}
+  local ids = self.item_data and self.item_data.PackageItemIds
+  if ids and ids.Count > 0 then
     for i = 0, ids.Count - 1 do
       arr[#arr + 1] = ids[i]
     end
-    CsAppearanceManagerUtil.TempPlayerPutOnCodexSuite(arr)
   end
-  self:_push_camera()
+  return arr
+end
+
+function M:_get_suite_key(suite_ids)
+  if not suite_ids or #suite_ids == 0 then
+    return nil
+  end
+  return table.concat(suite_ids, ",")
 end
 
 function M:_destroy_temp_player()
@@ -294,17 +315,31 @@ function M:_destroy_temp_player()
     CsAppearanceManagerUtil.DestroyTempPlayer()
     self._temp_player_created = false
   end
+  self._applied_suite_key = nil
 end
 
 function M:_schedule_temp_player_retry(is_package)
   if self._temp_player_retry_coroutine ~= nil then
     return
   end
-  if self._temp_player_retry_count >= MAX_TEMP_PLAYER_RETRY then
+  if not self._temp_player_created and self._temp_player_retry_count >= MAX_TEMP_PLAYER_RETRY then
     return
   end
-  self._temp_player_retry_count = self._temp_player_retry_count + 1
-  self._temp_player_retry_coroutine = CsCoroutineManagerUtil.InvokeAfterFrames(1, function()
+  local retry_frames = 1
+  if self._temp_player_created then
+    if self._temp_player_ready_retry_count < MAX_TEMP_PLAYER_READY_RETRY then
+      self._temp_player_ready_retry_count = self._temp_player_ready_retry_count + 1
+    else
+      if self._temp_player_ready_retry_count == MAX_TEMP_PLAYER_READY_RETRY then
+        Logger.LogWarning("[ClothCodexDetailPage] Temp player readiness retry limit reached; switching to low-frequency polling")
+        self._temp_player_ready_retry_count = self._temp_player_ready_retry_count + 1
+      end
+      retry_frames = TEMP_PLAYER_READY_POLL_INTERVAL
+    end
+  else
+    self._temp_player_retry_count = self._temp_player_retry_count + 1
+  end
+  self._temp_player_retry_coroutine = CsCoroutineManagerUtil.InvokeAfterFrames(retry_frames, function()
     self._temp_player_retry_coroutine = nil
     self._defer_first_temp_player_create = false
     if not self.is_active then
@@ -320,6 +355,7 @@ function M:_clear_temp_player_retry()
     self._temp_player_retry_coroutine = nil
   end
   self._temp_player_retry_count = 0
+  self._temp_player_ready_retry_count = 0
 end
 
 function M:close_self()

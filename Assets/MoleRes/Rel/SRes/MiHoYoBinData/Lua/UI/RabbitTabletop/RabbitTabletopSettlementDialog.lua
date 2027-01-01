@@ -22,12 +22,14 @@ function M:on_create()
   self._item_cls = "UI/RabbitTabletop/RabbitTabletopSettlementItem"
   self._coin_view = self:add_panel(coin_item_view_cls, self._obj_coin_item, {
     coin_id = back_bag_module.coin_type.galactic_bazaar,
-    auto_update = false
+    auto_update = false,
+    on_coin_click = pack(self, M._on_coin_click)
   })
 end
 
 function M:on_enable()
   base.on_enable(self)
+  UIUtil.set_active(self._trans_stencil, false)
   local cfg = ExcelDataUtil.get_value(typeof(BUnoConstantCfg), 1)
   self._countdown = cfg and cfg.overwindowtime or AUTO_EXIT_SECONDS
   self:_refresh_ui()
@@ -78,6 +80,17 @@ end
 function M:_add_ui_listener()
   self:bind_callback(self._btn_bg, pack(self, M._on_btn_bg_click))
   self:bind_callback(self._btn_close, pack(self, M._on_btn_close_click))
+end
+
+function M:_on_coin_click(coin_id)
+  local item_info_dlg = item_module:open_item_info_dialog_by_data({
+    cfg_id = coin_id,
+    num = back_bag_module:get_coin_or_item_num(coin_id),
+    on_close = function()
+      UIUtil.set_active(self._trans_stencil, false)
+    end
+  })
+  UIUtil.set_active(self._trans_stencil, item_info_dlg ~= nil)
 end
 
 function M:_on_btn_bg_click()
@@ -196,7 +209,12 @@ function M:_refresh_reward_resultend(reward_count, reward_items, is_in_metro_sce
     if entry and not_null(entry.obj) and entry.panel ~= nil then
       UIUtil.set_active(entry.obj, true)
       entry.panel:set_item_data(reward_item.cfg_id, reward_item.num, nil)
-      entry.panel:bind_item_info_btn(reward_item.cfg_id)
+      local btn = entry.panel:get_btn()
+      if btn ~= nil then
+        entry.panel:bind_callback(btn, function()
+          self:_on_coin_click(reward_item.cfg_id)
+        end)
+      end
     end
   end
   for i = #final_rewards + 1, #self._reward_item_entries do

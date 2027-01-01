@@ -23,6 +23,9 @@ function M:init()
   self._group_signature = nil
   self._current_node_changed_cb = nil
   self._store_cfg_map = nil
+  self._worn_items = {}
+  self._taken_off_slot_set = {}
+  self._taken_off_records = {}
 end
 
 function M:on_create()
@@ -44,17 +47,41 @@ function M:show(data, callbacks)
   self._npc_id = data.npc_id or 0
   self._shape = data.shape or 0
   self._resident_npc_id_set = data.resident_npc_id_set or {}
+  self._worn_items = data.worn_items or {}
+  self._taken_off_slot_set = {}
+  self._taken_off_records = {}
   self._preset_by_slot = self:_copy_preset_map(data.preset_map or {})
+  self:_apply_taken_off_marks()
   self:_build_groups()
   self:_refresh_empty_state()
   self:_remove_invalid_presets()
+  self:_seed_presets_from_worn_items()
   self:_rebuild_selected_item_key_map()
   self:_refresh_category_panel(true)
   self:_refresh_grouped_scroller(true)
 end
 
 function M:get_preset_map()
-  return self:_copy_preset_map(self._preset_by_slot)
+  local result = self:_copy_preset_map(self._preset_by_slot)
+  for slot_key, record in pairs(self._taken_off_records or {}) do
+    if result[slot_key] == nil then
+      result[slot_key] = self:_copy_item_data(record)
+    end
+  end
+  return result
+end
+
+function M:_is_worn_item(item_data)
+  local worn_guid = item_data and item_data.guid or 0
+  if worn_guid <= 0 then
+    return false
+  end
+  for _, worn_item in ipairs(self._worn_items or {}) do
+    if worn_item and 0 < (worn_item.guid or 0) and worn_item.guid == worn_guid then
+      return true
+    end
+  end
+  return false
 end
 
 function M:_build_groups()
@@ -111,13 +138,15 @@ function M:_build_categories(group_map)
     if 0 < fst_id then
       local group = group_map[fst_id]
       local has_items = group ~= nil and 0 < #(group.items or {})
-      self._categories[#self._categories + 1] = {
-        category_id = fst_id,
-        title = npc_cloth_module.get_fst_classify_title(fst_id),
-        icon = self:_get_category_icon(fst_id),
-        interactable = has_items,
-        stock_state = has_items and CATEGORY_STOCK_STATE_IN_STOCK or CATEGORY_STOCK_STATE_EMPTY
-      }
+      if has_items then
+        self._categories[#self._categories + 1] = {
+          category_id = fst_id,
+          title = npc_cloth_module.get_fst_classify_title(fst_id),
+          icon = self:_get_category_icon(fst_id),
+          interactable = true,
+          stock_state = CATEGORY_STOCK_STATE_IN_STOCK
+        }
+      end
     end
   end
   table.sort(self._categories, function(a, b)
@@ -155,7 +184,73 @@ function M:_collect_source_items()
   if self._resident_npc_id_set[self._npc_id] == true then
     self:_append_npc_warehouse_items(result)
   end
+  self:_append_worn_items(result)
   return result
+end
+
+function M:_append_worn_items(result)
+  local seen_key_map = {}
+  for _, item in ipairs(result) do
+    if item and item.key ~= nil then
+      seen_key_map[item.key] = true
+    end
+  end
+  for _, worn_item in ipairs(self._worn_items or {}) do
+    if worn_item and 0 < (worn_item.item_id or 0) then
+      local snapshot = npc_cloth_module.copy_item_snapshot(worn_item, worn_item.source_type, worn_item.source_npc_id)
+      if snapshot and npc_cloth_module.is_npc_cloth_item(snapshot.item_id) and snapshot.key ~= nil and not seen_key_map[snapshot.key] then
+        result[#result + 1] = snapshot
+        seen_key_map[snapshot.key] = true
+      end
+    end
+  end
+end
+
+function M:_seed_presets_from_worn_items()
+  local occupied_slot_set = {}
+  for _, item_data in pairs(self._preset_by_slot or {}) do
+    if item_data then
+      for slot_id, _ in pairs(self:_get_item_slot_set(item_data)) do
+        occupied_slot_set[slot_id] = true
+      end
+    end
+  end
+  for _, worn_item in ipairs(self._worn_items or {}) do
+    if worn_item and 0 < (worn_item.item_id or 0) then
+      local snapshot = npc_cloth_module.copy_item_snapshot(worn_item, worn_item.source_type, worn_item.source_npc_id)
+      local slot_key = snapshot and snapshot.slot_key or 0
+      local should_seed = snapshot ~= nil and 0 < slot_key and self._taken_off_slot_set[slot_key] ~= true and self._preset_by_slot[slot_key] == nil
+      if should_seed then
+        local conflict = false
+        for slot_id, _ in pairs(self:_get_item_slot_set(snapshot)) do
+          if occupied_slot_set[slot_id] == true then
+            conflict = true
+            break
+          end
+        end
+        if not conflict then
+          self._preset_by_slot[slot_key] = self:_copy_item_data(snapshot)
+          for slot_id, _ in pairs(self:_get_item_slot_set(snapshot)) do
+            occupied_slot_set[slot_id] = true
+          end
+        end
+      end
+    end
+  end
+end
+
+function M:_apply_taken_off_marks()
+  self._taken_off_slot_set = {}
+  for _, item_data in pairs(self._preset_by_slot or {}) do
+    if item_data and item_data.taken_off == true then
+      local slot_key = npc_cloth_module.get_outfit_slot_key(item_data.item_id)
+      if 0 < slot_key then
+        self._taken_off_slot_set[slot_key] = true
+        self._taken_off_records[slot_key] = self:_copy_item_data(item_data)
+        self._preset_by_slot[slot_key] = nil
+      end
+    end
+  end
 end
 
 function M:_append_packet_items(result)
@@ -251,6 +346,34 @@ function M:_build_item_context()
   }
 end
 
+function M:_get_item_slot_set(item_data)
+  return npc_cloth_module.get_outfit_slot_set(item_data and item_data.item_id or 0)
+end
+
+function M:_remove_conflict_items(slot_set)
+  if next(slot_set) == nil then
+    return
+  end
+  for key, item_data in pairs(self._preset_by_slot) do
+    if item_data and item_data.key ~= nil then
+      local existed_slot_set = self:_get_item_slot_set(item_data)
+      local conflict = false
+      for slot_id, _ in pairs(existed_slot_set) do
+        if slot_set[slot_id] == true then
+          conflict = true
+          break
+        end
+      end
+      if conflict then
+        self._preset_by_slot[key] = nil
+        if self._taken_off_records then
+          self._taken_off_records[key] = nil
+        end
+      end
+    end
+  end
+end
+
 function M:_on_click_item(item_data)
   if is_null(item_data) then
     return
@@ -262,8 +385,18 @@ function M:_on_click_item(item_data)
   local old_item = self._preset_by_slot[slot_key]
   if old_item and old_item.key == item_data.key then
     self._preset_by_slot[slot_key] = nil
+    if self:_is_worn_item(item_data) then
+      local taken_off_data = self:_copy_item_data(item_data)
+      taken_off_data.taken_off = true
+      self._taken_off_records = self._taken_off_records or {}
+      self._taken_off_records[slot_key] = taken_off_data
+    end
   else
+    self:_remove_conflict_items(self:_get_item_slot_set(item_data))
     self._preset_by_slot[slot_key] = self:_copy_item_data(item_data)
+    if self._taken_off_records then
+      self._taken_off_records[slot_key] = nil
+    end
   end
   self:_rebuild_selected_item_key_map()
   self:_refresh_visible_items_selected()
@@ -355,8 +488,9 @@ function M:_remove_invalid_presets()
   local source_item_key_map = self._source_item_key_map or {}
   for slot_key, item_data in pairs(self._preset_by_slot or {}) do
     local item_key = item_data and item_data.key
-    local is_valid = item_key ~= nil and source_item_key_map[item_key] == true
-    if item_data.source_type == SOURCE_TYPE_NPC_WAREHOUSE then
+    local is_worn_seed = self:_is_worn_item(item_data)
+    local is_valid = is_worn_seed or item_key ~= nil and source_item_key_map[item_key] == true
+    if not is_worn_seed and item_data.source_type == SOURCE_TYPE_NPC_WAREHOUSE then
       is_valid = is_valid and false
     end
     if not is_valid then

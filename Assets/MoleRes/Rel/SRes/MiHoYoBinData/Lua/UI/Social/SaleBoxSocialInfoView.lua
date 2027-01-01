@@ -1,15 +1,9 @@
 local M = {}
+local color_util = require("UI/GeLianMarket/GeLianMarketColorUtil")
 M._self_stall_state = nil
 M._self_stall_query_seq = 0
-M.TrendState = {
-  Up = 0,
-  Down = 1,
-  Flat = 2,
-  UpAlt = 3,
-  DownAlt = 4
-}
 
-function M.query(uid, force, callback)
+function M.query(uid, force, callback, on_market_price)
   if callback == nil then
     return
   end
@@ -18,8 +12,25 @@ function M.query(uid, force, callback)
       callback(nil)
       return
     end
-    callback(M._build_view_data(uid, info))
+    local view_data = M._build_view_data(uid, info)
+    if on_market_price ~= nil then
+      view_data.market = M._build_market_view(uid)
+    end
+    callback(view_data)
+    if not M._should_query_market_price(view_data, on_market_price) then
+      return
+    end
+    CsGeLianMarketModuleUtil.QueryFriendMarketPrice(uid, function()
+      on_market_price(M._build_market_view(uid))
+    end)
   end, force == true)
+end
+
+function M._should_query_market_price(view_data, on_market_price)
+  if on_market_price == nil or not view_data.is_crop_market_open then
+    return false
+  end
+  return not gelian_market_module:is_crop_market_blocked()
 end
 
 function M.query_self_stall_unlocked(callback)
@@ -80,23 +91,26 @@ function M._build_view_data(uid, info)
     main_land_name = info.MainLandName or "",
     is_crop_market_open = info.IsCropMarketOpen == true,
     is_stall_unlocked = info.IsStallUnlocked == true,
-    market = M._build_market_view(info),
+    market = M._build_empty_market_view(),
     stall = M._build_stall_view(info)
   }
 end
 
-function M._build_market_view(info)
-  local market = {
+function M._build_empty_market_view()
+  return {
     sync_time = 0,
     items = {}
   }
-  local market_info = info.CropMarketInfo
-  if is_null(market_info) then
+end
+
+function M._build_market_view(uid)
+  local market = M._build_empty_market_view()
+  local shelf_list = list_to_table(CsGeLianMarketModuleUtil.GetFriendShelf(uid)) or {}
+  if #shelf_list == 0 then
     return market
   end
-  market.sync_time = market_info.SyncTime or 0
+  market.sync_time = CsGeLianMarketModuleUtil.GetFriendPriceSyncTime(uid) or 0
   local trading_cfg_map = M._build_trading_cfg_map()
-  local shelf_list = list_to_table(market_info.CropOnShelfList)
   for i = 1, #shelf_list do
     local item = M._build_market_item(shelf_list[i], trading_cfg_map)
     if item ~= nil then
@@ -113,7 +127,18 @@ function M._build_market_item(shelf, trading_cfg_map)
   end
   local server_multiplier = shelf.PriceMultiplier or 100
   local final_price = CsGeLianMarketModuleUtil.CalculatePriceByMultiplier(trading_cfg.price, server_multiplier)
-  local display_multiplier = M._calc_limited_display_multiplier(trading_cfg.price, server_multiplier, final_price)
+  local item_cfg = ExcelDataUtil.get_value(typeof(BItemCfg), trading_cfg.price)
+  local range_cfg = ExcelDataUtil.get_value(typeof(BCropPriceRangeCfg), trading_cfg.price)
+  local display_multiplier
+  if server_multiplier == 100 then
+    display_multiplier = 100
+  elseif final_price <= 0 then
+    display_multiplier = 0
+  elseif is_null(item_cfg) or item_cfg.price <= 0 or is_null(range_cfg) then
+    display_multiplier = server_multiplier
+  else
+    display_multiplier = CsGeLianMarketModuleUtil.CalcDisplayMultiplier(item_cfg.price, server_multiplier, range_cfg.pricemin or 0, range_cfg.pricemax or 0, CsGeLianMarketModuleUtil.GetTrendStyle())
+  end
   return {
     tag = shelf.CropTag,
     server_multiplier = server_multiplier,
@@ -122,23 +147,8 @@ function M._build_market_item(shelf, trading_cfg_map)
     fruit_ids = M._copy_fruit_ids(trading_cfg),
     sell_limit = trading_cfg.friendselllimit or 0,
     final_price = final_price,
-    trend_state = M._calc_trend_state(display_multiplier)
+    trend_state = color_util.calc_trend_state(display_multiplier)
   }
-end
-
-function M._calc_limited_display_multiplier(display_config_id, server_multiplier, final_price)
-  if server_multiplier == 100 then
-    return 100
-  end
-  local item_cfg = ExcelDataUtil.get_value(typeof(BItemCfg), display_config_id)
-  if is_null(item_cfg) or item_cfg.price <= 0 or final_price <= 0 then
-    return server_multiplier
-  end
-  local ratio = final_price / item_cfg.price * 100
-  if 100 < server_multiplier then
-    return math.max(101, math.ceil(ratio))
-  end
-  return math.min(99, math.floor(ratio))
 end
 
 function M._build_trading_cfg_map()
@@ -164,16 +174,6 @@ function M._copy_fruit_ids(trading_cfg)
   return fruit_ids
 end
 
-function M._calc_trend_state(display_multiplier)
-  local trend_style = CsGeLianMarketModuleUtil.GetTrendStyle() or 0
-  if 100 < display_multiplier then
-    return trend_style == 0 and M.TrendState.Up or M.TrendState.UpAlt
-  elseif display_multiplier < 100 then
-    return trend_style == 0 and M.TrendState.Down or M.TrendState.DownAlt
-  end
-  return M.TrendState.Flat
-end
-
 function M._build_stall_view(info)
   local stall = {
     snapshot_time = 0,
@@ -192,7 +192,8 @@ function M._build_stall_view(info)
       stall.slots[#stall.slots + 1] = {
         config_id = slot.ItemConfigId,
         count = slot.ItemCount or 0,
-        unit_price = slot.UnitPrice or 0
+        unit_price = slot.UnitPrice or 0,
+        color_variant_id = slot.ColorVariantId or 0
       }
       if 0 < (slot.ItemCount or 0) then
         stall.has_goods = true

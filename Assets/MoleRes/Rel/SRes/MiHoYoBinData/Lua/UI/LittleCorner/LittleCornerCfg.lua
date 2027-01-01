@@ -106,6 +106,120 @@ function little_corner_module:get_tag_name(tag_id)
   return name and name ~= "" and string.format("#%s", name) or ""
 end
 
+function little_corner_module:get_tag_activity_id(tag_id)
+  local tag_cfg = ExcelDataUtil.get_value(typeof(BXhsTagCfg), tag_id)
+  return tag_cfg and tag_cfg.activityid or 0
+end
+
+function little_corner_module:is_activity_open(activity_id)
+  return activity_center_module:get_activity_state(activity_id) ~= activity_center_module.activity_state.None
+end
+
+function little_corner_module:is_tag_available(tag_id)
+  local activity_id = self:get_tag_activity_id(tag_id)
+  if activity_id == 0 then
+    return true
+  end
+  return self:is_activity_open(activity_id)
+end
+
+function little_corner_module:get_tag_icon(tag_id)
+  local tag_cfg = ExcelDataUtil.get_value(typeof(BXhsTagCfg), tag_id)
+  return tag_cfg and tag_cfg.icon or ""
+end
+
+function little_corner_module:get_post_open_activity_tag(tag_id_list)
+  if tag_id_list == nil then
+    return 0
+  end
+  for _, tag_id in ipairs(tag_id_list) do
+    local activity_id = self:get_tag_activity_id(tag_id)
+    if activity_id ~= 0 and self:is_activity_open(activity_id) then
+      return tag_id
+    end
+  end
+  return 0
+end
+
+function little_corner_module:get_post_festival_mark(tag_id_list)
+  local tag_id = self:get_post_open_activity_tag(tag_id_list)
+  if tag_id == 0 then
+    return false, ""
+  end
+  local tag_cfg = ExcelDataUtil.get_value(typeof(BXhsTagCfg), tag_id)
+  return true, tag_cfg and tag_cfg.posticon or ""
+end
+
+function little_corner_module:get_post_thumb_select_icon(tag_id_list)
+  local tag_id = self:get_post_open_activity_tag(tag_id_list)
+  if tag_id ~= 0 then
+    local tag_cfg = ExcelDataUtil.get_value(typeof(BXhsTagCfg), tag_id)
+    local icon = tag_cfg and tag_cfg.thumbicon
+    if string.is_valid(icon) then
+      return icon
+    end
+  end
+  return little_corner_module.default_thumb_select_icon
+end
+
+function little_corner_module:filter_available_tags(tag_list)
+  local result = {}
+  if tag_list == nil then
+    return result
+  end
+  for _, tag_id in ipairs(tag_list) do
+    if self:is_tag_available(tag_id) then
+      table.insert(result, tag_id)
+    end
+  end
+  return result
+end
+
+function little_corner_module:get_available_tags_in_group(group_cfg)
+  local entries = {}
+  for i = 0, group_cfg.tagsLength - 1 do
+    local tag_id = group_cfg:tags(i)
+    if self:is_tag_available(tag_id) then
+      local tag_cfg = ExcelDataUtil.get_value(typeof(BXhsTagCfg), tag_id)
+      table.insert(entries, {
+        id = tag_id,
+        rank = tag_cfg and tag_cfg.rank or 0,
+        index = i
+      })
+    end
+  end
+  table.sort(entries, function(a, b)
+    if a.rank ~= b.rank then
+      return a.rank < b.rank
+    end
+    return a.index < b.index
+  end)
+  local result = {}
+  for _, entry in ipairs(entries) do
+    table.insert(result, entry.id)
+  end
+  return result
+end
+
+function little_corner_module:is_activity_tag_group(group_cfg)
+  return group_cfg ~= nil and group_cfg.type == little_corner_module.tag_group_type.activity
+end
+
+function little_corner_module:get_sorted_tag_group_cfgs()
+  local all_groups = ExcelDataUtil.get_table(typeof(CS.miHoYo.HYG.ExcelData.BXhsTagGroupCfg)) or {}
+  local sorted = {}
+  for _, group_cfg in pairs(all_groups) do
+    table.insert(sorted, group_cfg)
+  end
+  table.sort(sorted, function(a, b)
+    if a.rank ~= b.rank then
+      return a.rank < b.rank
+    end
+    return a.id < b.id
+  end)
+  return sorted
+end
+
 function little_corner_module:get_post_layout_state(category)
   if category == nil then
     return little_corner_module.default_post_layout_state
@@ -128,7 +242,29 @@ function little_corner_module:get_tab_behavior(tab_cfg)
   if tab_cfg == nil then
     return nil
   end
+  if self:is_festival_tab(tab_cfg) then
+    return little_corner_module.festival_tab_behavior
+  end
   return little_corner_module.tab_behavior[tab_cfg.type]
+end
+
+function little_corner_module:is_festival_tab(tab_cfg)
+  return tab_cfg ~= nil and (tab_cfg.activityid or 0) ~= 0
+end
+
+function little_corner_module:is_tab_available(tab_cfg)
+  if not self:is_festival_tab(tab_cfg) then
+    return true
+  end
+  return self:is_activity_open(tab_cfg.activityid)
+end
+
+function little_corner_module:get_festival_tab_tag_id(tab_cfg, silent)
+  local tag_id = tab_cfg.tagid or 0
+  if tag_id == 0 and not silent then
+    Logger.LogWarning(string.format("[LittleCorner] festival tab id=%s has no TagID", tostring(tab_cfg.id)))
+  end
+  return tag_id
 end
 
 function little_corner_module:get_sorted_tab_cfgs()
@@ -145,6 +281,40 @@ function little_corner_module:get_sorted_tab_cfgs()
     return a.rank < b.rank
   end)
   return sorted
+end
+
+local POSTER_TYPE = {default = 1, activity = 2}
+
+local function _is_poster_prior(cfg, current)
+  if current == nil then
+    return true
+  end
+  if cfg.rank ~= current.rank then
+    return cfg.rank < current.rank
+  end
+  return cfg.id < current.id
+end
+
+function little_corner_module:get_poster()
+  local all_posters = ExcelDataUtil.get_table(typeof(CS.miHoYo.HYG.ExcelData.BXhsPosterCfg)) or {}
+  local activity_poster, default_poster
+  for _, cfg in pairs(all_posters) do
+    if string.is_valid(cfg.path) then
+      if cfg.type == POSTER_TYPE.activity then
+        if self:is_activity_open(cfg.activityid) and _is_poster_prior(cfg, activity_poster) then
+          activity_poster = cfg
+        end
+      elseif cfg.type == POSTER_TYPE.default and _is_poster_prior(cfg, default_poster) then
+        default_poster = cfg
+      end
+    end
+  end
+  local poster = activity_poster or default_poster
+  if poster == nil then
+    return nil, nil
+  end
+  local bg_color = string.is_valid(poster.bgcolor) and poster.bgcolor or nil
+  return poster.path, bg_color
 end
 
 little_corner_module.exam_progress_text_id = {

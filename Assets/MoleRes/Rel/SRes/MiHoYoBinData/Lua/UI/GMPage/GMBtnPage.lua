@@ -10,14 +10,15 @@ function M:init()
   self.config.destroy_when_clear_ui = false
   self.config.is_always_cache = true
   self._ui_drag = nil
+  self._cb_press = nil
+  self._cb_inter = nil
 end
 
 function M:on_create()
   base.on_create(self)
   self._ui_drag = UIUtil.find_cmpt(self._gmbtn, nil, typeof(GMBtnDrag))
-  if not is_null(self._ui_drag) then
-    self._ui_drag:AddClickListener(pack(self, M._on_press_gm), pack(self, M._on_interaction))
-  end
+  self._cb_press = pack(self, M._on_press_gm)
+  self._cb_inter = pack(self, M._on_interaction)
 end
 
 function M:_on_interaction(type)
@@ -43,11 +44,15 @@ end
 function M:on_enable()
   base.on_enable(self)
   if not_null(self._ui_drag) then
+    self._ui_drag:AddClickListener(self._cb_press, self._cb_inter)
     self._ui_drag.ignoreDrag = CsLocalSaveDataUtil.GetBool(LocalSaveID.LuaDragGMBtn) == false
   end
 end
 
 function M:on_disable()
+  if not_null(self._ui_drag) then
+    self._ui_drag:RemoveClickListener()
+  end
   base.on_disable(self)
 end
 
@@ -66,9 +71,12 @@ function M:refresh_drag_switch()
 end
 
 function M:on_destroy()
-  if self._ui_drag then
+  if not_null(self._ui_drag) then
     self._ui_drag:RemoveClickListener()
   end
+  self._ui_drag = nil
+  self._cb_press = nil
+  self._cb_inter = nil
   base.on_destroy(self)
 end
 

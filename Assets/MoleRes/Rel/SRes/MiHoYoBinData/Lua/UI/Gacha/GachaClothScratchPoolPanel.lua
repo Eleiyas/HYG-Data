@@ -13,7 +13,7 @@ function M:_on_create_extend()
 end
 
 function M:_refresh_extend()
-  self:refresh_draw_ticket_price(GachaConst.draw_count.once, self._txt_num_once, self._img_icon_coin_once)
+  gacha_module:refresh_draw_ticket_price(self._activity_cfg, GachaConst.draw_count.once, self._txt_num_once, self._img_icon_coin_once, self:get_load_proxy())
   self:_refresh_suit()
 end
 
@@ -60,7 +60,7 @@ function M:_refresh_exchange_entry()
 end
 
 function M:_on_btn_scratch_click()
-  self:do_draw(false)
+  gacha_module:do_draw(self._activity_cfg, false)
 end
 
 function M:on_exchange_click()

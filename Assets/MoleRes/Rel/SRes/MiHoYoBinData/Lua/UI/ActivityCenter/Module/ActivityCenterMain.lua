@@ -1,5 +1,22 @@
 activity_center_module = activity_center_module or {}
 local ACTIVITY_TRACKING_TIPS_TRANSACTION_KEY = "activity_tracking_tips"
+
+function activity_center_module:is_activity_center_blocked()
+  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseActivityCenter)
+end
+
+function activity_center_module:is_activity_center_entry_hidden()
+  return self:is_activity_center_blocked() and CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchHideMode(EmergencySwitchType.EmergencySwitchCloseActivityCenter)
+end
+
+function activity_center_module:try_block_activity_center_with_tip()
+  if not self:is_activity_center_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
 activity_center_module._tracking_navigation_resolvers = activity_center_module._tracking_navigation_resolvers or {}
 
 function activity_center_module:add_event()
@@ -36,20 +53,31 @@ function activity_center_module.on_daily_refresh()
   lua_event_module:send_event(lua_event_module.event_type.refresh_activity_center_red_point)
 end
 
-function activity_center_module:open_activity_description(intro_id)
+function activity_center_module:open_activity_description(data)
+  local activity_id = tonumber(data.value1) or 0
+  local intro_id = tonumber(data.value2) or 0
   if intro_id and 0 < intro_id then
-    common_ui_module:show_introduction_dialog(intro_id)
+    self:show_activity_introduction_dialog(activity_id, intro_id)
   end
 end
 
-function activity_center_module:show_activity_introduction_dialog(activity_id, introduction_cfg_id)
+function activity_center_module:show_activity_introduction_dialog(activity_id, introduction_cfg_id, hide_time)
   if introduction_cfg_id == nil or introduction_cfg_id <= 0 then
     Logger.LogWarning("[ActivityCenter] show_activity_introduction_dialog: invalid introduction_cfg_id = " .. tostring(introduction_cfg_id))
     return
   end
   UIManagerInstance:open(self.introduction_dialog_class_path, {
     activity_id = activity_id or 0,
-    introduction_cfg_id = introduction_cfg_id
+    introduction_cfg_id = introduction_cfg_id,
+    hide_time = hide_time == true
+  })
+end
+
+function activity_center_module:open_ob_thanks_letter_dialog(activity_id, is_reread, preview)
+  UIManagerInstance:open(self.ob_thanks_letter_dialog_class_path, {
+    activity_id = activity_id,
+    is_reread = is_reread == true,
+    preview = preview
   })
 end
 
@@ -104,6 +132,12 @@ function activity_center_module:_resolve_tracking_navigation(source_activity_id)
 end
 
 function activity_center_module:_open_main_page_with_focus(activity_id, on_detail_ready)
+  if self:is_activity_center_entry_hidden() then
+    return false
+  end
+  if self:try_block_activity_center_with_tip() then
+    return false
+  end
   if not self:is_unlocked() then
     Logger.LogWarning("[ActivityCenter] open_main_page: system not unlocked.")
     return false
@@ -201,7 +235,7 @@ function activity_center_module:show_activity_end_dialog(on_confirm, opts)
   end
   local popup = UIUtil.get_confirm_popup()
   popup:set_style(ConfirmPopupStyle.ForcedPopup)
-  popup:set_texts(UIUtil.get_text_by_id(text_id), UIUtil.get_text_by_id("Common_Accept"), nil, nil)
+  popup:set_texts(UIUtil.get_text_by_id(text_id), UIUtil.get_text_by_id("Common_Accept"), nil, UIUtil.get_text_by_id("Activity_EndDialog_Title"))
   popup:set_callbacks(function()
     if on_confirm ~= nil then
       on_confirm()
@@ -242,10 +276,10 @@ local function _match_effect_field(effect_str, current_value)
   if not string.is_valid(body) then
     return true
   end
-  current_value = current_value or ""
+  current_value = string.lower(current_value or "")
   local found = false
   for token in string.gmatch(body, "([^,]+)") do
-    local t = string.gsub(token, "^%s*(.-)%s*$", "%1")
+    local t = string.lower((string.gsub(token, "^%s*[+-]?%s*(.-)%s*$", "%1")))
     if t == current_value then
       found = true
       break
@@ -257,8 +291,8 @@ local function _match_effect_field(effect_str, current_value)
   return not found
 end
 
-local function _is_jump_cfg_match(cfg, current_pkg, current_ip, current_lang, current_server)
-  return _match_effect_field(cfg.effectpackage, current_pkg) and _match_effect_field(cfg.effectip, current_ip) and _match_effect_field(cfg.effectlanguage, current_lang) and _match_effect_field(cfg.effectserver, current_server)
+local function _is_jump_cfg_match(cfg, current_pkg, current_ip, current_lang, current_server, current_country)
+  return _match_effect_field(cfg.effectpackage, current_pkg) and _match_effect_field(cfg.effectip, current_ip) and _match_effect_field(cfg.effectlanguage, current_lang) and _match_effect_field(cfg.effectserver, current_server) and _match_effect_field(cfg.effectivecountries, current_country)
 end
 
 function activity_center_module:request_jump(jump_id)
@@ -273,14 +307,29 @@ function activity_center_module:request_jump(jump_id)
   end
   local picked = cfg_list[1]
   if cfg_list[2] ~= nil then
+    local order = {}
+    for i = 1, #cfg_list do
+      order[i] = i
+    end
+    table.sort(order, function(a, b)
+      local pa = cfg_list[a].priority or 0
+      local pb = cfg_list[b].priority or 0
+      if pa ~= pb then
+        return pa > pb
+      end
+      return a < b
+    end)
+    picked = cfg_list[order[1]]
     local game_cfg = CsGameManagerUtil and CsGameManagerUtil.gameConfig or nil
     local current_pkg = game_cfg ~= nil and (game_cfg.changeList or "") or ""
     local current_ip = CsNetManagerUtil.GetIP() or ""
     local current_lang = CsLocalizationManagerUtil.curLanguageStr or ""
-    local current_server = CsNetManagerUtil.GetCurrentServerConfig().name or ""
-    for i = 1, #cfg_list do
-      local cfg = cfg_list[i]
-      if _is_jump_cfg_match(cfg, current_pkg, current_ip, current_lang, current_server) then
+    local server_cfg = CsNetManagerUtil.GetCurrentServerConfig()
+    local current_server = server_cfg and server_cfg.name or ""
+    local current_country = CsNetManagerUtil.curRegionInfo and CsNetManagerUtil.curRegionInfo.AreaType or ""
+    for i = 1, #order do
+      local cfg = cfg_list[order[i]]
+      if _is_jump_cfg_match(cfg, current_pkg, current_ip, current_lang, current_server, current_country) then
         picked = cfg
         break
       end
@@ -291,11 +340,23 @@ function activity_center_module:request_jump(jump_id)
     Logger.LogWarning("[ActivityCenter] request_jump: empty jumptosite, jump_id = " .. tostring(jump_id))
     return
   end
-  if picked.jumptotype and picked.jumptotype == 2 then
-    CsOpenURLUtil.OpenUrlExternal(site)
-  else
-    CsOpenURLUtil.OpenUrl(site)
+  self:open_url(site, picked.jumptotype)
+end
+
+function activity_center_module:open_url(url, jump_type)
+  if not string.is_valid(url) then
+    Logger.LogWarning("[ActivityCenter] open_url: empty url")
+    return false
   end
+  if not string.find(url, "://", 1, true) then
+    url = "https://" .. url
+  end
+  if jump_type == 2 then
+    CsOpenURLUtil.OpenUrlExternal(url)
+  else
+    CsOpenURLUtil.OpenUrl(url)
+  end
+  return true
 end
 
 function activity_center_module:resolve_panel_for_activity(activity_id)

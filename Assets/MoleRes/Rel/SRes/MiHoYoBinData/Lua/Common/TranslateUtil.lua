@@ -263,7 +263,7 @@ function M.gate_server_language()
   if CsGameManagerUtil.gameConfig:IsCN() then
     return false
   end
-  return CsLocalizationManagerUtil.GetCurLanguageType() ~= CsGameManagerUtil.gameConfig.CurServerLanguageType
+  return CsLocalizationManagerUtil.GetCurLanguageType() ~= chat_module:get_ai_npc_source_language()
 end
 
 M.SCENE_LLM_TEXT = {
@@ -314,6 +314,58 @@ function M.apply_once(text, apply_callback, guard_callback, scene_id, use_cache)
     end
     apply_callback(result)
   end, scene_id, use_cache)
+end
+
+function M.lite_translate_once(text, result_callback, id, use_cache)
+  if type(result_callback) ~= "function" then
+    return
+  end
+  if not string.is_valid(text) then
+    result_callback(false, text, 0)
+    return
+  end
+  CsChatModuleUtil.LiteTranslateOnce(text, id or "", use_cache == true, true, function(result)
+    local shield_type = result ~= nil and result.ShieldType or 0
+    if not (result ~= nil and result.Success) or not string.is_valid(result.TranslatedText) then
+      Logger.LogWarning(string.format("[Translate] lite once failed, id=%s, err=%s, shield=%s", tostring(id), tostring(result and result.ErrorMessage), tostring(shield_type)))
+      result_callback(false, text, shield_type)
+      return
+    end
+    result_callback(true, result.TranslatedText, shield_type)
+  end)
+end
+
+function M.lite_translate(texts, result_callback, use_cache, target_language)
+  if type(result_callback) ~= "function" then
+    return
+  end
+  if type(texts) ~= "table" or #texts == 0 then
+    result_callback(false, {})
+    return
+  end
+  CsChatModuleUtil.LiteTranslateTexts(texts, target_language or "", use_cache == true, true, function(batch)
+    local results = {}
+    local cs_results = batch and list_to_table(batch.Results) or {}
+    for i, r in ipairs(cs_results) do
+      local ok = r.Success and string.is_valid(r.TranslatedText)
+      results[i] = {
+        success = ok,
+        text = r.OriginalText,
+        translated = ok and r.TranslatedText or nil,
+        display_text = ok and r.TranslatedText or r.OriginalText,
+        id = r.Id,
+        error_message = r.ErrorMessage,
+        status = r.Status,
+        shield_type = r.ShieldType,
+        from_cache = r.FromCache,
+        is_same_language = r.IsSameLanguage
+      }
+    end
+    if batch == nil or not batch.Success then
+      Logger.LogWarning(string.format("[Translate] lite batch failed, count=%d, err=%s", #texts, tostring(batch and batch.ErrorMessage)))
+    end
+    result_callback(batch ~= nil and batch.Success == true, results)
+  end)
 end
 
 return M

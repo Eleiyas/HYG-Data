@@ -77,7 +77,7 @@ function M:_refresh_condition_item(cls, condition)
     cls.txt_des:SetColorA(txt_color_a)
     local des = ""
     if not is_null(condition.node.conditionDes_l10n) then
-      des = condition.node.conditionDes_l10n:ToString()
+      des = condition.node.conditionDes_l10n:ToString() or ""
     end
     UIUtil.set_text(cls.txt_des, des .. string.format(des_str, cur_num, max_num))
   end

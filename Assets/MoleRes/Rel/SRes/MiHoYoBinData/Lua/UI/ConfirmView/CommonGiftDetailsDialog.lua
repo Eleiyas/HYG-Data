@@ -47,6 +47,7 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self:_set_content_visible(true)
   local data = self:get_extra_data()
   if data == nil then
     return
@@ -166,6 +167,7 @@ function M:on_destroy()
   end
   self._gift_items = nil
   self._gift_list_inited = false
+  self._hidden_content_objs = nil
   base.on_destroy(self)
 end
 
@@ -185,11 +187,11 @@ function M:_refresh_icon(item_id)
   end
   UIUtil.set_image_color(self._img_icon, Color(1, 1, 1, 1))
   if curio_emporium_module:is_suit_auto_claim_gift(item_id) then
-    item_module:set_item_icon(self._img_suits, item_id, nil, nil, self:get_load_proxy())
+    item_module:set_item_big_icon_or_icon(self._img_suits, item_id, self:get_load_proxy())
   elseif item_module:is_appearance_color_unlock_card(item_id) then
     item_module:set_appearance_unlock_image_and_color(self._img_icon, item_id, self:get_load_proxy())
   else
-    item_module:set_item_icon(self._img_icon, item_id, nil, nil, self:get_load_proxy())
+    item_module:set_item_big_icon_or_icon(self._img_icon, item_id, self:get_load_proxy())
   end
 end
 
@@ -303,15 +305,53 @@ function M:_on_item_click(config_id)
     self._item_click_handler(config_id)
     return
   end
-  UIUtil.set_active(self.game_obj, false)
-  item_module:open_item_info_dialog_by_data({
+  self:_open_item_info(config_id)
+end
+
+function M:_open_item_info(config_id)
+  local target = item_module:open_item_info_dialog_by_data({
     cfg_id = config_id,
+    hide_bg_blur = true,
     on_close = function()
       if not is_null(self.game_obj) then
-        UIUtil.set_active(self.game_obj, true)
+        self:_set_content_visible(true)
       end
     end
   })
+  if target ~= nil then
+    self:_set_content_visible(false)
+  end
+end
+
+function M:_set_content_visible(visible)
+  if visible then
+    if self._hidden_content_objs == nil then
+      return
+    end
+    for _, obj in ipairs(self._hidden_content_objs) do
+      if not_null(obj) then
+        UIUtil.set_active(obj, true)
+      end
+    end
+    self._hidden_content_objs = nil
+    return
+  end
+  if self._hidden_content_objs ~= nil or is_null(self._btn_bg) then
+    return
+  end
+  local mask_id = self._btn_bg.transform.parent:GetInstanceID()
+  local hidden_objs = {}
+  local root = self.trans
+  for i = 0, root.childCount - 1 do
+    local child = root:GetChild(i)
+    if child:GetInstanceID() ~= mask_id and child.gameObject.activeSelf then
+      hidden_objs[#hidden_objs + 1] = child.gameObject
+    end
+  end
+  for _, obj in ipairs(hidden_objs) do
+    UIUtil.set_active(obj, false)
+  end
+  self._hidden_content_objs = hidden_objs
 end
 
 function M:_get_max_quality()
@@ -329,15 +369,7 @@ function M:_on_gift_item_click()
   if self._gift_item_id == nil or self._gift_item_id <= 0 then
     return
   end
-  UIUtil.set_active(self.game_obj, false)
-  item_module:open_item_info_dialog_by_data({
-    cfg_id = self._gift_item_id,
-    on_close = function()
-      if not is_null(self.game_obj) then
-        UIUtil.set_active(self.game_obj, true)
-      end
-    end
-  })
+  self:_open_item_info(self._gift_item_id)
 end
 
 function M:_on_btn_cancel()

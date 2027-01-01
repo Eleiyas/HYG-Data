@@ -29,6 +29,24 @@ function M:register_events()
   base.register_events(self)
 end
 
+function M:_refresh_item(trans, index, i)
+  local new_index = index * self._row_item_num + i
+  local item_data = {}
+  if self._lst_cur_show_data ~= nil then
+    item_data = self._lst_cur_show_data[new_index] or {}
+  end
+  if is_null(item_data.server_data) or is_null(item_data.index) then
+    self:_init_item_extra_data(item_data, new_index)
+  end
+  local server_data = item_data and item_data.server_data
+  if not_null(server_data) then
+    local is_important = server_data.isProtectedItem or CsPacketModuleUtil.IsImportantSellItem(server_data.ConfigId)
+    server_data.isProtectedItem = is_important
+    server_data.isShowProtectedTag = is_important
+  end
+  base._refresh_item(self, trans, index, i)
+end
+
 function M:refresh_bag()
   base.refresh_bag(self)
   local is_empty = #(self._lst_cur_show_data or {}) <= 0

@@ -42,7 +42,7 @@ function M:set_data(data, type, index)
     UIUtil.set_text(self._txt_unlock, data.name)
   elseif type == 2 then
     self._is_obtain_state_group:SetState(0 < table.count(data.data) and 1 or 0)
-    local npc_cfg = ExcelDataUtil.get_value(typeof(BNpcCfg), data.collector_id)
+    local npc_cfg = not data.is_player and ExcelDataUtil.get_value(typeof(BNpcCfg), data.collector_id) or nil
     if not_null(npc_cfg) then
       UIUtil.set_image(self._img_npc_head, npc_cfg.iconnamesmall, self:get_load_proxy())
       UIUtil.set_text_by_id(self._txt_title, "StarSettlement_NPC_items", npc_cfg.name)

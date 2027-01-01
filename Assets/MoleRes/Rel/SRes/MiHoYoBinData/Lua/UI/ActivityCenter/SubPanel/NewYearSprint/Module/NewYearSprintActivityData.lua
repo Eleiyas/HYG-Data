@@ -396,6 +396,16 @@ function new_year_sprint_activity_module:is_main_activity_running()
   return is_running
 end
 
+function new_year_sprint_activity_module:get_panel_state()
+  local state = self.panel_state
+  return self:is_main_activity_running() and state.opened or state.preheat
+end
+
+function new_year_sprint_activity_module:get_store_state()
+  local state = self.store_state
+  return self:get_panel_state() == self.panel_state.opened and state.hot_selling or state.preparing
+end
+
 function new_year_sprint_activity_module:get_main_activity_remain_seconds()
   local _, remain = self:get_main_activity_status()
   return remain

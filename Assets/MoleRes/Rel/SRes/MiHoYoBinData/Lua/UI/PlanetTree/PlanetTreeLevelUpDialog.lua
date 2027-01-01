@@ -32,6 +32,7 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+  CsTutorialManagerUtil.TriggerTutorialTrackingPoint(TutorialTrackingPoint.PlanetTree_TreeUpDialogOff)
   if task_module:task_is_finish(CampsiteTaskId) then
     CsGameplayUtilitiesCameraUtil.PopState("UIPlanetTreeLevelUpLeft")
   else
@@ -45,15 +46,9 @@ function M:bind_input_action()
 end
 
 function M:_on_btn_return_click()
-  local page_data
-  if self._extra_data ~= nil and self._extra_data.complete_level ~= nil then
-    page_data = {
-      play_complete_animation = true,
-      complete_level = self._extra_data.complete_level
-    }
-  end
+  local extra_data = self._extra_data
   self:close_self()
-  UIManagerInstance:open("UI/PlanetTree/PlanetTreePage", page_data)
+  planet_tree_module:return_from_level_up_dialog(extra_data)
 end
 
 function M:bind_callbacks()

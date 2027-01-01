@@ -36,10 +36,11 @@ function M:refresh_view(extra_data)
   end
   local moment_data = extra_data.moment_data
   local friend_uid = extra_data.friend_uid or 0
-  UIUtil.set_text(self._txt_moment, friend_level_module:get_moment_display_text(moment_data))
+  CsSocialModuleUtil.SetTextWithEmoji(self._txt_moment, friend_level_module:get_moment_display_text(moment_data))
   local timestamp = moment_data.MomentTime or 0
   if 0 < timestamp then
-    UIUtil.set_text(self._txt_time, os.date("%Y-%m-%d", math.floor(timestamp)))
+    local date_time = TimeUtil.ChangeServerUtcTimeToServerLocalTime(math.floor(timestamp))
+    UIUtil.set_text(self._txt_time, TextMapFormatUtil.FormatDateYMD(date_time))
   else
     UIUtil.set_text(self._txt_time, "")
   end

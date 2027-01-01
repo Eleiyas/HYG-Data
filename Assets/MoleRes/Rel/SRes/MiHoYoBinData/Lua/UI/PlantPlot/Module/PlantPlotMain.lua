@@ -49,7 +49,6 @@ function plant_plot_module:get_crop_info(guid)
     remain_time = 0,
     need_water = false,
     need_fertilize = false,
-    need_deinsect = false,
     npc_water_id = 0,
     npc_water_time = 0,
     npc_water_crop_name = nil,
@@ -68,7 +67,6 @@ function plant_plot_module:get_crop_info(guid)
     if info.state == plant_plot_module.plant_state.grow then
       info.need_water = pinfo.WaterStatus ~= 0
       info.need_fertilize = pinfo.FertilizationStatus == 0
-      info.need_deinsect = pinfo.InsectStatus == 1
     end
     if pinfo.LastNpcWateringId ~= 0 then
       info.npc_water_id = pinfo.LastNpcWateringId
@@ -84,12 +82,13 @@ end
 
 function plant_plot_module:summarize_crop_stat(crop_stat_guid)
   local crop_guids = list_to_table(CsCropStatManagerUtil.GetManagedCropGuidsByPanelGuid(crop_stat_guid))
+  local pest_guids = CsFarmingUtil.GetPestGuidsByPanelGuid(crop_stat_guid)
   local result = {
     crop_summary = {},
     plot_count = 0,
     need_water = 0,
     need_fertilize = 0,
-    need_deinsect = 0,
+    need_deinsect = pest_guids.Count,
     npc_water_summary = {}
   }
   for i, guid in ipairs(crop_guids) do
@@ -101,9 +100,6 @@ function plant_plot_module:summarize_crop_stat(crop_stat_guid)
       end
       if info.need_fertilize then
         result.need_fertilize = result.need_fertilize + 1
-      end
-      if info.need_deinsect then
-        result.need_deinsect = result.need_deinsect + 1
       end
       local key = plant_plot_module:get_summary_key(info)
       if result.crop_summary[key] == nil then
@@ -196,7 +192,7 @@ function plant_plot_module:get_care_record_data(plant_plot_guid)
         if is_today then
           date_label = UIUtil.get_text_by_id("CropManagement_Helplog_Title")
         else
-          date_label = CsUIUtil.FormatServerLocalDate(ts)
+          date_label = TextMapFormatUtil.FormatDateYMD(TimeUtil.ChangeServerUtcTimeToServerLocalTime(ts))
         end
         group_map[day_key] = {
           date_label = date_label,

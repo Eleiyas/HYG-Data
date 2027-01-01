@@ -14,6 +14,7 @@ local month_days = {
   30,
   31
 }
+local max_name_length = 14
 local panel_type = {
   qr = 1,
   download = 2,
@@ -40,7 +41,9 @@ function M:on_create()
   base.on_create(self)
   local uid = player_module:get_player_uid()
   UIUtil.set_text(self._uid_text, "UID: " .. tostring(uid))
-  self._name_input.maxCharacters = 12
+  self._name_input.maxCharacters = max_name_length
+  self._pure_digit_listener = UIUtil.bind_pure_digit_limit(self._name_input)
+  self:bind_callback(self._btn_random, pack(self, M._press_random))
   self:bind_callback(self._btn_back, function()
     if self.status == register_status.playing_animation or not self.holder.binder then
       return
@@ -116,8 +119,23 @@ function M:on_create()
   self:bind_callback(self._confirm_btn, pack(self, M._press_confirm))
 end
 
+function M:_press_random()
+  local nickname_cfgs = dic_to_list_table(ExcelDataUtil.get_table(typeof(BRandomNicknameCfg)) or {})
+  if #nickname_cfgs == 0 then
+    return
+  end
+  local prefix_cfg = nickname_cfgs[math.random(1, #nickname_cfgs)]
+  local suffix_cfg = nickname_cfgs[math.random(1, #nickname_cfgs)]
+  local name = prefix_cfg.randomnicknameprefix .. suffix_cfg.randomnicknamesuffix
+  self._name_input.text = CsUIUtil.TruncateStringByCount(name, max_name_length)
+end
+
 function M:on_enable()
   base.on_enable(self)
+  local is_overseas_minor = SettingComplianceUtil.IsOverseasMinor()
+  UIUtil.set_active(self._btn_random, is_overseas_minor)
+  self._name_input.readOnly = is_overseas_minor
+  UIUtil.set_text_by_id(self._placeholder_text, is_overseas_minor and "RandomNicknameTip" or "Register_InputTips")
   self._select_day = 1
   self._select_month = 1
   self:_refresh_month_select()
@@ -225,20 +243,7 @@ end
 
 function M:_check_name()
   local name = self._name_input.text
-  if CsUIUtil.IsTextValid(name) ~= 0 then
-    UIUtil.show_tips_by_text_id("Name_Illegal_Character")
-    return false
-  end
-  local count = CsUIUtil.GetStringCount(name)
-  Logger.Log("name = " .. name .. "  byte count = " .. tostring(count))
-  if count == 0 then
-    UIUtil.show_tips_by_text_id("Name_Is_Null")
-    return false
-  elseif 12 < count then
-    UIUtil.show_tips_by_text_id("Name_Is_Too_Long")
-    return false
-  end
-  return true
+  return UIUtil.check_name_rule(name, max_name_length)
 end
 
 function M:_lua_player_creat_rsp(rsp)
@@ -265,6 +270,12 @@ function M:_play_animation(anim1, anim2, status)
       self.status = status
     end)
   end)
+end
+
+function M:on_destroy()
+  UIUtil.unbind_pure_digit_limit(self._name_input, self._pure_digit_listener)
+  self._pure_digit_listener = nil
+  base.on_destroy(self)
 end
 
 return M

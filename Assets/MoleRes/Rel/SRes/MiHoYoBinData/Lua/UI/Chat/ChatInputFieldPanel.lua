@@ -3,7 +3,7 @@ local base = G.UIPanel
 local translate_util = require("Common/TranslateUtil")
 local VOICING_MAX_TIME = 10
 local VOICING_NO_RESULT_TIMEOUT = 3
-local VOICING_CHAR_LIMIT = 200
+local VOICING_CHAR_LIMIT = 100
 local AI_HELPER_TRANSLATE_SCENE_ID = "chat_ai_helper"
 local AI_HELPER_TRANSLATE_TIMEOUT = 10
 local SEND_TIMEOUT = 15
@@ -69,8 +69,7 @@ end
 
 function M:on_enable()
   base.on_enable(self)
-  self._ai_help_state = 0
-  self._ai_state:SetState(0)
+  self:set_ai_help_state(self._ai_help_state or 0)
   if self:_is_public(self._cur_uid) then
     self._input_text_cache = chat_module.public_chat_draft_text or ""
   else
@@ -259,7 +258,14 @@ function M:_on_native_return()
 end
 
 function M:_on_btn_chat_history_click()
+  if self._on_open_history_callback then
+    self._on_open_history_callback()
+  end
   chat_module:open_history_chat()
+end
+
+function M:set_on_open_history_callback(callback)
+  self._on_open_history_callback = callback
 end
 
 function M:set_on_send_success_callback(callback)
@@ -808,6 +814,12 @@ function M:_send_chat(input_txt, emoji_id, quick_id, on_result)
       finish_send(false)
     end
   else
+    if social_module:try_block_friend_system_with_tip() then
+      if on_result then
+        on_result(false)
+      end
+      return
+    end
     begin_send()
     local dispatched = CsChatModuleUtil.chatData:SendPrivateChatReq(self._cur_uid, input_txt, emoji_id, quick_id, function(success)
       finish_send(success)
@@ -841,6 +853,7 @@ end
 function M:set_chat_type(chat_type)
   self._chat_type = chat_type
   self._channel_state:SetState(chat_type)
+  self:set_ai_help_state(self._ai_help_state or 0)
 end
 
 function M:is_chat_locked()
@@ -852,6 +865,18 @@ function M:_check_chat_locked()
     return false
   end
   return true
+end
+
+function M:register_events()
+  base.register_events(self)
+  self:add_lua_listener(lua_event_module.event_type.on_appraisal_ai_help_block_changed, function()
+    if self._chat_type ~= 0 then
+      self:set_ai_help_state(self._ai_help_state or 0)
+      if galactic_bazaar_module:is_ai_helper_blocked() then
+        self:cancel_ai_helper_options()
+      end
+    end
+  end)
 end
 
 function M:set_reaction_single_person_only(is_single_person_only)
@@ -868,6 +893,9 @@ function M:open_reaction_panel()
 end
 
 function M:ai_help_req()
+  if galactic_bazaar_module:is_ai_helper_blocked() then
+    return
+  end
   self._ai_helper_options_generation = (self._ai_helper_options_generation or 0) + 1
   self:_stop_ai_helper_translate_timer()
   CsSceneActivityModuleUtil.SceneActivityChatHelpReq(player_module:get_player_uid())
@@ -882,7 +910,14 @@ end
 
 function M:set_ai_help_state(state)
   self._ai_help_state = state
-  self._ai_state:SetState(state)
+  local blocked = self._chat_type ~= 0 and galactic_bazaar_module:is_ai_helper_blocked()
+  self._ai_state:SetState(blocked and 3 or state)
+end
+
+function M:cancel_ai_helper_options()
+  self._ai_helper_options_generation = (self._ai_helper_options_generation or 0) + 1
+  self:_stop_ai_helper_translate_timer()
+  self:set_option_loading_state(0)
 end
 
 function M:set_ai_cd(countdown, fill)
@@ -922,6 +957,10 @@ local function should_translate_ai_helper_options()
 end
 
 function M:gene_options_content(options)
+  if not galactic_bazaar_module:can_show_ai_helper_reply() then
+    self:set_option_loading_state(0)
+    return
+  end
   if #options <= 0 then
     self:set_option_loading_state(0)
     UIUtil.show_tips_by_text_id("Appraisal_ActionButtonError")
@@ -1257,7 +1296,7 @@ function M:_handle_late_asr_result(final_result)
     new_text = current .. final_result
   end
   if CsUIUtil.GetStringCount(new_text) > VOICING_CHAR_LIMIT then
-    new_text = self:_truncate_text_by_count(new_text, VOICING_CHAR_LIMIT)
+    new_text = CsUIUtil.TruncateStringByCount(new_text, VOICING_CHAR_LIMIT)
   end
   self:set_input_text(new_text)
 end
@@ -1271,50 +1310,15 @@ function M:_flush_voicing_late_remaining()
   self._voicing_late_remaining = nil
   local new_text = self:get_input_text() .. remaining
   if CsUIUtil.GetStringCount(new_text) > VOICING_CHAR_LIMIT then
-    new_text = self:_truncate_text_by_count(new_text, VOICING_CHAR_LIMIT)
+    new_text = CsUIUtil.TruncateStringByCount(new_text, VOICING_CHAR_LIMIT)
   end
   self:set_input_text(new_text)
-end
-
-function M:_truncate_text_by_count(str, max_count)
-  local count = 0
-  local i = 1
-  local len = #str
-  while i <= len do
-    local b = string.byte(str, i)
-    local char_cost = 1
-    local next_i
-    if b < 128 then
-      next_i = i + 1
-    elseif b < 224 then
-      next_i = i + 2
-    elseif b < 240 then
-      next_i = i + 3
-      if len >= i + 2 then
-        local b2 = string.byte(str, i + 1)
-        local b3 = string.byte(str, i + 2)
-        local cp = (b - 224) * 4096 + (b2 - 128) * 64 + (b3 - 128)
-        if 19968 <= cp and cp <= 40869 then
-          char_cost = 2
-        end
-      end
-    else
-      next_i = i + 4
-      char_cost = 2
-    end
-    if max_count < count + char_cost then
-      break
-    end
-    count = count + char_cost
-    i = next_i
-  end
-  return string.sub(str, 1, i - 1)
 end
 
 function M:_apply_voicing_text()
   local combined = self._voicing_text_before .. self._voicing_asr_text
   if CsUIUtil.GetStringCount(combined) > VOICING_CHAR_LIMIT then
-    combined = self:_truncate_text_by_count(combined, VOICING_CHAR_LIMIT)
+    combined = CsUIUtil.TruncateStringByCount(combined, VOICING_CHAR_LIMIT)
   end
   self:set_input_text(combined)
 end
@@ -1335,8 +1339,15 @@ function M:_set_voicing_ui(is_voicing)
   if not is_null(self._trans_voice) then
     UIUtil.set_active(self._trans_voice, not is_voicing)
   end
-  local text_id = is_voicing and "DialogBubble_UITips5" or "DialogBubble_UITips1"
-  self:_set_input_placeholder_text_id(text_id)
+  if not is_null(self._state_place) then
+    if is_voicing then
+      self._chat_range_state_before_voicing = self._state_place.CurState
+      self._state_place:SetState(5)
+    else
+      self._state_place:SetState(self._chat_range_state_before_voicing or 0)
+      self._chat_range_state_before_voicing = nil
+    end
+  end
   if not is_null(self._input_field_chat) then
     self._input_field_chat.readOnly = is_voicing
   end

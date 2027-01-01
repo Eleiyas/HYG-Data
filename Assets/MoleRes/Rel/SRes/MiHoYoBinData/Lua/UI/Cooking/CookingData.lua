@@ -185,28 +185,9 @@ function cooking_module:_calc_batch_cook_max_num()
   end
 end
 
-function cooking_module:get_slot_preferred_cfg_ids(recipe_id, slot_index, slot_count, info)
+function cooking_module:get_slot_preferred_cfg_ids(recipe_id, slot_index)
   local list = CsCookModuleUtil.GetSlotPreferredCfgIds(recipe_id or 0, slot_index or 0)
   return list_to_table(list) or {}
-end
-
-function cooking_module:save_recipe_ingredient_memory_from_cells(recipe_id, all_cell_data)
-  recipe_id = recipe_id or 0
-  if recipe_id <= 0 or is_null(all_cell_data) then
-    return
-  end
-  CsCookModuleUtil.BeginReplaceRecipeIngredientMemory(recipe_id)
-  for slot_index, cell_data in ipairs(all_cell_data) do
-    for _, item in ipairs(cell_data.items or {}) do
-      if item.num and 0 < item.num and not_null(item.server_data) then
-        local cfg_id = tonumber(item.server_data.ConfigId) or 0
-        if 0 < cfg_id then
-          CsCookModuleUtil.AddRecipeSlotIngredientMemory(recipe_id, slot_index, cfg_id)
-        end
-      end
-    end
-  end
-  CsCookModuleUtil.EndReplaceRecipeIngredientMemory(recipe_id)
 end
 
 return cooking_module

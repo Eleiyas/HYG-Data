@@ -70,10 +70,13 @@ function M:on_create()
   self:_add_btn_listener()
   CsSettingManagerUtil.GameplaySettingsModule:InitConfig()
   self._using_items = {}
+  self._setting_entry_items = {}
+  self:set_ui_culling(self.rect_trans, 2)
 end
 
 function M:on_enable()
   base.on_enable(self)
+  self._quality_setting_dirty = false
   self.item_type_prefab = {}
   self.item_type_prefab[M.e_item_type.text] = self._text_item
   self.item_type_prefab[M.e_item_type.drop_down] = self._drop_down_item
@@ -92,23 +95,71 @@ end
 function M:exit_anim_call_back()
   base.exit_anim_call_back(self)
   UINavigatorIns.visible_phone_page(true)
-  UINavigatorIns.set_phone_enter_anim_speed(100)
 end
 
 function M:on_disable()
   base.on_disable(self)
   CsSettingManagerUtil.UploadSaveData()
+  if self._quality_setting_dirty then
+    local graphics_module = CsSettingManagerUtil.graphics
+    if not is_null(graphics_module) then
+      graphics_module:ReportGraphicsAudioQualitySettings()
+    end
+    self._quality_setting_dirty = false
+  end
+end
+
+function M:_mark_quality_setting_dirty(entry_type)
+  local type = CS.miHoYo.HYG.ESettingEntryType
+  if entry_type == type.GraphicsGrade or entry_type == type.GraphicsStyle or entry_type == type.TargetFrameRate or entry_type == type.RenderScale or entry_type == type.AntiAliasing or entry_type == type.ShadowQuality or entry_type == type.EffectQuality or entry_type == type.SceneDetailQuality or entry_type == type.TextureQuality or entry_type == type.StreetMarketCrowdDensity or entry_type == type.MainLandCrowdDensity or entry_type == type.ReflectionSwitch or entry_type == type.BloomSwitch or entry_type == type.DOF or entry_type == type.PostProcessQuality or entry_type == type.AnisotropicFiltering or entry_type == type.UIIndent or entry_type == type.AudioQuality then
+    self._quality_setting_dirty = true
+  end
 end
 
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.onUpdateDownloadingUI, pack(self, self._on_downloading_ui_update))
   self:add_evt_listener(EventID.OnChatPermissionChanged, pack(self, self._on_chat_permission_changed))
+  self:add_evt_listener(EventID.Setting.OnSettingChangeToCustomForLua, pack(self, self._on_setting_change_to_custom))
+  self:add_evt_listener(EventID.Setting.OnHealthStepCountEnabledChanged, pack(self, self._on_health_step_count_enabled_changed))
 end
 
 function M:_on_chat_permission_changed()
   if self._select_tab_index == self._account_tab_index then
     self:_refresh_account()
+  end
+end
+
+function M:_on_health_step_count_enabled_changed()
+  if self._select_tab_index == self._account_tab_index then
+    self:_refresh_account()
+  end
+end
+
+function M:_on_setting_change_to_custom(_)
+  local graph_grade_item = self._setting_entry_items[ESettingEntryType.GraphicsGrade]
+  if is_null(graph_grade_item) or is_null(self._graphics_setting_data) then
+    return
+  end
+  local graph_grade_entry = self._graphics_setting_data.PlayerSettings:GetEntry(ESettingEntryType.GraphicsGrade)
+  if is_null(graph_grade_entry) then
+    return
+  end
+  local drop_down = UIUtil.find_cmpt(graph_grade_item.transform, "Contral/Dropdown", typeof(Dropdown))
+  if is_null(drop_down) then
+    return
+  end
+  drop_down:ClearOptions()
+  local options = SettingPageUtils.s_get_entry_options(graph_grade_entry)
+  for _, option in ipairs(options) do
+    self:_add_drop_item(drop_down, option)
+  end
+  local option_count = graph_grade_entry.displayData.availableOptions.Count
+  if 0 < option_count then
+    local cur_index = self._graphics_setting_data:GetEffectiveDisplayValueInt(ESettingEntryType.GraphicsGrade)
+    cur_index = math.min(math.max(cur_index, 0), option_count - 1)
+    drop_down:SetValueWithoutNotify(cur_index)
+    drop_down:RefreshShownValue()
   end
 end
 
@@ -183,6 +234,7 @@ end
 function M:on_destroy()
   base.on_destroy(self)
   self._using_items = {}
+  self._setting_entry_items = {}
 end
 
 function M:_refresh_view()
@@ -190,6 +242,10 @@ function M:_refresh_view()
 end
 
 function M:_refresh_tab()
+  local is_download_tab_available = self:_is_download_tab_available()
+  if self._select_tab_index == self._download_tab_index and not is_download_tab_available then
+    self._select_tab_index = self._gameplay_tab_index
+  end
   local index = 1
   for k, v in pairs(self._tab_toggle_tbl) do
     local toggle = v
@@ -201,8 +257,19 @@ function M:_refresh_tab()
   end
   UIUtil.set_active(self._tab_toggle_tbl[self._debug_tab_index].transform.gameObject, ApplicationUtil.IsDebugMode())
   if self._tab_toggle_tbl[self._download_tab_index] then
-    UIUtil.set_active(self._tab_toggle_tbl[self._download_tab_index].transform.gameObject, CsDownloadManagerUtil.HasPreDownloadInfo())
+    UIUtil.set_active(self._tab_toggle_tbl[self._download_tab_index].transform.gameObject, is_download_tab_available)
   end
+end
+
+function M:_is_download_tab_available()
+  if not CsDownloadManagerUtil.HasPreDownloadInfo() then
+    return false
+  end
+  local extra_data = self:get_extra_data()
+  if extra_data and extra_data.is_login_page then
+    return true
+  end
+  return CsDownloadManagerUtil.IsInGamePreDownloadEnabled()
 end
 
 function M:_refresh_sub_title()
@@ -255,16 +322,20 @@ function M:_get_item_by_type(item_type, parent_trans, go_name)
   return go_ins
 end
 
+function M:_set_setting_control_interactable(cmpt, enabled)
+  if is_null(cmpt) then
+    return
+  end
+  cmpt.interactable = enabled ~= false
+end
+
 function M:_refresh_entity(setting_entry)
   if not setting_entry:CanVisible() then
     return
   end
   local show_name = setting_entry.descTextMapContent
   local go_name = show_name
-  local has_value, cur_value = CsSettingManagerUtil.GetEntryData(setting_entry.entryType)
-  if not has_value and setting_entry.displayData.defaultValue ~= nil then
-    cur_value = setting_entry.displayData.defaultValue.value
-  end
+  local has_value, cur_value = CsSettingManagerUtil.GetEntryDataIncludeDefault(setting_entry.entryType)
   if setting_entry.entryType == CS.miHoYo.HYG.ESettingEntryType.VoiceLanguage then
     self:_refresh_voice_drop_down_entry(setting_entry, show_name, cur_value)
     self._scroll_list:BuildNaviListDeferred()
@@ -318,10 +389,13 @@ function M:_refresh_entity(setting_entry)
         in_value = option_values[in_index + 1]
       end
       self:_apply_setting_entry(setting_entry, in_value)
+      if setting_entry.entryType == CS.miHoYo.HYG.ESettingEntryType.RenderResolution then
+        UIManagerInstance:set_ui_culling(self._trans_ui_culling, self._fix_scale_ui_culling, self.guid)
+      end
       if setting_entry.entryType == CS.miHoYo.HYG.ESettingEntryType.Language then
         self:_refresh_localization()
       end
-    end, can_select_option)
+    end, can_select_option, setting_entry:CanEnable())
     if drop_down_item_type == M.e_item_type.drop_down then
       self:_bind_setting_detail_button(drop_down_go, setting_entry)
     end
@@ -331,18 +405,18 @@ function M:_refresh_entity(setting_entry)
       self:_apply_setting_entry(setting_entry, in_value)
     end, function(in_value)
       return setting_entry:CanSwitchTo(in_value)
-    end)
+    end, setting_entry:CanEnable())
     self:_bind_setting_detail_button(switch_go, setting_entry)
   elseif EEntryDisplay.TreeView == display_type then
   elseif EEntryDisplay.Button == display_type then
     local btn_name = UIUtil.get_text_by_id(setting_entry.displayData.buttonDescTextId.value)
     self:_refresh_button_item(self._content_trans, go_name, show_name, btn_name, function(in_value)
       self:_apply_setting_entry(setting_entry, in_value)
-    end)
+    end, setting_entry:CanEnable())
   elseif EEntryDisplay.Slider == display_type then
     local slider_go = self:_refresh_slider_item(self._content_trans, go_name, show_name, cur_value, setting_entry.displayData.min.value, setting_entry.displayData.max.value, setting_entry.displayData.interval.value, function(in_value)
       self:_apply_setting_entry(setting_entry, in_value)
-    end, setting_entry.displayData.showFormat.value)
+    end, setting_entry.displayData.showFormat.value, setting_entry:CanEnable())
     self:_bind_setting_detail_button(slider_go, setting_entry)
   elseif EEntryDisplay.ShortCut == display_type then
     self:_refresh_short_cut_item(self._content_trans, go_name, show_name, setting_entry.displayData.KeyMouseTip.value, setting_entry.displayData.JoyPadKeyTip.value, function()
@@ -350,7 +424,7 @@ function M:_refresh_entity(setting_entry)
       if setting_entry.entryType == CS.miHoYo.HYG.ESettingEntryType.KeyRemapping then
         UIUtil.show_tips_by_text_id("KeyRemappingNotSupportYet")
       end
-    end)
+    end, setting_entry:CanEnable())
   end
   self._scroll_list:BuildNaviListDeferred()
 end
@@ -359,9 +433,27 @@ function M:_apply_setting_entry(in_setting_entry, in_value)
   if is_null(in_setting_entry) then
     return
   end
+  if not in_setting_entry:CanEnable() then
+    return
+  end
+  if in_setting_entry.entryType == CS.miHoYo.HYG.ESettingEntryType.GetHealthStepCount then
+    red_point_module:record(red_point_module.red_point_type.lemi_footprint_health_step_authorization_requested)
+  end
   in_setting_entry:Apply(in_value)
-  CsSettingManagerUtil.SetEntryData(in_setting_entry.entryType, in_value)
-  CsSettingManagerUtil.Save()
+  local save_after_apply = in_setting_entry:SaveAfterApply()
+  if save_after_apply then
+    CsSettingManagerUtil.SetEntryData(in_setting_entry.entryType, in_value)
+    CsSettingManagerUtil.Save()
+  end
+  if in_setting_entry.entryType == CS.miHoYo.HYG.ESettingEntryType.AudioQuality then
+    self:_mark_quality_setting_dirty(in_setting_entry.entryType)
+  end
+  if not is_null(in_setting_entry.displayData) then
+    local parent_display_type = in_setting_entry.displayData:GetDisplayType()
+    if save_after_apply and (parent_display_type == EEntryDisplay.Switch or parent_display_type == EEntryDisplay.DropDown) then
+      self:_refresh_content()
+    end
+  end
 end
 
 function M:_refresh_text_item(parent_trans, go_name, show_text)
@@ -385,7 +477,7 @@ function M:_refresh_text_item(parent_trans, go_name, show_text)
   end
 end
 
-function M:_refresh_drop_down_item(parent_trans, item_type, go_name, show_name, drop_down_options, cur_index, call_back_pack, can_select_option)
+function M:_refresh_drop_down_item(parent_trans, item_type, go_name, show_name, drop_down_options, cur_index, call_back_pack, can_select_option, enabled)
   if is_null(parent_trans) then
     return
   end
@@ -415,6 +507,7 @@ function M:_refresh_drop_down_item(parent_trans, item_type, go_name, show_name, 
   end
   drop_down_cmpt.value = cur_index
   drop_down_cmpt:RefreshShownValue()
+  self:_set_setting_control_interactable(drop_down_cmpt, enabled)
   if can_select_option == nil then
     self:bind_callback(drop_down_cmpt, call_back_pack)
     return drop_down_go
@@ -441,7 +534,7 @@ function M:_refresh_drop_down_item(parent_trans, item_type, go_name, show_name, 
   return drop_down_go
 end
 
-function M:_refresh_switch_item(parent_trans, go_name, show_name, is_on, call_back_pack, can_switch_to)
+function M:_refresh_switch_item(parent_trans, go_name, show_name, is_on, call_back_pack, can_switch_to, enabled)
   if is_null(parent_trans) then
     return
   end
@@ -468,6 +561,7 @@ function M:_refresh_switch_item(parent_trans, go_name, show_name, is_on, call_ba
   else
     toggle.isOn = false
   end
+  self:_set_setting_control_interactable(toggle, enabled)
   if can_switch_to == nil then
     self:bind_callback(toggle, function(is_on)
       call_back_pack(is_on)
@@ -513,7 +607,7 @@ function M:_refresh_tree_switch_item(parent_trans, go_name, show_name, is_on, ca
   self:bind_callback(toggle, call_back_pack)
 end
 
-function M:_refresh_button_item(parent_trans, go_name, show_name, btn_name, call_back_pack)
+function M:_refresh_button_item(parent_trans, go_name, show_name, btn_name, call_back_pack, enabled)
   if is_null(parent_trans) then
     return
   end
@@ -533,10 +627,11 @@ function M:_refresh_button_item(parent_trans, go_name, show_name, btn_name, call
   end
   UIUtil.set_text(UIUtil.find_trans(btn_item_trans, "Contral/Button/Text"), btn_name)
   local btn = UIUtil.find_button_ex(btn_item_trans, "Contral/Button")
+  self:_set_setting_control_interactable(btn, enabled)
   self:bind_callback(btn, call_back_pack)
 end
 
-function M:_refresh_slider_item(parent_trans, go_name, show_name, cur_value, min_value, max_value, interval, call_back_pack, show_format)
+function M:_refresh_slider_item(parent_trans, go_name, show_name, cur_value, min_value, max_value, interval, call_back_pack, show_format, enabled)
   if is_null(show_format) then
     show_format = "%d"
   end
@@ -561,6 +656,7 @@ function M:_refresh_slider_item(parent_trans, go_name, show_name, cur_value, min
   slider.minValue = min_value
   slider.maxValue = max_value
   slider.value = cur_value
+  self:_set_setting_control_interactable(slider, enabled)
   if 0 < interval then
     slider.naviStep = interval
   end
@@ -586,7 +682,7 @@ function M:_refresh_slider_item(parent_trans, go_name, show_name, cur_value, min
   return slider_item_go
 end
 
-function M:_refresh_short_cut_item(parent_trans, go_name, show_name, key_mouse_tip, joy_pad_key_tip, call_back_pack)
+function M:_refresh_short_cut_item(parent_trans, go_name, show_name, key_mouse_tip, joy_pad_key_tip, call_back_pack, enabled)
   if is_null(parent_trans) then
     return
   end
@@ -605,6 +701,7 @@ function M:_refresh_short_cut_item(parent_trans, go_name, show_name, key_mouse_t
     UIUtil.set_text(name_trans, show_name)
   end
   local btn = UIUtil.find_button_ex(short_cut_item_trans, "Contral/Button")
+  self:_set_setting_control_interactable(btn, enabled)
   self:bind_callback(btn, call_back_pack)
   local mono_short_cut = UIUtil.find_cmpt(short_cut_item_trans, "Contral/ShortCutInfo", typeof(MonoShortCut))
   if mono_short_cut ~= nil then
@@ -615,6 +712,7 @@ function M:_refresh_short_cut_item(parent_trans, go_name, show_name, key_mouse_t
 end
 
 function M:_reset_content()
+  self._setting_entry_items = {}
   for item_type, special_type_using_items in pairs(self._using_items) do
     if not is_null(special_type_using_items) then
       for _, item_go in pairs(special_type_using_items) do

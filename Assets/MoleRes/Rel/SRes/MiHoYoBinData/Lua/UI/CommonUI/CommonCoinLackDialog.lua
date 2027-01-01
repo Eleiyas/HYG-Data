@@ -15,6 +15,12 @@ local COIN_LACK_CONFIG = {
         jump = function()
           theme_season_module:open_bp_pay_page()
         end
+      },
+      {
+        text_key = "Common_Coin_Lack_Jump_CurioHotSale",
+        jump = function()
+          curio_emporium_module:open_curio_emporium_page(curio_emporium_module.entrance_tag_type.hot_sale)
+        end
       }
     }
   },
@@ -24,6 +30,17 @@ local COIN_LACK_CONFIG = {
         text_key = "Common_Coin_Lack_Jump_NPC_Exchange",
         jump = function()
           theme_season_module:open_npc_impression_hall_page()
+        end
+      }
+    }
+  },
+  [200025] = {
+    jumps = {
+      {
+        text_key = "Common_Coin_Lack_Jump_LuoMiDaily",
+        open_state = OpenStateType.OpenStateFootStep,
+        jump = function()
+          le_mi_achievement_module:open_le_mi_achieve_page({is_daily_tab = true})
         end
       }
     }
@@ -160,7 +177,8 @@ function M:_wrap_jump_data(entry)
   end
   return {
     text_key = entry.text_key,
-    jump = wrapped_jump
+    jump = wrapped_jump,
+    open_state = entry.open_state
   }
 end
 

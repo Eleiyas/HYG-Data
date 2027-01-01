@@ -77,6 +77,13 @@ function star_friend_module:_update_cache_state_on_switch_out(uid)
   cache.player_pose = self:_get_desired_player_pose()
 end
 
+function star_friend_module:_set_player_model_active(cache, is_active)
+  if cache == nil or cache.player_guid == nil or cache.player_guid == 0 then
+    return
+  end
+  EntityUtil.set_main_object_active(cache.player_guid, is_active, false)
+end
+
 function star_friend_module:_apply_player_pose_if_needed(uid, planet_guid)
   local cache = self:_get_or_create_info_cache(uid)
   local desired_pose = self:_get_desired_player_pose()
@@ -171,6 +178,10 @@ local function restore_cloud()
 end
 
 function star_friend_module:open_star_friend_info_page(friend_uid, delay)
+  local pending_page = UIManagerInstance:is_show("UI/StarFriend/StarFriendInfoPage")
+  if pending_page ~= nil then
+    pending_page:force_finish_pending_close()
+  end
   CsFriendPlanetManagerUtil.PlanetATLInit()
   InputManagerIns:lock_input(input_lock_from.Common)
   star_friend_module.is_far = true
@@ -240,6 +251,7 @@ function star_friend_module:open_star_friend_info_page(friend_uid, delay)
       on_planet_ready(false)
     end
   end)
+  local tp_already_show = UIManagerInstance:is_show(star_friend_info_transition_path) ~= nil
   UIManagerInstance:open(star_friend_info_transition_path, {
     trigger = "in",
     on_complete = function()
@@ -247,6 +259,15 @@ function star_friend_module:open_star_friend_info_page(friend_uid, delay)
       try_activate()
     end
   })
+  if tp_already_show then
+    local tp_show = UIManagerInstance:is_show(star_friend_info_transition_path)
+    if tp_show ~= nil then
+      tp_show:play("in", function()
+        cover_done = true
+        try_activate()
+      end)
+    end
+  end
 end
 
 function star_friend_module:exit_star_friend_page()
@@ -393,6 +414,7 @@ function star_friend_module:_switch_out_current_planet(player_uid)
     self:_update_cache_state_on_switch_out(current_uid)
     CsFriendPlanetManagerUtil.PlanetATLSwitchOutCurrent()
     curr_star:SetActive(false)
+    self:_set_player_model_active(curr_cache, false)
   end
   if curr_cache.invalidated then
     self:_destroy_info_cache(current_uid)
@@ -519,6 +541,7 @@ function star_friend_module:_try_get_info_star_obj(uid)
     self:_update_cache_state_on_switch_out(current_uid)
     CsFriendPlanetManagerUtil.PlanetATLSwitchOutCurrent()
     curr_star_info:SetActive(false)
+    self:_set_player_model_active(current_cache, false)
   end
   if current_cache ~= nil and current_cache.invalidated then
     self:_destroy_info_cache(current_uid)
@@ -594,12 +617,15 @@ end
 function star_friend_module:_create_player_model_on_info_star(uid)
   if self._info_friend_uid == uid and self._player_entity_guid ~= nil and self._player_entity_guid ~= 0 then
     Logger.Log(string.format("[StarFriend] _create_player 复用当前实体 uid=%s guid=%s", tostring(uid), tostring(self._player_entity_guid)))
+    local cache = self:_get_or_create_info_cache(uid)
+    self:_set_player_model_active(cache, true)
     return true
   end
   local cache = self:_get_or_create_info_cache(uid)
   if cache.player_guid ~= nil and cache.player_guid ~= 0 then
     Logger.Log(string.format("[StarFriend] _create_player 复用缓存实体 uid=%s guid=%s", tostring(uid), tostring(cache.player_guid)))
     self._player_entity_guid = cache.player_guid
+    self:_set_player_model_active(cache, true)
     return true
   end
   local planet_info = cache.planet_info

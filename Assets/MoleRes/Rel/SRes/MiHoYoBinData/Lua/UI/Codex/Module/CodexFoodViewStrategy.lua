@@ -223,11 +223,28 @@ function M:_get_cook_recipe_cfg(item_data)
   return cfg
 end
 
+function M:_is_miracle_food(item_data)
+  if is_null(item_data) then
+    return false
+  end
+  local id = 0
+  local server_data = item_data.ServerData
+  if not is_null(server_data) then
+    id = server_data.Id or 0
+  end
+  local id_cfg = item_data.IdCfg
+  if id <= 0 and not is_null(id_cfg) then
+    id = id_cfg.id or 0
+  end
+  return 0 < id and CsGameplayTagUtilUtil.ConfigHasTag(id, EntityTagTags.Tags.food_food_variety_kingdish)
+end
+
 function M:get_detail_info_list(item_data)
   local info_list = {}
   local unlock_state = self:get_food_unlock_state(item_data)
   local show_full_recipe = unlock_state >= M.FoodUnlockState.RecipeLearned
   local recipe_cfg = self:_get_cook_recipe_cfg(item_data)
+  local show_recipe_details = not self:_is_miracle_food(item_data)
   if unlock_state > M.FoodUnlockState.Unknown then
     local flavor = codex_module:get_item_area_tag_name(nil, item_data.IdCfg)
     if not string.is_valid(flavor) then
@@ -238,6 +255,9 @@ function M:get_detail_info_list(item_data)
       title = UIUtil.get_text_by_id("Codex_FoodFlavor") or "",
       value = flavor
     })
+  end
+  if not show_recipe_details then
+    return info_list
   end
   local cookware_name = codex_module.default_lock_info
   local cookware_id = 0

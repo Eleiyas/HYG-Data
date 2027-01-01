@@ -9,8 +9,12 @@ function M:init()
   self.config.prefab_path = "UI/BlueprintHabitat/bluePrintSubPanel"
   self._official_items = {}
   self._mine_items = {}
-  self._official_count = 0
-  self._mine_count = 0
+  self._official_list = {}
+  self._mine_list = {}
+  self._mine_on_click = nil
+  self._official_total = nil
+  self._mine_total = nil
+  self._is_official_list_rebuilding = false
   self._selected_tab = new_blueprint_module.TAB_STATE.official
   self._ui_state_group = nil
   self._ui_state_group_empty = nil
@@ -25,6 +29,7 @@ function M:init()
   self._btn_create_blueprint = nil
   self._btn_import = nil
   self._btn_find_more = nil
+  self._btn_info = nil
 end
 
 function M:on_create()
@@ -34,7 +39,12 @@ function M:on_create()
     self:_on_copied_item_click(data)
   end
   
+  self._on_official_item_change_cb = pack(self, M._on_official_item_change)
+  self._on_mine_item_change_cb = pack(self, M._on_mine_item_change)
   self:_bind_callbacks()
+  if not_null(self._btn_info) then
+    UIUtil.set_active(self._btn_info, true)
+  end
 end
 
 function M:on_open()
@@ -46,8 +56,7 @@ end
 function M:on_enable()
   base.on_enable(self)
   self:_apply_selected_tab()
-  self:_refresh_official_list()
-  self:_refresh_mine_list()
+  self:_refresh_current_list()
   self:_refresh_slot_text()
   self:_refresh_tab_lock()
   self:_refresh_official_red_point()
@@ -87,6 +96,9 @@ function M:_bind_callbacks()
   if not_null(self._btn_find_more) then
     self:bind_callback(self._btn_find_more, pack(self, M._on_btn_find_more_click))
   end
+  if not_null(self._btn_info) then
+    self:bind_callback(self._btn_info, pack(self, M._on_btn_info_click))
+  end
 end
 
 function M:_bind_tab_callback(toggle, tab)
@@ -106,9 +118,12 @@ function M:_on_tab_clicked(tab)
     self:_fallback_to_official_tab()
     return
   end
+  if tab == self._selected_tab then
+    return
+  end
   self._selected_tab = tab
   self:_switch_state(tab)
-  self:_refresh_mine_list()
+  self:_refresh_current_list()
   self:_refresh_slot_text()
   self:_refresh_mine_stat()
 end
@@ -134,11 +149,17 @@ function M:_fallback_to_official_tab()
 end
 
 function M:_on_btn_create_blueprint_click()
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
+    return
+  end
   if new_blueprint_module:intercept_if_custom_slot_full() then
     return
   end
   if not OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateSceneOverheadEdit) then
     UIUtil.show_tips_by_text_id("Blueprint_PlanetBuildNotUnlock")
+    return
+  end
+  if new_blueprint_module:try_block_island_build_with_tip() then
     return
   end
   if not world_editor_module:check_can_enter_world_editor() then
@@ -151,15 +172,33 @@ function M:_on_btn_create_blueprint_click()
 end
 
 function M:_confirm_create_blueprint()
-  UIManagerInstance:close_all_stack_window_without_main_page()
-  world_editor_module:enter_world_editor(true)
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
+    return
+  end
+  if new_blueprint_module:try_block_island_build_with_tip() then
+    return
+  end
+  world_editor_module:enter_world_editor(true, function()
+    world_editor_module:set_pending_blueprint_compliance_notice(true)
+    UIManagerInstance:close_all_stack_window_without_main_page()
+  end)
 end
 
 function M:_on_btn_import_click()
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
+    return
+  end
   new_blueprint_module:open_import_code_dialog()
 end
 
+function M:_on_btn_info_click()
+  new_blueprint_module:open_compliance_notice()
+end
+
 function M:_on_btn_find_more_click()
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
+    return
+  end
   if not new_blueprint_module:check_little_corner_unlocked() then
     return
   end
@@ -203,78 +242,70 @@ function M:_refresh_empty_state()
   if is_null(self._ui_state_group_empty) then
     return
   end
-  local count = self._selected_tab == new_blueprint_module.TAB_STATE.official and self._official_count or self._mine_count
-  self._ui_state_group_empty:SetState(0 < count and empty_state.has_data or empty_state.no_data)
+  local list = self._selected_tab == new_blueprint_module.TAB_STATE.official and self._list_official or self._list_custom
+  self._ui_state_group_empty:SetState(not_null(list) and empty_state.has_data or empty_state.no_data)
+end
+
+function M:_refresh_current_list()
+  if self._selected_tab == new_blueprint_module.TAB_STATE.official then
+    self:_refresh_official_list()
+  else
+    self:_rebuild_mine_list()
+  end
 end
 
 function M:_refresh_official_list()
   if is_null(self._list_official) then
     return
   end
-  local cfg_list = new_blueprint_module:get_discovered_sorted_list()
-  self._official_count = #cfg_list
-  for index = 1, #cfg_list do
-    local item = self._official_items[index]
-    if item == nil then
-      item = self:_create_official_item()
-      self._official_items[index] = item
-    end
-    if item ~= nil then
-      item:set_active(true)
-      item:refresh(cfg_list[index])
-    end
-  end
-  for i = #cfg_list + 1, #self._official_items do
-    local item = self._official_items[i]
-    if item ~= nil then
-      item:set_active(false)
-    end
-  end
+  self._official_list = new_blueprint_module:get_discovered_sorted_list()
+  self._is_official_list_rebuilding = true
+  self._official_total = new_blueprint_module:reload_list_with_empty_fill(self._list_official, self._on_official_item_change_cb, #self._official_list, self._official_total)
+  self._is_official_list_rebuilding = false
   self:_refresh_empty_state()
+  self:_refresh_official_red_point()
 end
 
-function M:_create_official_item()
-  local obj = self._list_official:AddItem(0)
-  if is_null(obj) then
-    return nil
+function M:_on_official_item_change(trans, index)
+  local item = self:_get_item_panel(self._official_items, official_item_cls, trans)
+  local is_new_recorded = item:refresh(self._official_list[index + 1])
+  if is_new_recorded and not self._is_official_list_rebuilding then
+    self:_refresh_official_red_point()
   end
-  return self:add_panel(official_item_cls, obj)
 end
 
-function M:_refresh_mine_list()
+function M:_rebuild_mine_list()
+  self:_refresh_mine_list(nil)
+end
+
+function M:_reload_mine_list()
+  self:_refresh_mine_list(self._mine_total)
+end
+
+function M:_refresh_mine_list(current_total)
   if is_null(self._list_custom) then
     return
   end
   local is_copied_tab = self._selected_tab == new_blueprint_module.TAB_STATE.copied
-  local data_list = is_copied_tab and new_blueprint_module:get_copied_sorted_list() or new_blueprint_module:get_custom_sorted_list()
-  local on_click = is_copied_tab and self._on_copied_item_click_cb or nil
-  self._mine_count = #data_list
-  for index = 1, #data_list do
-    local item = self._mine_items[index]
-    if item == nil then
-      item = self:_create_mine_item()
-      self._mine_items[index] = item
-    end
-    if item ~= nil then
-      item:set_active(true)
-      item:refresh(data_list[index], on_click)
-    end
-  end
-  for i = #data_list + 1, #self._mine_items do
-    local item = self._mine_items[i]
-    if item ~= nil then
-      item:set_active(false)
-    end
-  end
+  self._mine_list = is_copied_tab and new_blueprint_module:get_copied_sorted_list() or new_blueprint_module:get_custom_sorted_list()
+  self._mine_on_click = is_copied_tab and self._on_copied_item_click_cb or nil
+  self._mine_total = new_blueprint_module:reload_list_with_empty_fill(self._list_custom, self._on_mine_item_change_cb, #self._mine_list, current_total)
   self:_refresh_empty_state()
 end
 
-function M:_create_mine_item()
-  local obj = self._list_custom:AddItem(0)
-  if is_null(obj) then
-    return nil
+function M:_on_mine_item_change(trans, index)
+  local item = self:_get_item_panel(self._mine_items, custom_item_cls, trans)
+  item:refresh(self._mine_list[index + 1], self._mine_on_click)
+end
+
+function M:_get_item_panel(pool, cls, trans)
+  local instance_id = trans:GetInstanceID()
+  local item = pool[instance_id]
+  if item == nil then
+    item = self:add_panel(cls, trans)
+    pool[instance_id] = item
   end
-  return self:add_panel(custom_item_cls, obj)
+  return item
 end
 
 function M:_refresh_mine_stat()
@@ -298,20 +329,23 @@ end
 
 function M:_on_custom_blueprint_changed(arg)
   if self._selected_tab == new_blueprint_module.TAB_STATE.custom then
-    self:_refresh_mine_list()
+    self:_reload_mine_list()
     self:_refresh_slot_text()
   end
 end
 
 function M:_on_copied_blueprint_changed(arg)
   if self._selected_tab == new_blueprint_module.TAB_STATE.copied then
-    self:_refresh_mine_list()
+    self:_reload_mine_list()
     self:_refresh_slot_text()
   end
 end
 
 function M:_on_official_unlocked_changed(arg)
-  self:_refresh_official_list()
+  if self._selected_tab == new_blueprint_module.TAB_STATE.official then
+    self:_refresh_official_list()
+    return
+  end
   self:_refresh_official_red_point()
 end
 

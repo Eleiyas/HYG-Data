@@ -255,9 +255,8 @@ function M:_begin_edit_session()
   local ctrl = self:_get_region_edit_ctrl()
   local region_id = self:_get_target_region_id()
   self._editing = ctrl ~= nil and region_id ~= 0 and ctrl:BeginLightingEdit(region_id) or false
-  local editor = RuntimeWorldEditor.Current
-  if not is_null(editor) then
-    editor:SetCameraInputSuspended(true)
+  if self.holder and self.holder._sync_camera_input_suspend then
+    self.holder:_sync_camera_input_suspend()
   end
 end
 
@@ -269,9 +268,8 @@ function M:_end_edit_session()
       ctrl:EndLightingEdit()
     end
   end
-  local editor = RuntimeWorldEditor.Current
-  if not is_null(editor) then
-    editor:SetCameraInputSuspended(false)
+  if self.holder and self.holder._sync_camera_input_suspend then
+    self.holder:_sync_camera_input_suspend()
   end
 end
 

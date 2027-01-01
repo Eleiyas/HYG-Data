@@ -157,11 +157,12 @@ end
 
 function player_controller:_set_ui_active(active)
   self.is_active = active
-  if is_null(self.ctrl_ui) == false and self.ctrl_ui.is_active ~= active and is_null(self.ctrl_ui.binder) == false then
-    if active then
-      self.ctrl_ui:change_state(EUIState.Show)
-    else
-      self.ctrl_ui:change_state(EUIState.Hide)
+  if is_null(self.ctrl_ui) == false and is_null(self.ctrl_ui.binder) == false then
+    local target_state = active and EUIState.Show or EUIState.Hide
+    local sm = self.ctrl_ui._state_machine
+    local effective_state = sm and (sm._target_state or sm._cur_state) or nil
+    if self.ctrl_ui.is_active ~= active or effective_state ~= nil and effective_state ~= target_state then
+      self.ctrl_ui:change_state(target_state)
     end
   end
 end
@@ -428,6 +429,7 @@ function player_controller:put_into_effect()
   end
   if self.ctrl_cfg.ability then
     self:handle_interaction()
+    self:_handle_gameplay_interact_shortcuts()
     if player_controller_module:need_exit_holding_hand() then
       if self.values._use_prop_up then
         player_controller_module:exit_holding_hand()
@@ -453,6 +455,16 @@ function player_controller:handle_use_prop()
       }
       self.values.has_send_long_press_prop_tip_event = true
       lua_event_module:send_event(lua_event_module.event_type.long_press_prop_show_or_hide_tip, data)
+    else
+      local primary_key_data = player_controller_module:get_primary_key_data()
+      if primary_key_data and not self:_check_ui_click() then
+        if primary_key_data.is_locked then
+          local tip_id = player_controller_module:get_lock_tip_text_id(primary_key_data.lock_tip_type)
+          UIUtil.show_tips_by_text_id(tip_id)
+        else
+          CsUIUtil.OnOptionItemClick(primary_key_data.arg_type, primary_key_data.numArg)
+        end
+      end
     end
     local cur_mode = player_controller_module:get_cur_ui_ctrl_mode()
     if cur_mode == PlayerCtrlUIMode.KiteCtrl then
@@ -474,6 +486,24 @@ function player_controller:handle_use_prop()
   end
   if self.values._use_prop_up and self.values.has_send_long_press_prop_tip_event then
     self:_reset_long_press_prop()
+  end
+end
+
+function player_controller:_handle_gameplay_interact_shortcuts()
+  if InputManagerIns:is_touch() then
+    return
+  end
+  if self._gameplay_interact_shortcut_frame == Time.frameCount then
+    return
+  end
+  for i = 1, 5 do
+    local action = player_controller_module:get_gameplay_interact_shortcut_action_by_slot(i)
+    local item_type = player_controller_module:get_gameplay_interact_item_type_by_slot(i)
+    if item_type and player_controller_module:is_ctrl_ui_item_active(item_type) and action and action ~= 0 and self:_check_event(action) then
+      self._gameplay_interact_shortcut_frame = Time.frameCount
+      player_controller_module:press_gameplay_interact_by_slot(i)
+      return
+    end
   end
 end
 

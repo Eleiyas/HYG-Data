@@ -126,7 +126,10 @@ function M:init()
   self._diary_entry_visible_cache_value = nil
   self._is_growth_unlocked = nil
   self._exchange_coin_item = nil
+  self._exchange_coin_cost_id = 0
+  self._exchange_coin_npc_id = 0
   self._exchange_tab_red_dot = nil
+  self._exchange_stage = nil
   companion_star_module:debug_timer_log("星湾UI Init", companion_star_module.debug_log_type.UI)
 end
 
@@ -255,6 +258,8 @@ function M:register_events()
   self:add_evt_listener(EventID.onDailyRefresh, pack(self, M._on_npc_birthday_data_change))
   self:add_lua_listener(lua_event_module.event_type.on_npc_exchange_item_selected, pack(self, M._on_exchange_item_selected))
   self:add_lua_listener(lua_event_module.event_type.on_npc_goods_exchanged, pack(self, M._on_npc_goods_exchanged))
+  self:add_evt_listener(EventID.UpdateCoinData, pack(self, M.refresh_exchange_red_point))
+  self:add_lua_listener(lua_event_module.event_type.on_theme_season_data_changed, pack(self, M.refresh_exchange_red_point))
 end
 
 function M:_on_npc_goods_exchanged()
@@ -389,6 +394,9 @@ end
 function M:_on_btn_enter_click()
   if not self.hiding_ui then
     if CsNPCSphereLandManagerUtil.CheckNpcClicked() then
+      if self._exchange_stage and self._exchange_stage:try_handle_npc_click() then
+        return
+      end
       CsNPCSphereLandManagerUtil.PlayRandomATL(nil)
     end
   elseif not self.binder:IsPlayAnim() then
@@ -703,6 +711,7 @@ function M:_refresh_topbar_state()
     return
   end
   self._state_group_topbar:SetState(self:_resolve_topbar_state(self._topbar_config))
+  self:_refresh_exchange_coin_item()
 end
 
 function M:_resolve_topbar_state(config)
@@ -791,7 +800,7 @@ function M:refresh_diary_red_point()
     return
   end
   if CsCompanionStarModuleUtil.HasDiaryTabRedPoint(self.cur_star_data.npcid, diary_red_point_context) then
-    self._diary_tab_red_dot:ShowRedPoint(RedPointType.StrongRP)
+    self._diary_tab_red_dot:ShowRedPoint(RedPointType.NewRp)
   else
     self._diary_tab_red_dot:ShowRedPoint(RedPointType.None)
   end
@@ -958,6 +967,10 @@ end
 
 function M:_load_land(callback)
   if self.cur_star_data then
+    local exchange_panel = self._all_panels[companion_star_module.panel_type.exchange_panel]
+    if exchange_panel and exchange_panel.is_active and exchange_panel.on_npc_switch_begin then
+      exchange_panel:on_npc_switch_begin()
+    end
     CsNPCSphereLandManagerUtil.ShowStar(self.cur_star_data.npcstarid, callback)
   end
 end
@@ -977,6 +990,11 @@ function M:set_maintain_the_status_quo()
       self.maintain_the_status_quo_toggle = toggle
     end
   end
+end
+
+function M:prepare_external_performance()
+  self:set_maintain_the_status_quo()
+  self._is_performance = true
 end
 
 function M:_refresh_top_npcs()
@@ -1235,8 +1253,10 @@ function M:_press_call()
   if last_count < 0 then
     last_count = 0
   end
+  local content1 = UIUtil.get_text_by_id("Npc_Invite_Popup_Content1", npc_cfg.name, main_land_name)
+  local content2 = UIUtil.get_text_by_id("Npc_Invite_Popup_Content2", tostring(last_count), tostring(cfg.value))
   local popup = UIUtil.get_confirm_popup()
-  popup:set_texts(UIUtil.get_text_by_id("Npc_Invite_Popup_Content", tostring(last_count), tostring(cfg.value)), UIUtil.get_text_by_id("Npc_Invite_Popup_Confirm"), UIUtil.get_text_by_id("Npc_Invite_Popup_Cancel"), UIUtil.get_text_by_id("Npc_Invite_Popup_Title", npc_cfg.name, main_land_name))
+  popup:set_texts(content1 .. "\n" .. content2, UIUtil.get_text_by_id("Npc_Invite_Popup_Confirm"), UIUtil.get_text_by_id("Npc_Invite_Popup_Cancel"), UIUtil.get_text_by_id("Npc_Invite_Popup_Title"))
   popup:set_callbacks(function()
     self:show_invite_visit_dialog(function()
       self:refresh_npc_state(npc_id)
@@ -1326,7 +1346,7 @@ function M:refresh_exchange_red_point()
     return
   end
   local npc_id = self.cur_star_data and self.cur_star_data.npcid or 0
-  self._exchange_tab_red_dot:ShowRedPoint(theme_season_module:get_npc_exchange_red_point_type(npc_id))
+  self._exchange_tab_red_dot:ShowRedPoint(theme_season_module:get_star_bay_exchange_tab_red_point(npc_id))
 end
 
 function M:_create_exchange_coin_item()
@@ -1334,32 +1354,35 @@ function M:_create_exchange_coin_item()
     return
   end
   self._exchange_coin_item = self:add_panel(common_ui_module.common_coin_item_view_cls, self._trans_coin_item)
+  self._exchange_coin_item:set_show_add(false)
   UIUtil.set_active(self._trans_coin_item, false)
+end
+
+function M:_is_exchange_coin_blocked_by_season()
+  local npc_id = self.cur_star_data and self.cur_star_data.npcid or 0
+  return theme_season_module:is_season_ended() and theme_season_module:is_season_npc(npc_id)
 end
 
 function M:_refresh_exchange_coin_item()
   if is_null(self._trans_coin_item) then
     return
   end
-  if self._cur_exclusive_panel_type ~= companion_star_module.panel_type.exchange_panel then
-    UIUtil.set_active(self._trans_coin_item, false)
+  local npc_id = self.cur_star_data and self.cur_star_data.npcid or 0
+  local cost_id = self._exchange_coin_cost_id or 0
+  local show = self._cur_exclusive_panel_type == companion_star_module.panel_type.exchange_panel and 0 < cost_id and self._exchange_coin_npc_id == npc_id and not self:_is_exchange_coin_blocked_by_season()
+  if self._exchange_coin_item then
+    self._exchange_coin_item:set_active(show)
+  end
+  UIUtil.set_active(self._trans_coin_item, show)
+  if show and self._exchange_coin_item then
+    self._exchange_coin_item:set_data({coin_id = cost_id, auto_update = true})
   end
 end
 
 function M:_on_exchange_item_selected(cost_id)
-  if self._cur_exclusive_panel_type ~= companion_star_module.panel_type.exchange_panel then
-    return
-  end
-  if is_null(self._trans_coin_item) or not self._exchange_coin_item then
-    return
-  end
-  cost_id = cost_id or 0
-  if cost_id <= 0 then
-    UIUtil.set_active(self._trans_coin_item, false)
-    return
-  end
-  UIUtil.set_active(self._trans_coin_item, true)
-  self._exchange_coin_item:set_data({coin_id = cost_id, auto_update = true})
+  self._exchange_coin_cost_id = cost_id or 0
+  self._exchange_coin_npc_id = self.cur_star_data and self.cur_star_data.npcid or 0
+  self:_refresh_exchange_coin_item()
 end
 
 return M

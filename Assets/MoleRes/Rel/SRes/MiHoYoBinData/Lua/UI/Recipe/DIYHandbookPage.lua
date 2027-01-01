@@ -197,7 +197,7 @@ function M:_add_btn_listener()
   self:bind_callback(self._btn_group, function()
     CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.furnish_recipe_show, "SwitchRecipe", {type = "Group"})
     self._sort_panel:on_btn_close_sort_type_click()
-    recipe_module:open_recipe_group_page()
+    recipe_module:open_recipe_group_new_page()
   end)
   self:bind_callback(self._btn_sort_hide, function()
     self._sort_panel:on_btn_close_sort_type_click()
@@ -302,7 +302,7 @@ function M:check_can_make(id)
   local data = item_data
   local is_can_make = true
   if data and data.id and is_can_make then
-    for i = 1, 4 do
+    for i = 1, 5 do
       if data["itemid" .. i] and data["itemnum" .. i] then
         local id = data["itemid" .. i]
         local num = data["itemnum" .. i]

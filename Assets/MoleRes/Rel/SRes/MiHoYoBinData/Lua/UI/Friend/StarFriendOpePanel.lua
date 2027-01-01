@@ -46,6 +46,7 @@ function M:on_enable()
     end
   end
   self:_refresh_friend_lvl()
+  self:_refresh_lucky_bag_up_icon()
   self._open_bestie_main = false
 end
 
@@ -146,7 +147,7 @@ function M:_add_btn_listener()
 end
 
 function M:_on_btn_info()
-  common_ui_module:show_introduction_dialog(common_ui_module.introduction_dialog_type.friend_intro)
+  tutorial_module:open_tutorial_handbook_page_with_tutorial_id(5, 14, 1)
 end
 
 function M:_on_btn_friend_interact()
@@ -219,7 +220,7 @@ function M:_cancel_best_friend()
   local popup = UIUtil.get_confirm_popup()
   popup:set_texts(UIUtil.get_text_by_id("BEST_FRIEND_RELEASE_2"), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), UIUtil.get_text_by_id("BEST_FRIEND_RELEASE_1", self._cur_friend_data.nick_name))
   popup:set_callbacks(function()
-    social_module:friend_relation_change_req(self._cur_friend_data.uid, FriendRelationChangeType.FriendRelationBestRemove)
+    social_module:bestie_relation_change_req(self._cur_friend_data.uid, FriendRelationChangeType.FriendRelationBestRemove)
   end)
   local dialog = UIManagerInstance:is_show("UI/Social/CommonMenuDialog")
   if not is_null(dialog) then
@@ -369,7 +370,7 @@ function M:_on_view_sale_info()
 end
 
 function M:_is_sale_info_entry_valid()
-  return CsGeLianMarketModuleUtil.IsSelfUnlock() == true and SaleBoxSocialInfoView.is_self_stall_unlocked()
+  return CsGeLianMarketModuleUtil.QueryPlayerData(CS.miHoYo.HYG.GeLianMarketScope.Self).State.IsUnlock == true and SaleBoxSocialInfoView.is_self_stall_unlocked()
 end
 
 function M:_prefetch_sale_info(friend_data)
@@ -759,6 +760,7 @@ function M:_set_cur_friend_data(friend_data)
     UIUtil.set_text(self._txt_galaxy, galaxy_cfg.regionname)
     UIUtil.set_image(self._img_planet, galaxy_cfg.bigicon, self:get_load_proxy())
   end
+  self:_refresh_lucky_bag_up_icon()
   if not_null(self._cur_friend_data) and friend_data.uid == star_friend_social_module.cur_friend_uid then
     for _, friend_data in pairs(self._friend_info_tbl) do
       if friend_data.uid == star_friend_social_module.cur_friend_uid then
@@ -781,6 +783,13 @@ function M:_set_cur_friend_data(friend_data)
     return
   end
   star_friend_social_module:load_friend_star(friend_data.uid)
+end
+
+function M:_refresh_lucky_bag_up_icon()
+  if self.holder == nil or self.holder.refresh_lucky_bag_up_icon == nil then
+    return
+  end
+  self.holder:refresh_lucky_bag_up_icon(self._cur_friend_data)
 end
 
 function M:_set_sign(friend_data, is_anmi)

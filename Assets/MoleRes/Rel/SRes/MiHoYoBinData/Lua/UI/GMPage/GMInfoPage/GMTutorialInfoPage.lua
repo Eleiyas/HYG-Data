@@ -123,21 +123,7 @@ function M:_get_current_tutorial_id()
   local tutorial_id = CsTutorialManagerUtil.currentTutorialId
   if self._cached_tutorial_id ~= tutorial_id then
     self._cached_tutorial_id = tutorial_id
-    local id_str = tostring(tutorial_id)
-    self._cached_tutorial_display = id_str
-    local json_path = "Data/Json/Tutorial/" .. id_str .. ".json"
-    local json_text = ResourcesUtil.LoadJsonBinDataToString(json_path)
-    if string.is_valid(json_text) then
-      local json_id = string.match(json_text, "\"id\"%s*:%s*(%d+)")
-      if not string.is_valid(json_id) then
-        json_id = id_str
-      end
-      local name = string.match(json_text, "\"name\"%s*:%s*\"([^\"]*)\"")
-      if not string.is_valid(name) then
-        name = id_str
-      end
-      self._cached_tutorial_display = json_id .. "|" .. name
-    end
+    self._cached_tutorial_display = CsTutorialManagerUtil.GetTutorialDisplayName(tutorial_id)
   end
   local node_index = CsTutorialManagerUtil.currentRunNodeIndex
   return "当前触发的教程：" .. self._cached_tutorial_display .. "  节点:" .. tostring(node_index)

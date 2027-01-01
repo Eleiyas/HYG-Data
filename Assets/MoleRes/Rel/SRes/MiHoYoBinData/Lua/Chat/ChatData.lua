@@ -2,6 +2,7 @@ chat_module = chat_module or {}
 local TRANSLATE_INIT_IDLE = 0
 local TRANSLATE_INIT_PENDING = 1
 local TRANSLATE_INIT_READY = 2
+local TRANSLATION_TRUNCATE_SUFFIX = "..."
 local IS_EDITOR = CS.UnityEngine.Application.isEditor
 local _editor_translation_override = false
 local _editor_translation_override_ready = false
@@ -39,6 +40,7 @@ function chat_module:init_auto_translation()
   self._is_auto_translate_player = false
   self._translate_init_state = TRANSLATE_INIT_IDLE
   self._translate_ready_callbacks = {}
+  self._ai_translate_switch_reported = false
   _editor_translation_override_ready = false
   self:_sync_auto_translate_state()
 end
@@ -72,17 +74,30 @@ end
 
 function chat_module:set_auto_translate_ai(is_on)
   self:_set_auto_translate("_is_auto_translate_ai", is_on)
+  self._ai_translate_switch_reported = true
 end
 
 function chat_module:set_auto_translate_player(is_on)
   self:_set_auto_translate("_is_auto_translate_player", is_on)
 end
 
-function chat_module:is_ai_text_worth_translating()
-  if _editor_translation_override then
+function chat_module:get_ai_npc_source_language()
+  return self._room_npc_language or CsGameManagerUtil.gameConfig.CurServerLanguageType
+end
+
+local function _translate_regardless_of_language(npc_id)
+  return npc_id == coffee_rp_module.NA_LUO_NPC_ID
+end
+
+function chat_module:should_hide_original_translation(record, translated)
+  return record.senderType == 2 and _translate_regardless_of_language(record.senderUid) and translated == record.text
+end
+
+function chat_module:is_ai_text_worth_translating(npc_id)
+  if _editor_translation_override or npc_id and _translate_regardless_of_language(npc_id) then
     return true
   end
-  return CsLocalizationManagerUtil.GetCurLanguageType() ~= CsGameManagerUtil.gameConfig.CurServerLanguageType
+  return CsLocalizationManagerUtil.GetCurLanguageType() ~= self:get_ai_npc_source_language()
 end
 
 function chat_module:should_auto_translate_record(record)
@@ -90,7 +105,7 @@ function chat_module:should_auto_translate_record(record)
     return false
   end
   if record.senderType == 2 then
-    return self:is_auto_translate_ai() and self:is_ai_text_worth_translating() and string.is_valid(record:GetDisplayContent())
+    return self:is_auto_translate_ai() and self:is_ai_text_worth_translating(record.senderUid) and string.is_valid(record:GetDisplayContent())
   end
   if record.senderType == 0 then
     return self:is_auto_translate_player() and record.senderUid ~= player_module:get_player_uid() and record.emojiId == 0 and record.quickTextId == 0 and string.is_valid(record:GetDisplayContent())
@@ -103,9 +118,219 @@ function chat_module:should_auto_translate_chat_data(chat_data)
     return false
   end
   if chat_data.is_npc then
-    return self:is_auto_translate_ai() and self:is_ai_text_worth_translating() and chat_data.chat_type == self.chat_type.npc_text and string.is_valid(chat_data.content)
+    return self:is_auto_translate_ai() and self:is_ai_text_worth_translating(chat_data.from_uid) and chat_data.chat_type == self.chat_type.npc_text and string.is_valid(chat_data.content)
   end
   return self:is_auto_translate_player() and chat_data.from_uid ~= player_module:get_player_uid() and chat_data.chat_type == self.chat_type.input_text and string.is_valid(chat_data.content)
+end
+
+function chat_module:truncate_translation_text(text, ratio)
+  if not string.is_valid(text) then
+    return text
+  end
+  local limit = math.floor((tonumber(self.chat_input_max_chars) or 0) * (tonumber(ratio) or 0))
+  if limit <= 0 then
+    return text
+  end
+  local truncated = CsUIUtil.TruncateStringByCount(text, limit)
+  if truncated == text then
+    return text
+  end
+  return truncated .. TRANSLATION_TRUNCATE_SUFFIX
+end
+
+function chat_module:get_bubble_translation_display_text(text)
+  return self:truncate_translation_text(text, self.bubble_translation_limit_ratio)
+end
+
+function chat_module:get_history_translation_display_text(text)
+  return self:truncate_translation_text(text, self.history_translation_limit_ratio)
+end
+
+chat_module.CHAT_TRANSLATE_STATE = {
+  NONE = 0,
+  DOING = 1,
+  DONE = 2,
+  FAILED = 3
+}
+local PRIVATE_CHAT_TRANSLATE_SCENE = "hyg_private_chat"
+local PRIVATE_CHAT_TRANSLATE_TIMEOUT = 30
+local PRIVATE_CHAT_TRANSLATE_RETRY_CD = 60
+local _private_translate_rounds = setmetatable({}, {__mode = "k"})
+
+local function _translate_lang()
+  return CsLocalizationManagerUtil.curLanguageStr or ""
+end
+
+local _friend_detected_source_lang = {}
+local _friend_translate_on
+local _friend_translate_owner = 0
+
+local function _load_friend_translate()
+  local owner = player_module:get_player_uid() or 0
+  if _friend_translate_on ~= nil and _friend_translate_owner == owner then
+    return _friend_translate_on
+  end
+  _friend_translate_owner = owner
+  _friend_translate_on = {}
+  local raw = CsLocalSaveDataUtil.GetString(LocalSaveID.FriendChatTranslateUidList, "")
+  if string.is_valid(raw) then
+    for uid_str in string.gmatch(raw, "([^,]+)") do
+      local uid = tonumber(uid_str)
+      if uid ~= nil and 0 < uid then
+        _friend_translate_on[uid] = true
+      end
+    end
+  end
+  return _friend_translate_on
+end
+
+function chat_module:is_friend_chat_translate_on(uid)
+  if (uid or 0) <= 0 then
+    return false
+  end
+  return _load_friend_translate()[uid] == true
+end
+
+function chat_module:set_friend_chat_translate(uid, is_on)
+  if (uid or 0) <= 0 then
+    return
+  end
+  local tbl = _load_friend_translate()
+  if tbl[uid] == true == (is_on == true) then
+    return
+  end
+  tbl[uid] = is_on == true or nil
+  local uid_list = {}
+  for saved_uid in pairs(tbl) do
+    uid_list[#uid_list + 1] = tostring(saved_uid)
+  end
+  CsLocalSaveDataUtil.SetString(LocalSaveID.FriendChatTranslateUidList, table.concat(uid_list, ","))
+  CsLocalSaveDataUtil.SaveAll()
+  self:_report_private_chat_translate_switch(uid, is_on == true)
+end
+
+function chat_module:_report_private_chat_translate_switch(uid, is_on)
+  CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.private_chat_translate_switch, "PrivateChatTranslateSwitch", {
+    chat_with_uid = string.format("%d", uid),
+    switch = is_on and "1" or "0",
+    original_lang = _friend_detected_source_lang[uid] or "",
+    to_lang = _translate_lang()
+  })
+end
+
+function chat_module:should_translate_private_chat(chat_unit)
+  if chat_unit == nil then
+    return false
+  end
+  if not self:is_translation_available() then
+    return false
+  end
+  if chat_unit.from_uid == player_module:get_player_uid() then
+    return false
+  end
+  if chat_unit.chat_type ~= self.chat_type.input_text then
+    return false
+  end
+  if not string.is_valid(chat_unit.content) then
+    return false
+  end
+  return self:is_friend_chat_translate_on(chat_unit.from_uid)
+end
+
+function chat_module:get_chat_unit_translation(chat_unit)
+  if not self:should_translate_private_chat(chat_unit) then
+    return self.CHAT_TRANSLATE_STATE.NONE, nil
+  end
+  local lang = _translate_lang()
+  if not string.is_valid(lang) then
+    return self.CHAT_TRANSLATE_STATE.NONE, nil
+  end
+  if chat_unit.translate_lang ~= lang then
+    return self.CHAT_TRANSLATE_STATE.DOING, nil
+  end
+  if chat_unit.translate_state == self.CHAT_TRANSLATE_STATE.DONE and string.is_valid(chat_unit.translate_text) then
+    return self.CHAT_TRANSLATE_STATE.DONE, chat_unit.translate_text
+  end
+  if chat_unit.translate_state == self.CHAT_TRANSLATE_STATE.FAILED then
+    return self.CHAT_TRANSLATE_STATE.FAILED, nil
+  end
+  return self.CHAT_TRANSLATE_STATE.DOING, nil
+end
+
+function chat_module:_finish_chat_unit_translation(chat_unit, round, translated)
+  if _private_translate_rounds[chat_unit] ~= round then
+    return
+  end
+  _private_translate_rounds[chat_unit] = nil
+  if _translate_lang() ~= round.lang then
+    if chat_unit.translate_lang == round.lang then
+      chat_unit.translate_lang = nil
+      chat_unit.translate_state = nil
+      chat_unit.translate_text = nil
+    end
+  elseif translated ~= nil then
+    chat_unit.translate_text = translated
+    chat_unit.translate_state = self.CHAT_TRANSLATE_STATE.DONE
+  else
+    chat_unit.translate_text = nil
+    chat_unit.translate_state = self.CHAT_TRANSLATE_STATE.FAILED
+    chat_unit.translate_retry_at = Time.realtimeSinceStartup + PRIVATE_CHAT_TRANSLATE_RETRY_CD
+  end
+  for _, callback in ipairs(round.callbacks) do
+    callback(chat_unit)
+  end
+end
+
+function chat_module:request_chat_unit_translation(chat_unit, callback)
+  if not self:should_translate_private_chat(chat_unit) then
+    return
+  end
+  local lang = _translate_lang()
+  if not string.is_valid(lang) then
+    return
+  end
+  local round = _private_translate_rounds[chat_unit]
+  if round ~= nil then
+    if Time.realtimeSinceStartup <= round.deadline then
+      if callback ~= nil and not table.contains(round.callbacks, callback) then
+        table.insert(round.callbacks, callback)
+      end
+      return
+    end
+    _private_translate_rounds[chat_unit] = nil
+  end
+  if chat_unit.translate_lang == lang then
+    if chat_unit.translate_state == self.CHAT_TRANSLATE_STATE.DONE then
+      return
+    end
+    if chat_unit.translate_state == self.CHAT_TRANSLATE_STATE.FAILED and Time.realtimeSinceStartup < (chat_unit.translate_retry_at or 0) then
+      return
+    end
+  end
+  local text = chat_unit.content
+  chat_unit.translate_lang = lang
+  chat_unit.translate_text = nil
+  chat_unit.translate_state = self.CHAT_TRANSLATE_STATE.DOING
+  round = {
+    lang = lang,
+    deadline = Time.realtimeSinceStartup + PRIVATE_CHAT_TRANSLATE_TIMEOUT,
+    callbacks = callback ~= nil and {callback} or {}
+  }
+  _private_translate_rounds[chat_unit] = round
+  self:ensure_translate_ready(function(success)
+    if not success then
+      self:_finish_chat_unit_translation(chat_unit, round, nil)
+      return
+    end
+    CsChatModuleUtil.RequestTranslateText(text, "", lang, PRIVATE_CHAT_TRANSLATE_SCENE, false, true, function(result)
+      local ok = result ~= nil and result.Success == true
+      local translated = ok and string.is_valid(result.TranslatedText) and result.TranslatedText or nil
+      if ok and string.is_valid(result.DetectedSourceLanguage) then
+        _friend_detected_source_lang[chat_unit.from_uid] = result.DetectedSourceLanguage
+      end
+      self:_finish_chat_unit_translation(chat_unit, round, translated)
+    end)
+  end)
 end
 
 function chat_module:is_chat_record_matching(record, chat_data)
@@ -122,11 +347,25 @@ end
 
 function chat_module:_finish_translate_init(success, msg)
   self._translate_init_state = success and TRANSLATE_INIT_READY or TRANSLATE_INIT_IDLE
+  if success then
+    self:_report_ai_translate_auto_on()
+  end
   local callbacks = self._translate_ready_callbacks or {}
   self._translate_ready_callbacks = {}
   for _, callback in ipairs(callbacks) do
     callback(success, msg)
   end
+end
+
+function chat_module:_report_ai_translate_auto_on()
+  if self._ai_translate_switch_reported then
+    return
+  end
+  if not self:is_auto_translate_ai() or not self:is_ai_text_worth_translating() then
+    return
+  end
+  self._ai_translate_switch_reported = true
+  CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.public_chat_ai_translate_switch, "PublicChatAiTranslateSwitch", {switch = "1"})
 end
 
 function chat_module:ensure_translate_ready(callback)

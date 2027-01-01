@@ -27,12 +27,25 @@ function M:on_enable()
     self:close_self()
     return
   end
-  UIUtil.set_text_by_id(self._txt, "Buff_Effect_Gained", buff_cfg.buffname)
+  local effect_desc = buff_cfg.buffeffectdescription
+  if string.is_valid(effect_desc) then
+    UIUtil.set_text(self._txt, effect_desc)
+  else
+    UIUtil.set_text_by_id(self._txt, "Buff_Effect_Gained", buff_cfg.buffname)
+  end
   UIUtil.set_image(self._img_icon, item_cfg.icon, self:get_load_proxy())
   local state = buff_cfg.iconshowtype == ICON_SHOW_TYPE_DEBUFF and STATE_DEBUFF or STATE_BUFF
   self._state_group:SetState(state)
-  self.is_unlock = true
-  self:start_close_timer(show_time)
+  self.is_unlock = false
+  self:start_close_timer(show_time, function(ui)
+    ui.binder:PlayExitAnim(function()
+      ui:close_self()
+    end)
+  end)
+end
+
+function M:play_exit_anim()
+  self:exit_anim_call_back()
 end
 
 function M:on_disable()

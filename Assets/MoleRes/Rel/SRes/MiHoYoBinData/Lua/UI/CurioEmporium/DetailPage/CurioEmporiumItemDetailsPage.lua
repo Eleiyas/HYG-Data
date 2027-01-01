@@ -277,7 +277,7 @@ function M:_refresh()
   if not self._items or #self._items <= 0 then
     return
   end
-  self._group_title = item_module:get_item_name_by_id(self._gift_id) or ""
+  self._group_title = curio_emporium_module:get_gift_name(self._gift_id)
   self._is_suit_gift = curio_emporium_module:is_suit_auto_claim_gift(self._gift_id)
   if self._is_suit_gift then
     self._suit_split = curio_emporium_module:split_suit_gift_items(self._gift_id)

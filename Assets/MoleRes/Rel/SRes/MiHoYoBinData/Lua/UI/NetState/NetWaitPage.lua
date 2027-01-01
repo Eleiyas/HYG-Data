@@ -31,11 +31,7 @@ function M:_init_img_style()
   if DayTimeUtil.Instance then
     cur_time = DayTimeUtil.Instance:GetTime()
   end
-  if 6 <= cur_time and cur_time <= 18 then
-    UIUtil.set_image_color(self._bg, "#75A437FF")
-  else
-    UIUtil.set_image_color(self._bg, "#11121EFF")
-  end
+  UIUtil.set_image_color(self._bg, "#11121EFF")
 end
 
 function M:on_disable()

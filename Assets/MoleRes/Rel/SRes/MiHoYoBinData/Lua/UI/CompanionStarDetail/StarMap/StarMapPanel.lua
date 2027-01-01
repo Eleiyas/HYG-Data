@@ -63,6 +63,21 @@ function M:on_disable()
   self._is_showing = false
   CsNPCSphereLandManagerUtil.SetDragRotationLocked(false)
   CsNPCSphereLandManagerUtil.ShowStarBackground(true)
+  self:_reset_select_state()
+end
+
+function M:_reset_select_state()
+  if self._cur_item then
+    self._cur_item:set_select(false)
+    self._cur_item = nil
+  end
+  if self._detail_panel.is_active then
+    self._detail_panel:set_active(false, true)
+  end
+  self._state_group_panel:SetState(PANEL_STATE.DEFAULT)
+  self._drag_background:SetDragResponseEnabled(false)
+  self._drag_background:SetBoundaryRect(self._trans_overview_mask)
+  UIUtil.set_active(self._btn_preview, true)
 end
 
 function M:register_events()

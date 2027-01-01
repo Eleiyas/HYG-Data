@@ -236,6 +236,11 @@ function activity_center_module:get_page_tool_task_ids_by_order(page_id, order_i
   return parse_id_list(row.tooltaskid)
 end
 
+function activity_center_module:is_page_reward_list_plus_enabled_by_order(page_id, order_index)
+  local row = get_page_row_by_order(page_id, order_index)
+  return row ~= nil and row.rewardlistplus == true
+end
+
 function activity_center_module:get_page_row(page_id, image_id)
   local rows = get_page_rows(page_id)
   if #rows == 1 then
@@ -334,6 +339,11 @@ function activity_center_module:get_sub_page_tool_task_ids(page_id, image_id)
     return EMPTY_LIST
   end
   return parse_id_list(row.tooltaskid)
+end
+
+function activity_center_module:is_sub_page_reward_list_plus_enabled(page_id, image_id)
+  local row = self:get_page_row(page_id, image_id)
+  return row ~= nil and row.rewardlistplus == true
 end
 
 function activity_center_module:has_sub_page_reward(page_id, image_id)

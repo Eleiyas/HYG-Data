@@ -69,6 +69,7 @@ function codex_module:init()
   self._sub_type_to_type_cache = {}
   self._view_strategies = nil
   self._codex_item_pool = {}
+  self._has_reward_items_cache = nil
   self._creature_new_size = nil
   self._creature_color_variant_enabled = nil
   self._pending_hud_queue = {}
@@ -100,16 +101,27 @@ function codex_module:_register_event_listener()
   self._events = {
     [EventID.CodexDataUpdate] = pack(self, codex_module._on_codex_data_update),
     [EventID.OnAllCodexDataUpdate] = pack(self, codex_module._on_all_codex_data_update),
-    [EventID.TrackerUpdateNotify] = pack(self, codex_module._on_tracker_update)
+    [EventID.TrackerUpdateNotify] = pack(self, codex_module._on_tracker_update),
+    [EventID.RefreshPhoneRed] = pack(self, codex_module._on_reward_data_changed)
   }
   for evt_id, func in pairs(self._events) do
     EventCenter.LuaAddListener(evt_id, func)
   end
+  local invalidate_reward_cache = pack(self, codex_module.invalidate_reward_items_cache)
   self._lua_events = {
-    [lua_event_module.event_type.gacha_show_codex_unlock_hud] = pack(self, codex_module._on_gacha_show_unlock_hud)
+    [lua_event_module.event_type.gacha_show_codex_unlock_hud] = pack(self, codex_module._on_gacha_show_unlock_hud),
+    [lua_event_module.event_type.codex_total_reward_taken] = invalidate_reward_cache,
+    [lua_event_module.event_type.on_codex_sub_type_progress_reward_taken] = invalidate_reward_cache,
+    [lua_event_module.event_type.on_get_codex_topic_reward] = invalidate_reward_cache
   }
   for evt_type, func in pairs(self._lua_events) do
     lua_event_module:add_listener(evt_type, func)
+  end
+end
+
+function codex_module:_on_reward_data_changed(source)
+  if source == "CodexRewardData" then
+    self:invalidate_reward_items_cache()
   end
 end
 
@@ -140,7 +152,15 @@ function codex_module:_remove_events()
 end
 
 function codex_module:_on_codex_data_update(data)
-  self._all_data = nil
+  self:invalidate_reward_items_cache()
+  if self._type_ctrls ~= nil then
+    for _, ctrl in pairs(self._type_ctrls) do
+      ctrl:invalidate_counts()
+    end
+  end
+  if self._all_data ~= nil then
+    self._all_data[data.Id] = CsCodexModuleUtil.GetCodexDataById(data.Id)
+  end
   local codex_data = self:get_data_by_id(data.Id)
   if is_null(codex_data) then
     Logger.LogWarning("[CodexHUD] codex_data nil for id=" .. tostring(data.Id) .. " type=" .. tostring(data.Type))
@@ -212,8 +232,12 @@ function codex_module:_show_unlock_hud(data, codex_data)
     is_first_max_size = is_first_max_size,
     is_color_variant = data.IsNewColorVariant == true
   }
-  self:_enqueue_codex_hud(show_data, true)
-  return show_data
+  local wait_for_perform = CsPacketModuleUtil.CanShowOff(data.Id, data.IsNewColorVariant)
+  local is_pending = self:_enqueue_codex_hud(show_data, wait_for_perform)
+  if is_pending then
+    return show_data
+  end
+  return nil
 end
 
 function codex_module:_on_creature_star_or_size_update(data, codex_data)
@@ -280,20 +304,21 @@ end
 function codex_module:_enqueue_codex_hud(show_data, wait_for_perform)
   if is_in_gacha_draw_show() then
     self:_park_hud_for_gacha(show_data)
-    return
+    return true
   end
   local is_showing = not CsPerformanceManagerUtil.IsNull() and CsPerformanceManagerUtil.IsPerformanceShowing()
   if is_showing then
     table.insert(self._pending_hud_queue, show_data)
     self:_start_perform_poll()
-    return
+    return true
   end
   if wait_for_perform then
     table.insert(self._pending_hud_queue, show_data)
     self:_start_perform_poll()
-    return
+    return true
   end
   hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.codex_update_tip, show_data)
+  return false
 end
 
 function codex_module:_park_hud_for_gacha(show_data)
@@ -311,6 +336,7 @@ function codex_module:_on_gacha_show_unlock_hud(item_id)
     return
   end
   self:_take_parked_hud(item_id)
+  self._newly_unlocked_hud_data[item_id] = nil
   hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.codex_update_tip, show_data)
 end
 
@@ -444,6 +470,7 @@ end
 function codex_module:clear_on_disconnect()
   self._pending_hud_queue = {}
   self._newly_unlocked_hud_data = {}
+  self._has_reward_items_cache = nil
   self:_clear_gacha_parked_hud()
   self:reset_creature_color_variant_cache()
   if self._perform_poll_coroutine then
@@ -456,6 +483,7 @@ function codex_module:clear_on_disconnect()
 end
 
 function codex_module:_on_all_codex_data_update()
+  self:invalidate_reward_items_cache()
   self:_init_all_data()
   self:_clear_type_ctrls()
 end
@@ -503,6 +531,7 @@ end
 function codex_module:close()
   self._all_data = nil
   self._type_maps = nil
+  self._has_reward_items_cache = nil
   self._sub_type_to_type_cache = {}
   self._view_strategies = nil
   self._star_score_cache = nil

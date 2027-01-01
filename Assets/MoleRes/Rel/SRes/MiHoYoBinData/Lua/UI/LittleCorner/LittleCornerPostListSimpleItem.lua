@@ -5,6 +5,9 @@ function M:init()
   base.init(self)
   self._current_cover_photo = nil
   self._load_thumbnail_callback = nil
+  self._festival_mark_icon = nil
+  self._default_activity_icon = nil
+  self._show_interact_red_point = false
   self._txt_nub = nil
   self._btn_item = nil
   self._img_aspect_ratio = nil
@@ -15,6 +18,9 @@ function M:init()
   self._img_pinned = nil
   self._trans_category = nil
   self._txt_categroy = nil
+  self._img_frame_activity = nil
+  self._img_activity_icon = nil
+  self._red_point = nil
 end
 
 function M:on_create()
@@ -22,6 +28,10 @@ function M:on_create()
   
   function self._load_thumbnail_callback(success, file_key)
     self:_on_thumbnail_loaded(success, file_key)
+  end
+  
+  if not_null(self._img_activity_icon) then
+    self._default_activity_icon = self._img_activity_icon.sprite
   end
 end
 
@@ -73,6 +83,20 @@ function M:_refresh_ui()
   self:_refresh_cover_photo()
   self:_refresh_mark_state()
   self:_refresh_category()
+  self:_refresh_festival_mark(list_to_table(self._post_view.TagIdList))
+  self:refresh_interact_red_point()
+end
+
+function M:refresh_interact_red_point()
+  if is_null(self._red_point) then
+    return
+  end
+  local num = 0
+  if self._show_interact_red_point and not_null(self._post_view) then
+    num = little_corner_module:get_post_red_dot_num(self._post_view.PostId)
+  end
+  local red_point_type = 0 < num and RedPointType.NumRP or RedPointType.None
+  little_corner_module:apply_red_point(self._red_point, red_point_type, num)
 end
 
 function M:_refresh_cover_photo()
@@ -151,10 +175,32 @@ function M:_refresh_category()
   end
 end
 
+function M:_refresh_festival_mark(tag_id_list)
+  if is_null(self._img_frame_activity) then
+    return
+  end
+  local has_mark, icon = little_corner_module:get_post_festival_mark(tag_id_list)
+  UIUtil.set_active(self._img_frame_activity, has_mark)
+  if not has_mark or is_null(self._img_activity_icon) then
+    return
+  end
+  icon = string.is_valid(icon) and icon or ""
+  if icon == self._festival_mark_icon then
+    return
+  end
+  self._festival_mark_icon = icon
+  if icon == "" then
+    UIUtil.set_image(self._img_activity_icon, self._default_activity_icon, self:get_load_proxy())
+    return
+  end
+  UIUtil.set_image(self._img_activity_icon, icon, self:get_load_proxy())
+end
+
 function M:force_refresh()
   local extra_data = self:get_extra_data()
   self._post_view = extra_data.post_view
   self._enable_pin = extra_data.enable_pin or false
+  self._show_interact_red_point = extra_data.show_interact_red_point or false
   self:_refresh_ui()
 end
 

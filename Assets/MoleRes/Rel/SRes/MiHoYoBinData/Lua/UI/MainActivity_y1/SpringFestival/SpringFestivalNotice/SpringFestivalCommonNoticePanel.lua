@@ -136,6 +136,11 @@ function M:on_sync_data_notify()
   local trigger_type
   local owner_uid_for_mark = 0
   if data_owner_uid == local_uid then
+    if UIIdleDetectManagerIns ~= nil and UIIdleDetectManagerIns._processor ~= nil and UIIdleDetectManagerIns._processor._on_spring_festival_daily_refresh ~= nil then
+      Logger.Log("[SpringFestivalNotice] on_sync_data_notify route to daily queue (self island)")
+      UIIdleDetectManagerIns._processor:_on_spring_festival_daily_refresh(nil)
+      return
+    end
     trigger_type = spring_festival_notice_module.trigger_type.daily_refresh
   else
     if not self:_is_today_first_visit_owner(data_owner_uid) then

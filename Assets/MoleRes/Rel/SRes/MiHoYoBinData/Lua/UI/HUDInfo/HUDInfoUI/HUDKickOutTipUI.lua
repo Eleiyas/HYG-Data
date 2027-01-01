@@ -29,6 +29,9 @@ function M:on_enable()
   if self.is_unlock then
     InputManagerIns:lock_input(input_lock_from.Common)
     InputManagerIns:lock_3C(self, input_lock_type.lock_all)
+    if world_editor_module ~= nil then
+      world_editor_module:hand_off_temp_close_notify_lock()
+    end
   end
   self:_show_tips(self._count_down_time)
 end

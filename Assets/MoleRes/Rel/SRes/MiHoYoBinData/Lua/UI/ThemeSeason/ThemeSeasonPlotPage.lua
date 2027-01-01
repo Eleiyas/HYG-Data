@@ -26,13 +26,14 @@ function M:init()
   self._trans_empty_group = nil
   self._btn_close_normal = nil
   self._txt_unlock_tip = nil
-  self._btn_play = nil
-  self._img_new_play = nil
   self._txt_remain_time = nil
+  self._ui_state_task = nil
+  self._btn_go = nil
 end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_ui_listener()
 end
 
@@ -158,9 +159,13 @@ end
 
 function M:_add_ui_listener()
   self:bind_close_btn(self._btn_close_normal)
-  if not_null(self._btn_play) then
-    self:bind_callback(self._btn_play, pack(self, M._on_btn_play_click))
+  if not_null(self._btn_go) then
+    self:bind_callback(self._btn_go, pack(self, M._on_btn_go_click))
   end
+end
+
+function M:_on_btn_go_click()
+  theme_season_module:goto_season_task_in_memo_by_task_id(theme_season_module.PLOT_PRE_TASK_ID)
 end
 
 function M:_collect_data()
@@ -168,8 +173,18 @@ function M:_collect_data()
 end
 
 function M:_refresh()
+  self:_refresh_task_state()
   self:_refresh_tabs()
   self:_select_act(self._selected_act_index)
+end
+
+function M:_refresh_task_state()
+  if is_null(self._ui_state_task) then
+    return
+  end
+  local PLOT_TASK_STATE = theme_season_module.PLOT_TASK_STATE
+  local state = theme_season_module:is_story_unlocked() and PLOT_TASK_STATE.CHAPTER_OPEN or PLOT_TASK_STATE.GO_TASK
+  self._ui_state_task:SetState(state)
 end
 
 function M:_rebuild()
@@ -184,10 +199,13 @@ function M:_refresh_title()
   if is_null(self._txt_title) then
     return
   end
-  local act = self._acts_data[self._selected_act_index]
-  if act then
-    UIUtil.set_text(self._txt_title, act.desc or "")
+  local has_chapters = self:_has_visible_chapters()
+  UIUtil.set_active(self._txt_title, has_chapters)
+  if not has_chapters then
+    return
   end
+  local act = self._acts_data[self._selected_act_index]
+  UIUtil.set_text(self._txt_title, act.desc or "")
 end
 
 function M:_refresh_tabs()
@@ -267,7 +285,9 @@ function M:_select_act(index)
   self._selected_act_index = index
   local act = self._acts_data[index]
   if act then
-    theme_season_module:mark_story_act_seen(act.id)
+    if theme_season_module:is_story_unlocked() and self:_is_act_opened(act) then
+      theme_season_module:mark_story_act_seen(act.id)
+    end
     local tab = self._tab_items[index]
     if tab then
       tab:refresh_red_point(act)
@@ -277,39 +297,6 @@ function M:_select_act(index)
   self:_refresh_chapters()
   self:_sync_tab_visuals()
   self:_refresh_unlock_tip()
-  self:_refresh_play_button()
-end
-
-function M:_refresh_play_button()
-  local act = self._acts_data[self._selected_act_index]
-  local pv_id = act and act.pv or 0
-  if not_null(self._btn_play) then
-    UIUtil.set_active(self._btn_play, 0 < pv_id)
-  end
-  if not_null(self._img_new_play) then
-    UIUtil.set_active(self._img_new_play, 0 < pv_id and not theme_season_module:is_pv_watched(pv_id))
-  end
-end
-
-function M:_on_btn_play_click()
-  local act = self._acts_data[self._selected_act_index]
-  local pv_id = act and act.pv or 0
-  if pv_id == 0 then
-    UIUtil.show_tips_by_text_id("ThemeSeason_UI_008")
-    return
-  end
-  local ctx = {
-    title = act.desc or nil,
-    video_cfg_id = pv_id,
-    auto_play = true,
-    is_loop = true,
-    can_skip = true,
-    on_close = function()
-      theme_season_module:mark_pv_watched(pv_id)
-      self:_refresh_play_button()
-    end
-  }
-  UIManagerInstance:open("UI/CommonUI/VideoPreviewDialog", ctx)
 end
 
 function M:_is_act_opened(act)
@@ -346,23 +333,23 @@ function M:_sync_tab_visuals()
   end
 end
 
+function M:_has_visible_chapters()
+  local act = self._acts_data[self._selected_act_index]
+  if act == nil or not self:_is_act_opened(act) then
+    return false
+  end
+  local chapters = act.chapters
+  return chapters ~= nil and 0 < #chapters
+end
+
 function M:_refresh_chapters()
   local need_enter_anim = self._need_chapter_enter_anim
   self._need_chapter_enter_anim = false
-  local act = self._acts_data[self._selected_act_index]
-  if act == nil then
+  if not self:_has_visible_chapters() then
     self:_show_empty(true)
     return
   end
-  if not self:_is_act_opened(act) then
-    self:_show_empty(true)
-    return
-  end
-  local chapters = act.chapters
-  if chapters == nil or #chapters == 0 then
-    self:_show_empty(true)
-    return
-  end
+  local chapters = self._acts_data[self._selected_act_index].chapters
   self:_show_empty(false)
   for i = 1, #chapters do
     local chapter_data = chapters[i]

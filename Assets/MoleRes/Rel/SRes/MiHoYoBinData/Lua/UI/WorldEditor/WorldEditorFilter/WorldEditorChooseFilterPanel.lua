@@ -127,6 +127,10 @@ end
 function M:_on_btn_confirm_choose_click()
   self:_set_choose_group_info()
   self.holder:play_anim("anim_chooespanel_out")
+  local focus_machine = self.holder.get_focus_machine ~= nil and self.holder:get_focus_machine() or nil
+  if focus_machine ~= nil then
+    focus_machine:fire("back")
+  end
 end
 
 function M:_on_btn_reset_choose_click()

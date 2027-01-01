@@ -3,7 +3,8 @@ new_blueprint_module.custom_own_state = {
   none = 0,
   partial = 1,
   all = 2,
-  blocked = 3
+  blocked = 3,
+  scene_invalid = 4
 }
 new_blueprint_module.review_status = {
   none = 0,
@@ -14,14 +15,26 @@ new_blueprint_module.review_status = {
 
 function new_blueprint_module:init_data()
   self._place_mode = false
+  self._place_origin = nil
+  self._entering_place_req = nil
+  self._pending_place_request = nil
+  self._next_place_request_id = 0
   self._import_dialog_guid = nil
 end
 
 function new_blueprint_module:clear_data()
   self._place_mode = nil
+  self._place_origin = nil
+  self._entering_place_req = nil
+  self._pending_place_request = nil
   self._place_report_ctx = nil
   self._import_dialog_guid = nil
+  if world_editor_module ~= nil then
+    world_editor_module:clear_blueprint_pending_intents()
+  end
 end
+
+new_blueprint_module.place_origin = {handbook = 1, world_editor = 2}
 
 function new_blueprint_module:is_in_blueprint_place_mode()
   return self._place_mode == true
@@ -29,6 +42,168 @@ end
 
 function new_blueprint_module:set_blueprint_place_mode(on)
   self._place_mode = on == true
+end
+
+function new_blueprint_module:set_blueprint_place_origin(origin)
+  self._place_origin = origin
+end
+
+function new_blueprint_module:get_blueprint_place_origin()
+  return self._place_origin or self.place_origin.handbook
+end
+
+function new_blueprint_module:try_block_place_with_tip(domain, key, scene_type)
+  local own_state = CsNewBlueprintModuleUtil.GetBlueprintOwnState(domain, key, scene_type)
+  local states = self.custom_own_state
+  if own_state == states.none then
+    UIUtil.show_tips_by_text_id("Blueprint_UI_009")
+    return true
+  end
+  if own_state == states.blocked then
+    UIUtil.show_tips_by_text_id("WorldEditor_BatchHold_ItemNotEnough_2")
+    return true
+  end
+  if own_state == states.scene_invalid then
+    UIUtil.show_tips_by_text_id("WorldEditor_Blueprint_HasInvalidEntity")
+    return true
+  end
+  return false
+end
+
+function new_blueprint_module:show_place_notice_tips(domain, key, scene_type)
+  if CsNewBlueprintModuleUtil.GetBlueprintOwnState(domain, key, scene_type) == self.custom_own_state.partial then
+    UIUtil.show_tips_by_text_id("Blueprint_UI_010")
+  end
+  if CsNewBlueprintModuleUtil.HasBlueprintSceneInvalidEntity(domain, key, scene_type) then
+    UIUtil.show_tips_by_text_id("WorldEditor_Blueprint_HasInvalidEntity")
+  end
+end
+
+function new_blueprint_module:try_block_island_build_with_tip()
+  if level_module:cur_world_type_is_main() and CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseIslandBuild) then
+    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+    return true
+  end
+  return false
+end
+
+function new_blueprint_module:request_place_session(req)
+  if req == nil then
+    return false
+  end
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
+    return false
+  end
+  if self._pending_place_request ~= nil then
+    return false
+  end
+  if req.origin == self.place_origin.handbook then
+    return world_editor_module:enter_world_editor(false, function()
+      self._entering_place_req = req
+      self:set_blueprint_place_mode(true)
+      self:set_blueprint_place_origin(req.origin)
+      if req.report_ctx then
+        self:set_place_report_ctx(req.domain, req.key)
+      end
+      local source_type = self:get_tracking_source_by_domain(req.domain)
+      if source_type ~= nil and CsTrackingModuleUtil.IsTrackingByTrackType(tracking_module.track_type.feature, source_type, req.key) then
+        tracking_module:set_tracking_by_track_type(tracking_module.track_type.feature, source_type, req.key, false, true)
+      end
+      UIManagerInstance:close_all_stack_window_without_main_page()
+    end)
+  end
+  self._next_place_request_id = self._next_place_request_id + 1
+  req.request_id = self._next_place_request_id
+  self._pending_place_request = req
+  self:set_blueprint_place_origin(req.origin)
+  if req.report_ctx then
+    self:set_place_report_ctx(req.domain, req.key)
+  end
+  self:_dispatch_batch_hold(req)
+  return true
+end
+
+function new_blueprint_module:is_entering_shared_place()
+  return self._entering_place_req ~= nil and self._entering_place_req.domain == self.BLUEPRINT_DOMAIN.shared
+end
+
+function new_blueprint_module:on_world_editor_entered_for_place()
+  local req = self._entering_place_req
+  self._entering_place_req = nil
+  if req == nil then
+    local origin = self:get_blueprint_place_origin()
+    self:clear_entering_place()
+    self:_restore_ui_on_place_failed(origin)
+    return
+  end
+  self._next_place_request_id = self._next_place_request_id + 1
+  req.request_id = self._next_place_request_id
+  self._pending_place_request = req
+  local scene_type = world_editor_module.edit_scene_type.outdoor
+  self:show_place_notice_tips(req.domain, req.key, scene_type)
+  local editor = RuntimeWorldEditor.Current
+  if not is_null(editor) and editor.eicEntityEditHandler ~= nil then
+    editor.eicEntityEditHandler:UISetEditSceneType(scene_type)
+  end
+  self:_dispatch_batch_hold(req)
+end
+
+function new_blueprint_module:clear_entering_place()
+  if self._entering_place_req == nil and not self._place_mode and self._place_report_ctx == nil then
+    return
+  end
+  self._entering_place_req = nil
+  self:set_blueprint_place_mode(false)
+  self:set_blueprint_place_origin(nil)
+  self:clear_place_report_ctx()
+end
+
+function new_blueprint_module:_dispatch_batch_hold(req)
+  if req.follow_pointer then
+    CsNewBlueprintModuleUtil.BeginBlueprintBatchHoldFollowPointer(req.domain, req.key, req.request_id)
+  else
+    CsNewBlueprintModuleUtil.BeginBlueprintBatchHoldAtViewportCenter(req.domain, req.key, req.request_id)
+  end
+end
+
+function new_blueprint_module:_on_batch_hold_result(payload)
+  local req = self._pending_place_request
+  if req == nil or payload == nil then
+    return
+  end
+  if payload.x ~= req.request_id then
+    return
+  end
+  self._pending_place_request = nil
+  if payload.y ~= 1 then
+    local origin = self:get_blueprint_place_origin()
+    self:set_blueprint_place_mode(false)
+    self:set_blueprint_place_origin(nil)
+    self:clear_place_report_ctx()
+    self:_restore_ui_on_place_failed(origin)
+    UIUtil.show_tips_by_text_id("WorldEditor_Blueprint_DataNotReady")
+    return
+  end
+  self:_report_place_use(req)
+  world_editor_module:set_pending_exit_multi_select(true)
+  if req.locate_on_return then
+    world_editor_module:set_pending_locate_blueprint(req.domain, req.key)
+  end
+  if req.on_success then
+    req.on_success()
+  end
+end
+
+function new_blueprint_module:_report_place_use(req)
+  local fields
+  if req.entity_list ~= nil then
+    local is_official = req.domain == self.BLUEPRINT_DOMAIN.official
+    fields = self:build_blueprint_report_fields_by_entities(is_official, req.key, req.entity_list)
+  else
+    fields = self:build_blueprint_report_fields_by_key(req.domain, req.key)
+  end
+  fields.access_method = req.access_method
+  CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.new_blueprint_use, "NewBlueprintUse", fields)
 end
 
 function new_blueprint_module:get_custom_data_map()
@@ -104,19 +279,6 @@ function new_blueprint_module:is_custom_slot_full()
   return self:get_custom_used_count() >= self:get_custom_slot_limit()
 end
 
-function new_blueprint_module:intercept_if_custom_slot_full()
-  if not self:is_custom_slot_full() then
-    return false
-  end
-  local popup = UIUtil.get_confirm_popup()
-  popup:set_texts(UIUtil.get_text_by_id("Blueprint_CustomSlotFull"), UIUtil.get_text_by_id("Blueprint_GotoDelete"), UIUtil.get_text_by_id("Common_Cancel"), nil)
-  popup:set_callbacks(function()
-    UIManagerInstance:open("UI/BlueprintHabitat/BlueprintSelectDeletePage")
-  end)
-  popup:show()
-  return true
-end
-
 function new_blueprint_module:is_under_review(data)
   if data == nil then
     return false
@@ -140,32 +302,6 @@ function new_blueprint_module:get_content_version(data)
   return info.ContentVersion or 0
 end
 
-function new_blueprint_module:open_import_code_dialog()
-  if self:try_block_blueprint_import_with_tip() then
-    return
-  end
-  local guid = UIManagerInstance:open("UI/CommonUI/CommomCodeInputDialog", {
-    title = UIUtil.get_text_by_id("Blueprint_ImportCodeTitle"),
-    placeholder = UIUtil.get_text_by_id("Blueprint_ImportCodePlaceholder"),
-    confirm_callback = function(code)
-      return self:_on_import_code_confirmed(code)
-    end
-  })
-  self._import_dialog_guid = guid
-end
-
-function new_blueprint_module:_close_import_code_dialog()
-  local guid = self._import_dialog_guid
-  self._import_dialog_guid = nil
-  if guid == nil then
-    return
-  end
-  local dialog = UIManagerInstance:is_show_by_guid(guid)
-  if dialog then
-    dialog:close_self()
-  end
-end
-
 function new_blueprint_module:try_import_blueprint_by_code(code)
   if self:try_block_blueprint_import_with_tip() then
     return false
@@ -173,25 +309,15 @@ function new_blueprint_module:try_import_blueprint_by_code(code)
   if CsNewBlueprintModuleUtil.IsNull() then
     return false
   end
+  self:clear_entering_place()
   CsNewBlueprintModuleUtil.ImportNewBlueprint(code)
   return true
 end
 
-function new_blueprint_module:_on_import_code_confirmed(code)
-  self:try_import_blueprint_by_code(code)
-  return false
-end
-
-function new_blueprint_module:_on_shared_blueprint_imported(arg)
-  local retcode = tonumber(arg) or 0
-  if retcode ~= 0 then
+function new_blueprint_module:copy_shared_blueprint(replace_bp_guid)
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
     return
   end
-  self:_close_import_code_dialog()
-  UIManagerInstance:open("UI/BlueprintHabitat/BlueprintSharedInfoPage")
-end
-
-function new_blueprint_module:copy_shared_blueprint(replace_bp_guid)
   if self:try_block_blueprint_import_with_tip() then
     return
   end
@@ -199,39 +325,6 @@ function new_blueprint_module:copy_shared_blueprint(replace_bp_guid)
     return
   end
   CsNewBlueprintModuleUtil.CopyNewBlueprint(replace_bp_guid or 0)
-end
-
-function new_blueprint_module:try_copy_shared_blueprint()
-  if self:try_block_blueprint_import_with_tip() then
-    return
-  end
-  if not self:is_copied_blueprint_unlocked() then
-    UIUtil.show_tips_by_text_id("Blueprint_UI_001", self:get_copied_unlock_architect_level())
-    return
-  end
-  local popup = UIUtil.get_confirm_popup()
-  popup:set_texts(UIUtil.get_text_by_id("Blueprint_CopyConfirm"), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"), nil)
-  popup:set_callbacks(function()
-    self:_do_copy_shared_blueprint()
-  end)
-  popup:show()
-end
-
-function new_blueprint_module:_do_copy_shared_blueprint()
-  if self:get_copied_used_count() >= self:get_copied_slot_limit() then
-    UIUtil.show_tips_by_text_id("Blueprint_CopiedSlotFull")
-    UIManagerInstance:open("UI/BlueprintHabitat/BlueprintSelectReplacePage")
-    return
-  end
-  self:copy_shared_blueprint(0)
-end
-
-function new_blueprint_module:_on_copy_blueprint_result(arg)
-  local retcode = tonumber(arg) or 0
-  if retcode ~= 0 then
-    return
-  end
-  UIUtil.show_tips_by_text_id("Blueprint_CopySuccess")
 end
 
 function new_blueprint_module:delete_copied_blueprint(bp_guid)
@@ -242,21 +335,6 @@ function new_blueprint_module:delete_copied_blueprint(bp_guid)
     return
   end
   CsNewBlueprintModuleUtil.DeleteCopiedNewBlueprint(bp_guid)
-end
-
-function new_blueprint_module:open_select_post_page()
-  UIManagerInstance:open("UI/BlueprintHabitat/BlueprintSelectPostPage")
-end
-
-function new_blueprint_module:open_custom_info_page_from_post(bp_guid)
-  if bp_guid == nil or bp_guid == 0 or self:get_custom_data(bp_guid) == nil then
-    Logger.LogWarning("[Blueprint] open custom info from post: blueprint not found, guid=" .. tostring(bp_guid))
-    return
-  end
-  UIManagerInstance:open("UI/BlueprintHabitat/BlueprintCustomInfoPage", {
-    bp_guid = bp_guid,
-    page_source = self.INFO_PAGE_SOURCE.little_corner_post
-  })
 end
 
 function new_blueprint_module:check_little_corner_unlocked()
@@ -327,19 +405,22 @@ function new_blueprint_module:get_copied_data(bp_guid)
   return nil
 end
 
-function new_blueprint_module:open_info_page_by_guid(bp_guid)
-  if bp_guid == nil or bp_guid == 0 then
-    return
+function new_blueprint_module:find_copied_data_by_share_code(share_code)
+  if not string.is_valid(share_code) then
+    return nil
   end
-  if self:get_custom_data(bp_guid) ~= nil then
-    UIManagerInstance:open("UI/BlueprintHabitat/BlueprintCustomInfoPage", {bp_guid = bp_guid})
-    return
+  local data_map = self:get_copied_data_map()
+  if data_map == nil then
+    return nil
   end
-  if self:get_copied_data(bp_guid) ~= nil then
-    UIManagerInstance:open("UI/BlueprintHabitat/BlueprintCopiedInfoPage", {bp_guid = bp_guid})
-    return
+  local iter = data_map:GetEnumerator()
+  while iter:MoveNext() do
+    local data = iter.Current.Value
+    if data ~= nil and data.BpShareCode == share_code then
+      return data
+    end
   end
-  Logger.LogWarning("[Blueprint] open info page by guid: blueprint not found, guid=" .. tostring(bp_guid))
+  return nil
 end
 
 function new_blueprint_module:get_copied_sorted_list()
@@ -460,7 +541,11 @@ function new_blueprint_module:get_place_report_ctx()
 end
 
 function new_blueprint_module:clear_place_report_ctx()
+  local ctx = self._place_report_ctx
   self._place_report_ctx = nil
+  if ctx ~= nil and ctx.domain == self.BLUEPRINT_DOMAIN.shared and not CsNewBlueprintModuleUtil.IsNull() then
+    CsNewBlueprintModuleUtil.ClearSharedPreview()
+  end
 end
 
 function new_blueprint_module:is_unlocked()

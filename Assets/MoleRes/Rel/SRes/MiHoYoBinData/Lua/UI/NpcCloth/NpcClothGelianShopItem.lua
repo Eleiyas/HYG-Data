@@ -39,6 +39,9 @@ function M:refresh(goods, context)
     self._state_quality:SetState(item_cfg.rank or 0)
   end
   UIUtil.set_text(self._txt_price, goods.Price or 0)
+  if not is_null(self._img_coin_icon) then
+    item_module:set_item_icon(self._img_coin_icon, back_bag_module.coin_type.npc_cloth_ticket, nil, nil, self:get_load_proxy())
+  end
   self._npc_id = npc_cloth_module.get_outfit_npc_id(goods)
   self._is_sold_out = (goods.ItemCount or 0) == 0
   self._is_protocol_locked = npc_cloth_module.is_goods_protocol_locked(goods)

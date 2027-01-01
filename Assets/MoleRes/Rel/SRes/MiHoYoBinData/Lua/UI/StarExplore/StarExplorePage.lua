@@ -3,6 +3,7 @@ local base = G.UIWindow
 local coin_item_view_cls = common_ui_module.common_coin_item_view_cls
 local star_explore_common_npc_item = require("UI/StarExplore/StarExploreCommonNpcItem")
 local star_explore_npc_select_panel_class = "UI/StarExplore/StarExploreNpcSelectPanel"
+local BATTERY_ITEM_ID = 30200
 local NPC_SLOT_LIGHT_STATE_BRIGHT = 0
 local NPC_SLOT_LIGHT_STATE_GLOOMY = 1
 
@@ -44,6 +45,7 @@ function M:on_create()
   self._is_modifying = false
   self._navigating_to_car_modify = false
   self._navigating_to_luomi_shop = false
+  self._is_closing = false
   self:_get_all_npc()
   self._coin_view = self:add_panel(coin_item_view_cls, self._obj_coin_item, {coin_id = 200003, auto_update = false})
   self._star_coin_view = self:add_panel(coin_item_view_cls, self._obj_coin_item_1, {coin_id = 30200, auto_update = false})
@@ -89,9 +91,9 @@ function M:on_enable()
     UIUtil.set_active(icon, false)
   end
   if 1 <= back_bag_module:get_item_num(30200) then
-    UIUtil.set_text(self._txt_cost_num, "<style=Need_Enough>" .. 1 .. "</style>")
+    UIUtil.set_text(self._txt_cost_num, "<style=Need_Enough>" .. TextMapFormatUtil.FormatInteger(1) .. "</style>")
   else
-    UIUtil.set_text(self._txt_cost_num, "<style=Need_Lack>" .. 1 .. "</style>")
+    UIUtil.set_text(self._txt_cost_num, "<style=Need_Lack>" .. TextMapFormatUtil.FormatInteger(1) .. "</style>")
   end
   if not is_null(self._reddot) then
     self._reddot:ShowRedPoint(red_point_util:car_upgrade_red_point_state())
@@ -101,6 +103,7 @@ function M:on_enable()
     self._btn_car.interactable = true
   end
   self._navigating_to_luomi_shop = false
+  self._is_closing = false
   self._occupy_npcs = {}
   for npc_id, _ in pairs(self.sort_npc_ids) do
     table.insert(self._occupy_npcs, npc_id)
@@ -109,6 +112,7 @@ function M:on_enable()
     CsStarExplorePrepareModuleUtil.SetNpcStateOccupy(true, self._occupy_npcs)
   end
   UIUtil.set_text_by_id(self._txt_battery_exchange, "UI_StarSea_ExchangeTickets")
+  CsShopModuleUtil.TVShopQuerySelfReq()
 end
 
 function M:_get_start_layer_cfg()
@@ -140,7 +144,9 @@ function M:_set_local_info()
     UIUtil.set_text(self._txt_go_name, self._layer_cfg.name)
   end
   local local_player_uid = CsStarExplorePrepareModuleUtil.GetLocalPlayerUID()
-  self._ui_go_state:SetState(player_module:get_player_uid() == local_player_uid and 0 or 1)
+  local is_from_self_island = player_module:get_player_uid() == local_player_uid
+  self._ui_go_state:SetState(is_from_self_island and 0 or 1)
+  UIUtil.set_text_by_id(self._txt_go_desc, is_from_self_island and "StarExplorePage_text_goto_1" or "StarExplorePage_text_goto_2")
   local player_sync_data = CsSocialModuleUtil.GetPlayerSyncDataByUid(local_player_uid)
 end
 
@@ -195,18 +201,18 @@ function M:_set_progress_info()
     is_unlock = is_unlock
   }
   if self._local_galaxy_id == 1 then
-    UIUtil.set_text(self._txt_progress_level, self._hexia_info.progress_level == 0 and "--" or self._hexia_info.progress_level)
+    UIUtil.set_text(self._txt_progress_level, self._hexia_info.progress_level == 0 and "--" or TextMapFormatUtil.FormatInteger(self._hexia_info.progress_level))
     self._layer_state:SetState(self._hexia_info.progress_level < 3 and 0 or 1)
-    UIUtil.set_text(self._txt_progress_land, self._hexia_info.progress_cur_gate .. "/" .. self._hexia_info.progress_total_gate)
+    UIUtil.set_text(self._txt_progress_land, TextMapFormatUtil.FormatInteger(self._hexia_info.progress_cur_gate) .. "/" .. TextMapFormatUtil.FormatInteger(self._hexia_info.progress_total_gate))
     self._island_state:SetState(self._hexia_info.progress_cur_gate < self._hexia_info.progress_total_gate and 0 or 1)
-    UIUtil.set_text(self._txt_progress_coin, self._hexia_info.progress_coin .. "/" .. self._hexia_info.total_coin)
+    UIUtil.set_text(self._txt_progress_coin, TextMapFormatUtil.FormatInteger(self._hexia_info.progress_coin) .. "/" .. TextMapFormatUtil.FormatInteger(self._hexia_info.total_coin))
     self._coin_state:SetState(self._hexia_info.progress_coin < self._hexia_info.total_coin and 0 or 1)
   elseif self._local_galaxy_id == 2 then
-    UIUtil.set_text(self._txt_progress_level, self._tafa_info.progress_level == 0 and "--" or self._tafa_info.progress_level)
+    UIUtil.set_text(self._txt_progress_level, self._tafa_info.progress_level == 0 and "--" or TextMapFormatUtil.FormatInteger(self._tafa_info.progress_level))
     self._layer_state:SetState(self._tafa_info.progress_level < 3 and 0 or 1)
-    UIUtil.set_text(self._txt_progress_land, self._tafa_info.progress_cur_gate .. "/" .. self._tafa_info.progress_total_gate)
+    UIUtil.set_text(self._txt_progress_land, TextMapFormatUtil.FormatInteger(self._tafa_info.progress_cur_gate) .. "/" .. TextMapFormatUtil.FormatInteger(self._tafa_info.progress_total_gate))
     self._island_state:SetState(self._tafa_info.progress_cur_gate < self._tafa_info.progress_total_gate and 0 or 1)
-    UIUtil.set_text(self._txt_progress_coin, self._tafa_info.progress_coin .. "/" .. self._tafa_info.total_coin)
+    UIUtil.set_text(self._txt_progress_coin, TextMapFormatUtil.FormatInteger(self._tafa_info.progress_coin) .. "/" .. TextMapFormatUtil.FormatInteger(self._tafa_info.total_coin))
     self._coin_state:SetState(self._tafa_info.progress_coin < self._tafa_info.total_coin and 0 or 1)
   end
   self:_set_pop_info(1)
@@ -215,20 +221,20 @@ end
 function M:_set_pop_info(galaxy_id)
   if galaxy_id == 1 then
     UIUtil.set_text_by_id(self._txt_pop_title, "StellarSea_FourMajorAreasProgress", ExcelDataUtil.get_value(typeof(BStellarSeaGalaxyCfg), 1).galaxyname)
-    UIUtil.set_text(self._txt_grogress_pop_level, "<color=#dcb044>" .. self._hexia_info.progress_level .. "<color=#695c3a>")
-    UIUtil.set_text(self._txt_progress_pop_land, "<color=#dcb044>" .. self._hexia_info.progress_cur_gate .. "<color=#695c3a>" .. "/" .. self._hexia_info.progress_total_gate)
-    UIUtil.set_text(self._txt_progress_pop_coin, "<color=#dcb044>" .. self._hexia_info.progress_coin .. "<color=#695c3a>" .. "/" .. self._hexia_info.total_coin)
+    UIUtil.set_text(self._txt_grogress_pop_level, "<color=#dcb044>" .. TextMapFormatUtil.FormatInteger(self._hexia_info.progress_level) .. "<color=#695c3a>")
+    UIUtil.set_text(self._txt_progress_pop_land, "<color=#dcb044>" .. TextMapFormatUtil.FormatInteger(self._hexia_info.progress_cur_gate) .. "<color=#695c3a>" .. "/" .. TextMapFormatUtil.FormatInteger(self._hexia_info.progress_total_gate))
+    UIUtil.set_text(self._txt_progress_pop_coin, "<color=#dcb044>" .. TextMapFormatUtil.FormatInteger(self._hexia_info.progress_coin) .. "<color=#695c3a>" .. "/" .. TextMapFormatUtil.FormatInteger(self._hexia_info.total_coin))
   elseif galaxy_id == 2 then
     UIUtil.set_text_by_id(self._txt_pop_title, "StellarSea_FourMajorAreasProgress", ExcelDataUtil.get_value(typeof(BStellarSeaGalaxyCfg), 2).galaxyname)
-    UIUtil.set_text(self._txt_grogress_pop_level, "<color=#dcb044>" .. self._tafa_info.progress_level .. "<color=#695c3a>")
-    UIUtil.set_text(self._txt_progress_pop_land, "<color=#dcb044>" .. self._tafa_info.progress_cur_gate .. "<color=#695c3a>" .. "/" .. self._tafa_info.progress_total_gate)
-    UIUtil.set_text(self._txt_progress_pop_coin, "<color=#dcb044>" .. self._tafa_info.progress_coin .. "<color=#695c3a>" .. "/" .. self._tafa_info.total_coin)
+    UIUtil.set_text(self._txt_grogress_pop_level, "<color=#dcb044>" .. TextMapFormatUtil.FormatInteger(self._tafa_info.progress_level) .. "<color=#695c3a>")
+    UIUtil.set_text(self._txt_progress_pop_land, "<color=#dcb044>" .. TextMapFormatUtil.FormatInteger(self._tafa_info.progress_cur_gate) .. "<color=#695c3a>" .. "/" .. TextMapFormatUtil.FormatInteger(self._tafa_info.progress_total_gate))
+    UIUtil.set_text(self._txt_progress_pop_coin, "<color=#dcb044>" .. TextMapFormatUtil.FormatInteger(self._tafa_info.progress_coin) .. "<color=#695c3a>" .. "/" .. TextMapFormatUtil.FormatInteger(self._tafa_info.total_coin))
   end
 end
 
 function M:on_disable()
   base.on_disable(self)
-  if not self._navigating_to_luomi_shop then
+  if not self._navigating_to_luomi_shop and not self._navigating_to_car_modify and not self._is_closing then
     CsBlackScreenManagerUtil.HideBlackScreen(0)
   end
   CsGameplayUtilitiesSceneUtil.ResumeWorldTerrain()
@@ -265,7 +271,10 @@ function M:register_events()
 end
 
 function M:_open_luomi_shop()
-  if self._navigating_to_luomi_shop then
+  if tvshop_module:try_block_tv_shop_with_tip() then
+    return
+  end
+  if self._navigating_to_luomi_shop or self._is_closing then
     return
   end
   self._navigating_to_luomi_shop = true
@@ -276,6 +285,11 @@ function M:_open_luomi_shop()
     self.npc_id[2] or 0
   }
   CsBlackScreenManagerUtil.ShowBlackScreen(0.25, Color.black, function()
+    if tvshop_module:try_block_tv_shop_with_tip() then
+      self._navigating_to_luomi_shop = false
+      CsBlackScreenManagerUtil.HideBlackScreen(0.25, nil, 0.5)
+      return
+    end
     CsUISceneManagerUtil.ChangeCameraState("FreeLook")
     UIManagerInstance:close(self.guid)
     UIManagerInstance:open("UI/TVShopping/TVShoppingNewPage", {
@@ -283,7 +297,8 @@ function M:_open_luomi_shop()
       enter_by_ad = false,
       from_star_explore = true,
       selected_layer_id = selected_layer_id,
-      selected_npc_ids = selected_npc_ids
+      selected_npc_ids = selected_npc_ids,
+      item_id = 30200
     })
     CsBlackScreenManagerUtil.HideBlackScreen(0.25, nil, 0.5)
   end)
@@ -293,16 +308,30 @@ function M:_on_btn_battery_exchange_click()
   self:_open_luomi_shop()
 end
 
-function M:bind_input_action()
-  base.bind_input_action(self)
-  self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
-  self:bind_callback(self._btn_close, function()
+function M:_close_with_black_screen(before_close_cb)
+  if self._is_closing or self._navigating_to_luomi_shop or self._navigating_to_car_modify then
+    return
+  end
+  self._is_closing = true
+  EventCenter.Broadcast(EventID.LuaRemoveBubblePage, nil)
+  CsBlackScreenManagerUtil.ShowBlackScreen(0.25, Color.black, function()
+    if before_close_cb then
+      before_close_cb()
+    end
     CsUISceneManagerUtil.ChangeCameraState("FreeLook")
     CsCoroutineManagerUtil.InvokeAfterFrames(3, function()
       EventCenter.Broadcast(EventID.LuaOnStarExplorePrepareReturn, 1)
     end)
-    EventCenter.Broadcast(EventID.LuaRemoveBubblePage, nil)
     UIManagerInstance:close(self.guid)
+    CsBlackScreenManagerUtil.HideBlackScreen(0.25, nil, 0.5)
+  end)
+end
+
+function M:bind_input_action()
+  base.bind_input_action(self)
+  self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
+  self:bind_callback(self._btn_close, function()
+    self:_close_with_black_screen()
   end)
   self:bind_callback(self._btn_select_first, function()
     self:_show_select_panel(1)
@@ -330,33 +359,16 @@ function M:bind_input_action()
       return
     end
     if CsNPCManagerUtil.GetInvitedNpcId() ~= 0 then
-      npc_module:show_release_following_npc_tip(3, pack(self, M._handle_go_btn_click))
+      npc_module:show_release_following_npc_tip(3, pack(self, M._check_battery_before_go))
     else
-      local goods = self:_get_goods_by_item_id(30200)
-      if goods ~= nil and goods.SoldNum < goods.LimitNum then
-        local exchanges_left = goods.LimitNum - goods.SoldNum
-        local exchange_text = UIUtil.get_text_by_id("UI_StarSea_CheckTickets") or "UI_StarSea_CheckTickets"
-        local exchange_left_text = UIUtil.get_text_by_id("UI_StarSea_ExchangesLeft", exchanges_left, goods.LimitNum) or "UI_StarSea_ExchangesLeft"
-        local data = {
-          info1 = exchange_text,
-          info2 = exchange_left_text,
-          npc_head = "UISprite/Load/RoleItem/0005Npc_Shasha_s",
-          yes_callback = pack(self, M._handle_go_btn_click),
-          yes_text = UIUtil.get_text_by_id("Common_Accept"),
-          no_text = UIUtil.get_text_by_id("Common_No"),
-          btn_close = false
-        }
-        UIManagerInstance:open("UI/StarExplore/StarExploreNpcTipsPopup", data)
-        return
-      end
-      self:_handle_go_btn_click()
+      self:_check_battery_before_go()
     end
   end)
   self:bind_callback(self._btn_progress, function()
     self:_show_popu_panel()
   end)
   self:bind_callback(self._btn_car, function()
-    if self._navigating_to_car_modify then
+    if self._navigating_to_car_modify or self._is_closing then
       return
     end
     self._navigating_to_car_modify = true
@@ -387,6 +399,55 @@ function M:create_player_entity()
   end
 end
 
+function M:_check_battery_before_go()
+  if back_bag_module:get_coin_or_item_num(BATTERY_ITEM_ID) >= 10 then
+    self:_handle_go_btn_click()
+    return
+  end
+  local goods = self:_get_goods_by_item_id(BATTERY_ITEM_ID)
+  local has_battery = back_bag_module:get_coin_or_item_num(BATTERY_ITEM_ID) >= 1
+  local has_exchange_times = goods ~= nil and (goods.SoldNum or 0) < (goods.LimitNum or 0)
+  local is_coin_enough = goods ~= nil and CsPacketModuleUtil.GetCoinCountById(goods.CostTokenId or 0) >= (goods.Price or 0)
+  if has_exchange_times and is_coin_enough then
+    self:_show_battery_exchange_tip(goods)
+  elseif has_battery then
+    self:_handle_go_btn_click()
+  elseif has_exchange_times and not is_coin_enough then
+    self:_show_battery_lack_tip("StellarSea_DepartConfirm_ContinueAsk_2")
+  else
+    self:_show_battery_lack_tip("StellarSea_DepartConfirm_ContinueAsk")
+  end
+end
+
+function M:_show_battery_exchange_tip(goods)
+  local anchor_num = string.format("<color=#d2a436>%s</color>", TextMapFormatUtil.FormatInteger(back_bag_module:get_coin_or_item_num(BATTERY_ITEM_ID)))
+  local exchanges_left = TextMapFormatUtil.FormatInteger((goods.LimitNum or 0) - (goods.SoldNum or 0))
+  UIManagerInstance:open("UI/StarExplore/StarExploreNpcTipsPopup", {
+    title = UIUtil.get_text_by_id("StellarSea_DepartConfirm_Title"),
+    content = UIUtil.get_text_by_id("StellarSea_DepartConfirm_AnchorCount", anchor_num) .. "\n" .. UIUtil.get_text_by_id("StellarSea_DepartConfirm_ExchangeRemain", exchanges_left) .. "\n" .. UIUtil.get_text_by_id("StellarSea_DepartConfirm_ExchangeAsk"),
+    icon = "UISprite/Load/RoleItem/0005Npc_Shasha_s",
+    show_close_btn = true,
+    yes_callback = pack(self, M._open_luomi_shop),
+    no_callback = pack(self, M._handle_go_btn_click),
+    yes_text = UIUtil.get_text_by_id("StellarSea_DepartConfirm_Exchange_Btn"),
+    no_text = UIUtil.get_text_by_id("StellarSea_DepartConfirm_Direct_Btn"),
+    coin_ids = {200003, 30200}
+  })
+end
+
+function M:_show_battery_lack_tip(ask_text_id)
+  local anchor_num = string.format("<color=#ea7354>%s</color>", TextMapFormatUtil.FormatInteger(back_bag_module:get_coin_or_item_num(BATTERY_ITEM_ID)))
+  UIManagerInstance:open("UI/StarExplore/StarExploreNpcTipsPopup", {
+    title = UIUtil.get_text_by_id("StellarSea_DepartConfirm_Title"),
+    content = UIUtil.get_text_by_id("StellarSea_DepartConfirm_AnchorCount", anchor_num) .. "\n" .. UIUtil.get_text_by_id(ask_text_id or "StellarSea_DepartConfirm_ContinueAsk"),
+    icon = "UISprite/Load/RoleItem/0005Npc_Shasha_s",
+    yes_callback = pack(self, M._handle_go_btn_click),
+    yes_text = UIUtil.get_text_by_id("StellarSea_DepartConfirm_Still_Btn"),
+    no_text = UIUtil.get_text_by_id("StellarSea_DepartConfirm_Cancel_Btn"),
+    coin_ids = {200003, 30200}
+  })
+end
+
 function M:_handle_go_btn_click()
   if is_null(self.npc_id[1]) then
     self.npc_id[1] = 0
@@ -395,11 +456,9 @@ function M:_handle_go_btn_click()
     self.npc_id[2] = 0
   end
   if self._is_in_starsea_scene then
-    EventCenter.Broadcast(EventID.LuaOnStarExplorePrepareReturn, 1)
-    CsStarExplorePrepareModuleUtil.ApplyStellarTeamChange(self.npc_id)
-    EventCenter.Broadcast(EventID.LuaRemoveBubblePage, nil)
-    CsUISceneManagerUtil.ChangeCameraState("FreeLook")
-    UIManagerInstance:close(self.guid)
+    self:_close_with_black_screen(function()
+      CsStarExplorePrepareModuleUtil.ApplyStellarTeamChange(self.npc_id)
+    end)
   else
     EventCenter.Broadcast(EventID.LuaOnStarExplorePrepareReturn, 0)
     CsStarExplorePrepareModuleUtil.StellarSeaSetNpcTeamReq(self.npc_id)

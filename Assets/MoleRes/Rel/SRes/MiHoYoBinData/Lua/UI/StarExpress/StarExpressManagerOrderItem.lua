@@ -111,7 +111,7 @@ function M:_refresh_order_state(show_enter_anim)
   local reward = self._order_data.Reward
   local extra_fee = self._order_data.ExtraFee or 0
   if is_timeout then
-    extra_fee = math.floor(extra_fee * timeout_percent)
+    extra_fee = math.ceil(extra_fee * timeout_percent)
   end
   UIUtil.set_text(self._txt_reward_num, TextMapFormatUtil.FormatInteger(reward))
   local total = reward + extra_fee
@@ -246,6 +246,9 @@ end
 
 function M:_on_btn_tracking_click()
   if self._order_data == nil then
+    return
+  end
+  if star_express_module:try_block_star_express_action_with_tip() then
     return
   end
   self._order_data:TrackOrder()

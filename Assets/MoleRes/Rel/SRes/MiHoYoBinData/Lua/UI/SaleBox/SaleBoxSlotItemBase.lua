@@ -30,7 +30,9 @@ function M:refresh(data, not_show_unit)
   if not self._item_cls then
     self._item_cls = item_module:init_item_cls(UIUtil.find_trans(self._trans_item, "content"))
   end
-  item_module:set_item_cls(self._item_cls, data.ItemConfigId, data.ItemCount, self:get_load_proxy())
+  item_module:set_item_cls(self._item_cls, data.ItemConfigId, data.ItemCount, self:get_load_proxy(), {
+    ColorVariantId = data.ColorVariantId or 0
+  })
   self:_set_text_money(data, not_show_unit)
 end
 

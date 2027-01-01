@@ -83,13 +83,6 @@ function M:update(deltaTime)
   self:_refresh_countdown_text()
   if self._countdown_timer <= 0 then
     self:_clear_countdown()
-    if not self._selected_id then
-      self:_select_fallback_impression()
-    end
-    if self._selected_id then
-      self:_on_btn_confirm_click()
-    end
-    self:close_self()
   end
 end
 
@@ -113,16 +106,6 @@ function M:_on_btn_confirm_click()
     self._confirm_action(self._selected_id)
     self._confirm_action = nil
   end
-end
-
-function M:_select_fallback_impression()
-  local first = self._impression_data and self._impression_data[1]
-  if not first then
-    return
-  end
-  self._selected_id = first.id
-  self:_sync_all_item_toggles()
-  self:_refresh_selection_visuals()
 end
 
 function M:_start_countdown()
@@ -186,14 +169,6 @@ function M:_refresh_all_item_states()
   for _, item in pairs(self._item_panels) do
     if item then
       item:refresh_state(self._selected_id)
-    end
-  end
-end
-
-function M:_sync_all_item_toggles()
-  for _, item in pairs(self._item_panels) do
-    if item then
-      item:sync_toggle_on(self._selected_id)
     end
   end
 end

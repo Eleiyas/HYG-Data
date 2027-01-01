@@ -16,7 +16,15 @@ function M:on_enable()
   end
   UIUtil.set_image(self._img_icon_dynamic, data.icon, self:get_load_proxy())
   UIUtil.set_text(self._txt_info_dynamic, data.text)
-  self:start_close_timer(show_time)
+  self:start_close_timer(show_time, function(ui)
+    ui.binder:PlayExitAnim(function()
+      ui:close_self()
+    end)
+  end)
+end
+
+function M:play_exit_anim()
+  self:exit_anim_call_back()
 end
 
 function M:on_disable()

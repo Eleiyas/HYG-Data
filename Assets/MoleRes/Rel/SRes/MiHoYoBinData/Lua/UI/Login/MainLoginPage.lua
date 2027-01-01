@@ -42,6 +42,7 @@ function M:on_enable()
   self:change_panel(self:get_extra_data().type)
   CsUIUtil.SetResolutionHeight(880)
   self:_check_ineligible_device()
+  self:_settle_predownload_tips()
 end
 
 function M:register_events()
@@ -52,6 +53,8 @@ function M:register_events()
   end)
   self:add_evt_listener(EventID.onBgSecondDispatchComplete, pack(self, M._on_bg_dispatch_complete))
   self:add_evt_listener(EventID.onUpdateDownloadingUI, pack(self, M._on_predownload_progress))
+  self:add_evt_listener(EventID.OnEmergencySwitchStateChanged, pack(self, M._on_emergency_switch_changed))
+  self:add_evt_listener(EventID.RefreshAnnoRedPoint, pack(self, M._refresh_anno_red_point))
 end
 
 function M:on_destroy()
@@ -76,9 +79,10 @@ function M:change_panel(login_type)
   self._select_panel:set_active(login_type == MainLoginType.ServerSelect)
   self._download_panel:set_active(login_type == MainLoginType.Download)
   self:refresh_btns(login_type)
-  if login_type == MainLoginType.Download and CsDownloadManagerUtil.IsPreDownloading() then
-    EventCenter.Broadcast(EventID.onCancelPreDownload)
-    self._predownload_downloading = false
+  self._cur_login_type = login_type
+  if login_type == MainLoginType.Download and not self._download_panel:is_complete() and not CsDownloadManagerUtil.IsInGamePreDownloadEnabled() and CsDownloadManagerUtil.IsPreDownloading() then
+    CsDownloadManagerUtil.PausePreDownloadWithReason(PreDownloadReportEnum.pause_reason.preempted)
+    self:on_predownload_paused()
   end
   self:_refresh_predownload_btn_visibility(login_type)
   if login_type == MainLoginType.Logo then
@@ -89,6 +93,7 @@ function M:change_panel(login_type)
     self._select_panel:set_extra_data(self:get_extra_data())
     self._select_panel:refresh()
     self._download_panel:reset_complete()
+    self:_resume_suspended_predownload()
     self:_refresh_predownload_btn()
   elseif login_type == MainLoginType.Download and self._download_panel:is_complete() then
     self:on_download_finish()
@@ -97,12 +102,14 @@ end
 
 function M:refresh_btns(login_type)
   local show_logout = CsMiHoYoSDKManagerUtil.isLoginSuccess and CsGameManagerUtil.useSDKLogin
+  local show_age_limited = self._is_cn and (login_type == MainLoginType.Waitting or login_type == MainLoginType.ServerSelect)
   UIUtil.set_active(self._btn_logout, show_logout and login_type == MainLoginType.ServerSelect)
-  UIUtil.set_active(self._btn_announcement, show_logout and login_type == MainLoginType.ServerSelect)
+  self:_set_announcement_btn_active(show_logout and login_type == MainLoginType.ServerSelect)
+  UIUtil.set_active(self._btn_scan, login_type == MainLoginType.ServerSelect and CsMiHoYoSDKManagerUtil.SDKHasScanFunc() and CsGameManagerUtil.useSDKLogin)
   UIUtil.set_active(self._btn_resourcedetection, login_type == MainLoginType.ServerSelect)
   UIUtil.set_active(self._btn_setting, login_type == MainLoginType.ServerSelect)
   UIUtil.set_active(self._btn_exit, login_type == MainLoginType.ServerSelect)
-  UIUtil.set_active(self._btn_age_limited, self._is_cn)
+  UIUtil.set_active(self._btn_age_limited, show_age_limited)
 end
 
 function M:_add_btn_listener()
@@ -112,6 +119,7 @@ function M:_add_btn_listener()
   self:bind_callback(self._btn_announcement, pack(self, M.on_press_anno))
   self:bind_callback(self._btn_setting, pack(self, M._on_click_setting))
   self:bind_callback(self._btn_resourcedetection, pack(self, M._on_press_res_fix))
+  self:bind_callback(self._btn_scan, pack(self, M._on_press_scan))
 end
 
 function M:_check_ineligible_device()
@@ -154,8 +162,30 @@ function M:_press_cadpa()
   UIManagerInstance:open("UI/Login/CADPAInfoDialog")
 end
 
+function M:_set_announcement_btn_active(base_visible)
+  self._announce_btn_base_visible = base_visible
+  UIUtil.set_active(self._btn_announcement, base_visible and not CsMiHoYoSDKManagerUtil.IsAnnouncementEntryHidden())
+  self:_refresh_anno_red_point()
+end
+
+function M:_refresh_anno_red_point()
+  local has_red_point = CsMiHoYoSDKManagerUtil.isAnnoRedPoint or CsMiHoYoSDKManagerUtil.isAnnoImportantRedPoint
+  self._red_dot_anno:ShowRedPoint(has_red_point and RedPointType.NewRp or RedPointType.None)
+end
+
+function M:_on_emergency_switch_changed(_)
+  if self._announce_btn_base_visible == nil then
+    return
+  end
+  self:_set_announcement_btn_active(self._announce_btn_base_visible)
+end
+
 function M:on_press_anno()
   CsMiHoYoSDKManagerUtil.ShowAnnouncement(true)
+end
+
+function M:_on_press_scan()
+  CsMiHoYoSDKManagerUtil.SDKScanCode("")
 end
 
 function M:_on_click_setting()
@@ -192,11 +222,18 @@ end
 
 function M:on_download_finish()
   local show_logout = CsMiHoYoSDKManagerUtil.isLoginSuccess and CsGameManagerUtil.useSDKLogin
-  UIUtil.set_active(self._btn_announcement, show_logout)
+  self:_set_announcement_btn_active(show_logout)
   UIUtil.set_active(self._btn_logout, show_logout)
   UIUtil.set_active(self._btn_setting, true)
   UIUtil.set_active(self._btn_exit, true)
   UIUtil.set_active(self._btn_resourcedetection, true)
+  UIUtil.set_active(self._btn_age_limited, self._is_cn)
+  UIUtil.set_active(self._btn_scan, CsMiHoYoSDKManagerUtil.SDKHasScanFunc())
+  self:_refresh_predownload_btn()
+end
+
+function M:on_click_enter_game()
+  UIUtil.set_active(self._btn_age_limited, false)
 end
 
 function M:_init_predownload_btn()
@@ -205,10 +242,61 @@ function M:_init_predownload_btn()
   end
   self._predownload_state_group = UIUtil.find_ui_state_group(self._item_btn_download.transform, "state_group")
   self:bind_callback(self._item_btn_download, pack(self, M._on_click_predownload))
+  if not_null(self._obj_predownload_tips) then
+    self._predownload_tips_anim = self._obj_predownload_tips:GetComponent(typeof(Animation))
+    if not_null(self._predownload_tips_anim) then
+      self._predownload_tips_anim.playAutomatically = false
+    end
+  end
   self._predownload_downloading = false
   self:_set_predownload_progress(nil)
   self:_set_predownload_state(PRE_DL_STATE_READY, PRE_DL_TIPS_READY)
   UIUtil.set_active(self._item_btn_download, false)
+  self._predownload_tips_shown_key = nil
+end
+
+function M:_get_predownload_tips_key()
+  if self._predownload_tips_text_id == nil or is_null(self._predownload_state_group) then
+    return nil
+  end
+  return tostring(self._predownload_state_group.CurState) .. "|" .. self._predownload_tips_text_id
+end
+
+function M:_settle_predownload_tips()
+  if is_null(self._obj_predownload_tips) or not self._obj_predownload_tips.activeInHierarchy then
+    return
+  end
+  local key = self:_get_predownload_tips_key()
+  if key == nil then
+    return
+  end
+  if key ~= self._predownload_tips_shown_key then
+    self._predownload_tips_shown_key = key
+    self:_play_predownload_tips()
+    return
+  end
+  local anim = self._predownload_tips_anim
+  if is_null(anim) or anim.isPlaying then
+    return
+  end
+  local clip = anim.clip
+  if is_null(clip) then
+    return
+  end
+  local sample_time = clip.length
+  if 0 < sample_time then
+    sample_time = sample_time - 1.0E-4
+  end
+  clip:SampleAnimation(self._obj_predownload_tips, sample_time)
+end
+
+function M:_play_predownload_tips()
+  local anim = self._predownload_tips_anim
+  if is_null(anim) then
+    return
+  end
+  anim:Stop()
+  anim:Play()
 end
 
 function M:_set_predownload_progress(process)
@@ -237,9 +325,16 @@ function M:_set_predownload_state(state, tips_text_id)
       UIUtil.set_text(self._txt_predownload_state, "")
     end
   end
-  if state_changed and not_null(self._obj_predownload_tips) then
-    UIUtil.set_active(self._obj_predownload_tips, false)
-    UIUtil.set_active(self._obj_predownload_tips, true)
+  if not_null(self._obj_predownload_tips) then
+    if not tips_text_id then
+      UIUtil.set_active(self._obj_predownload_tips, false)
+    elseif state_changed then
+      UIUtil.set_active(self._obj_predownload_tips, true)
+      if self._obj_predownload_tips.activeInHierarchy then
+        self._predownload_tips_shown_key = self:_get_predownload_tips_key()
+        self:_play_predownload_tips()
+      end
+    end
   end
 end
 
@@ -263,58 +358,89 @@ function M:_refresh_predownload_btn()
     return
   end
   local has_info = CsDownloadManagerUtil.HasPreDownloadInfo()
-  UIUtil.set_active(self._item_btn_download, has_info)
   if has_info and not_null(self._predownload_state_group) then
     local is_complete = CsDownloadManagerUtil.IsPreDownloadComplete()
-    self._predownload_downloading = CsDownloadManagerUtil.IsPreDownloading()
-    local is_paused = CsDownloadManagerUtil.IsPreDownloadPaused()
+    local is_suspended = CsDownloadManagerUtil.IsPreDownloadSuspended()
+    self._predownload_downloading = CsDownloadManagerUtil.IsPreDownloading() or is_suspended
+    local is_paused = not is_suspended and CsDownloadManagerUtil.IsPreDownloadPaused()
     if is_complete then
       self:_set_predownload_state(PRE_DL_STATE_COMPLETE, nil)
+    elseif is_suspended then
+      self:_set_predownload_state(PRE_DL_STATE_DOWNLOADING, PRE_DL_TIPS_DOWNLOADING)
     elseif is_paused then
       self:_set_predownload_state(PRE_DL_STATE_PAUSED, PRE_DL_TIPS_PAUSED)
     elseif self._predownload_downloading and self._predownload_state_group.CurState == PRE_DL_STATE_DOWNLOADING then
       self:_set_predownload_state(PRE_DL_STATE_DOWNLOADING, PRE_DL_TIPS_DOWNLOADING)
+    elseif self._predownload_downloading and self._predownload_state_group.CurState == PRE_DL_STATE_PAUSED then
+      self:_set_predownload_state(PRE_DL_STATE_PAUSED, PRE_DL_TIPS_PAUSED)
     else
       self:_set_predownload_state(PRE_DL_STATE_READY, PRE_DL_TIPS_READY)
     end
     if is_complete then
       self:_set_predownload_progress(1)
     elseif self._predownload_downloading or is_paused then
-      self:_set_predownload_progress(CsDownloadManagerUtil.GetCurrentProgress())
+      self:_set_predownload_progress(CsDownloadManagerUtil.GetPreDownloadProgress())
     else
       self:_set_predownload_progress(nil)
     end
-  else
-    self:_set_predownload_progress(nil)
   end
+  self:_refresh_predownload_btn_visibility(self._cur_login_type)
+end
+
+function M:_resume_suspended_predownload()
+  if not CsDownloadManagerUtil.IsPreDownloadSuspended() then
+    return
+  end
+  if not CsDownloadManagerUtil.ResumeSuspendedPreDownload() then
+    return
+  end
+  self._predownload_downloading = true
+  self:_set_predownload_state(PRE_DL_STATE_DOWNLOADING, PRE_DL_TIPS_DOWNLOADING)
 end
 
 function M:_refresh_predownload_btn_visibility(login_type)
   if is_null(self._item_btn_download) then
     return
   end
-  local visible = login_type == MainLoginType.ServerSelect and CsDownloadManagerUtil.HasPreDownloadInfo()
+  local visible = false
+  if CsDownloadManagerUtil.HasPreDownloadInfo() then
+    if login_type == MainLoginType.ServerSelect then
+      visible = true
+    elseif login_type == MainLoginType.Download then
+      visible = self._download_panel ~= nil and self._download_panel:is_complete()
+    end
+  end
   UIUtil.set_active(self._item_btn_download, visible)
+  if visible then
+    self:_settle_predownload_tips()
+    CsDownloadManagerUtil.ReportPreDownloadEntryExpose(PreDownloadReportEnum.entry_source.login)
+  end
 end
 
 function M:_on_click_predownload()
+  if not CsDownloadManagerUtil.HasPreDownloadInfo() then
+    self:_refresh_predownload_btn()
+    return
+  end
   if is_null(self._predownload_state_group) then
     return
   end
   local cur = self._predownload_state_group.CurState
   if cur == PRE_DL_STATE_READY then
-    CsDownloadManagerUtil.StartPreDownload()
+    if not CsDownloadManagerUtil.TryStartPreDownloadFrom(PreDownloadReportEnum.entry_source.login) then
+      return
+    end
     self._predownload_downloading = true
-    self:_set_predownload_progress(0)
+    self:_set_predownload_progress(CsDownloadManagerUtil.GetPreDownloadProgress())
   elseif cur == PRE_DL_STATE_DOWNLOADING then
-    CsDownloadManagerUtil.PausePreDownload()
-    self._predownload_downloading = false
-    self:_set_predownload_progress(CsDownloadManagerUtil.GetCurrentProgress())
-    self:_set_predownload_state(PRE_DL_STATE_PAUSED, PRE_DL_TIPS_PAUSED)
+    CsDownloadManagerUtil.PausePreDownloadWithReason(PreDownloadReportEnum.pause_reason.manual)
+    self:on_predownload_paused()
   elseif cur == PRE_DL_STATE_PAUSED then
-    CsDownloadManagerUtil.StartPreDownload()
+    if not CsDownloadManagerUtil.TryStartPreDownloadFrom(PreDownloadReportEnum.entry_source.login) then
+      return
+    end
     self._predownload_downloading = true
-    self:_set_predownload_state(PRE_DL_STATE_DOWNLOADING, PRE_DL_TIPS_DOWNLOADING)
+    self:_set_predownload_progress(CsDownloadManagerUtil.GetPreDownloadProgress())
   end
 end
 
@@ -322,13 +448,16 @@ function M:_on_predownload_progress(msg)
   if not msg or not msg.isPreDownload then
     return
   end
+  if not CsDownloadManagerUtil.HasPreDownloadInfo() then
+    self:_refresh_predownload_btn()
+    return
+  end
   if msg.awaitingConfirmation then
-    self:_set_predownload_state(PRE_DL_STATE_READY, PRE_DL_TIPS_READY)
     if self._predownload_confirm_popup_open then
       return
     end
     self._predownload_confirm_popup_open = true
-    self:_set_predownload_progress(msg.process)
+    self:_set_predownload_progress(self:_get_predownload_msg_progress(msg))
     local pending_size = math.max(0, msg.totalSize - msg.downloadedSize)
     local total_size = self:_format_download_size(pending_size)
     local popup = UIUtil.get_confirm_popup()
@@ -339,15 +468,29 @@ function M:_on_predownload_progress(msg)
       CsDownloadManagerUtil.ConfirmPreDownload()
     end, function()
       self._predownload_confirm_popup_open = false
-      EventCenter.Broadcast(EventID.onCancelPreDownload)
-      self:on_predownload_cancelled()
+      CsDownloadManagerUtil.CancelPreDownload(PreDownloadReportEnum.cancel_reason.confirm_refused)
+      self:_refresh_predownload_btn()
     end, function()
       self._predownload_confirm_popup_open = false
     end)
     popup:show()
     return
   end
+  if msg.failed then
+    local text_key = msg.failedTextKey
+    if not string.is_valid(text_key) then
+      text_key = "Download_Failed_Tip"
+    end
+    UIUtil.show_tips(UIUtil.get_text_by_id(text_key))
+    self:on_predownload_paused()
+    self:_set_predownload_progress(self:_get_predownload_msg_progress(msg))
+    return
+  end
   if msg.allComplete then
+    if not CsDownloadManagerUtil.IsPreDownloadComplete() then
+      self:on_predownload_cancelled()
+      return
+    end
     self:_set_predownload_state(PRE_DL_STATE_COMPLETE, nil)
     self._predownload_downloading = false
     self:_set_predownload_progress(1)
@@ -360,7 +503,14 @@ function M:_on_predownload_progress(msg)
   if not self._predownload_downloading and not CsDownloadManagerUtil.IsPreDownloading() then
     return
   end
-  self:_set_predownload_progress(msg.process)
+  self:_set_predownload_progress(self:_get_predownload_msg_progress(msg))
+end
+
+function M:_get_predownload_msg_progress(msg)
+  if msg.totalSize and msg.totalSize > 0 then
+    return msg.process
+  end
+  return CsDownloadManagerUtil.GetPreDownloadProgress()
 end
 
 function M:on_predownload_cancelled()
@@ -368,6 +518,14 @@ function M:on_predownload_cancelled()
   self:_set_predownload_progress(nil)
   if not_null(self._predownload_state_group) then
     self:_set_predownload_state(PRE_DL_STATE_READY, PRE_DL_TIPS_READY)
+  end
+end
+
+function M:on_predownload_paused()
+  self._predownload_downloading = false
+  self:_set_predownload_progress(CsDownloadManagerUtil.GetPreDownloadProgress())
+  if not_null(self._predownload_state_group) then
+    self:_set_predownload_state(PRE_DL_STATE_PAUSED, PRE_DL_TIPS_PAUSED)
   end
 end
 

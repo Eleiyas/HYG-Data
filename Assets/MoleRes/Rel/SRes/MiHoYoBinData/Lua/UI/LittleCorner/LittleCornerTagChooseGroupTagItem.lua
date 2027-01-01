@@ -6,7 +6,9 @@ function M:init()
   self._toggle = nil
   self._txt_type_1 = nil
   self._txt_type_2 = nil
+  self._img_icon = nil
   self._tag_id = nil
+  self._group_cfg = nil
   self._dialog = nil
 end
 
@@ -26,10 +28,17 @@ function M:_refresh_ui()
     return
   end
   self._tag_id = data.tag_id
+  self._group_cfg = data.group_cfg
   self._dialog = data.dialog
   local tag_name = little_corner_module:get_tag_name(self._tag_id)
   UIUtil.set_text(self._txt_type_1, tag_name)
   UIUtil.set_text(self._txt_type_2, tag_name)
+  if not_null(self._img_icon) then
+    local icon = little_corner_module:get_tag_icon(self._tag_id)
+    if string.is_valid(icon) then
+      UIUtil.set_image(self._img_icon, icon, self:get_load_proxy())
+    end
+  end
   local is_selected = self._dialog:is_tag_selected(self._tag_id)
   self._toggle.isOnValue = is_selected
 end
@@ -66,7 +75,7 @@ function M:_on_toggle_changed(is_on)
   if not self._dialog or not self._tag_id then
     return
   end
-  local accepted = self._dialog:on_tag_toggled(self._tag_id, is_on)
+  local accepted = self._dialog:on_tag_toggled(self._tag_id, is_on, self._group_cfg)
   if not accepted then
     self._toggle.isOnValue = not is_on
   end

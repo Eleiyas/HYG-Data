@@ -20,6 +20,19 @@ function M:set_on_close(on_close)
   self._on_close = on_close
 end
 
+function M:set_result_data(result_data)
+  if is_null(self._txt_fail_fragment) then
+    return
+  end
+  local item_id = result_data and result_data.failure_fragment_id or 0
+  local item_count = result_data and result_data.failure_fragment_count or 0
+  local has_fragment = 0 < item_id and 0 < item_count
+  UIUtil.set_active(self._txt_fail_fragment, has_fragment)
+  if has_fragment then
+    UIUtil.set_text_by_id(self._txt_fail_fragment, "HairDyeing_Fail_ReturnFragment", item_module:get_item_name_by_id(item_id) or "", item_count)
+  end
+end
+
 function M:on_enable()
   base.on_enable(self)
   self:_start_tip_out_timer()

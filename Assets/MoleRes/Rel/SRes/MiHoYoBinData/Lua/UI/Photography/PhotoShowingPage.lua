@@ -27,7 +27,7 @@ function M:on_enable()
   if is_null(data.sprite) == false then
     UIUtil.set_image(self._img_photo, data.sprite, self:get_load_proxy())
   end
-  local date_str = os.date("%Y-%m-%d")
+  local date_str = TextMapFormatUtil.FormatDateYMD(DateTime.Now)
   if date_str then
     UIUtil.set_text(self._date_text, date_str)
   end

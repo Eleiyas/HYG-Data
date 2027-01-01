@@ -60,7 +60,7 @@ function M:_on_day_clicked(day_idx, rewards)
   if slot_data.State ~= activity_center_module.signin_slot_state.Signed then
     local first = rewards and rewards[1]
     if first ~= nil then
-      item_module:open_item_info_dialog(first.ConfigId, first.Count)
+      item_module:open_item_or_gift_info_dialog(first.ConfigId, first.Count)
     end
     return
   end

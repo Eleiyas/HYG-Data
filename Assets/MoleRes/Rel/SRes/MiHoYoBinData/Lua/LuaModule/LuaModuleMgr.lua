@@ -26,6 +26,7 @@ function lua_module_mgr:load_module()
     lua_module_mgr:require("UI/FamilyComment/FamilyCommentInit"),
     lua_module_mgr:require("RedPoint/RedPointInit"),
     lua_module_mgr:require("InGameLetter/InGameLetterInit"),
+    lua_module_mgr:require("UI/MailFull/MailFullInit"),
     lua_module_mgr:require("UI/Tutorial/Module/TutorialInit"),
     lua_module_mgr:require("UI/TVShopping/TVShopInit"),
     lua_module_mgr:require("Level/Levelmusicalchairs"),
@@ -50,10 +51,10 @@ function lua_module_mgr:load_module()
     lua_module_mgr:require("UI/GalacticBazaar/GalacticBazaarInit"),
     lua_module_mgr:require("UI/FortuneWheel/FortuneWheelInit"),
     lua_module_mgr:require("UI/PlanetTree/Module/PlanetTreeInit"),
+    lua_module_mgr:require("UI/PlanetTreeLucaEdit/Module/LucaEditInit"),
     lua_module_mgr:require("UI/Report/Module/ReportInit"),
     lua_module_mgr:require("UI/MagicChatTable/MagicChatInit"),
     lua_module_mgr:require("UI/StarExplore/StarExploreInit"),
-    lua_module_mgr:require("UI/BattlePass/Module/BattlePassInit"),
     lua_module_mgr:require("UI/CurioEmporium/Module/CurioEmporiumInit"),
     lua_module_mgr:require("UI/ThemeSeason/ThemeSeasonInit"),
     lua_module_mgr:require("UI/SaleBox/SaleBoxInit"),
@@ -86,7 +87,8 @@ function lua_module_mgr:load_module()
     lua_module_mgr:require("UI/Accompanying/AccompanyingInit"),
     lua_module_mgr:require("UI/NpcHangoutGame/NpcHangoutGameInit"),
     lua_module_mgr:require("UI/GoodmanInterview/Module/GoodmanInterviewInit"),
-    lua_module_mgr:require("UI/GeLianMarket/GeLianMarketModule")
+    lua_module_mgr:require("UI/GeLianMarket/GeLianMarketModule"),
+    lua_module_mgr:require("UI/Loading/LoadingTipsInit")
   }
   for i, _ in ipairs(self._tbl_module) do
     self._tbl_module[i]:init()

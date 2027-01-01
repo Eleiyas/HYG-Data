@@ -78,7 +78,8 @@ end
 function M:refresh_friend_info()
   local friend_name = self._cur_friend_data.nick_name
   local timestamp = math.floor(self._cur_friend_data.become_friend_time)
-  local add_time = os.date("%Y-%m-%d", timestamp)
+  local date_time = TimeUtil.ChangeServerUtcTimeToServerLocalTime(timestamp)
+  local add_time = TextMapFormatUtil.FormatDateYMD(date_time)
   self:_set_head_icon()
   UIUtil.set_text(self._txt_friend_name, friend_name)
   UIUtil.set_text(self._txt_time, UIUtil.get_text_by_id("BEST_FRIEND_FORM_TIME") .. ":" .. add_time)

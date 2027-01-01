@@ -41,6 +41,8 @@ function M:refresh()
   if is_null(self.game_obj) or self.holder == nil or is_null(self.holder.game_obj) then
     return
   end
+  self:hide()
+  do return end
   local has_any_active_item = self.holder:has_any_active_item()
   local config_id = self:_get_id()
   local player_guid = player_module:get_player_guid()

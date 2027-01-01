@@ -2,10 +2,9 @@ local M = G.Class("QteGameMainPage", G.UIWindow)
 local base = G.UIWindow
 local ACTION_ITEM_CLS = "UI/QteGame/QteGameActionItem"
 local HEAD_ITEM_CLS = "UI/QteGame/QteGameHeadInfoItem"
-local EXIT_CONFIRM_CLS = "UI/QteGame/QteGameExitConfirmPopup"
+local EXIT_CONFIRM_CLS = "UI/CommonUI/CommonIconConfirmDialog"
 local REFRESH_INTERVAL = 0.1
 local URGENT_RATIO = 0.3
-local START_COUNTDOWN = 3
 local EXIT_CONFIRM_INFO = "退出后本次挑战会失败，是否确认退出？"
 local FinishReason = {
   Success = 1,
@@ -14,7 +13,6 @@ local FinishReason = {
   Timeout = 4
 }
 local CdState = {Normal = 0, Urgent = 1}
-local StageState = {StartCountdown = 0, Playing = 1}
 local BtnState = {Default = 0, Pressed = 1}
 local ButtonActionMap = {
   [1] = {
@@ -111,14 +109,12 @@ function M:init()
   self._action_items = {}
   self._score_items = {}
   self._btn_state_groups = {}
+  self._btn_animator = {}
   self._next_target_index = 1
   self._wrong_index = 0
   self._remain_time = 0
   self._countdown_total = 0
-  self._start_countdown_remain = START_COUNTDOWN
-  self._stage_state = nil
   self._refresh_timer = 0
-  self._is_game_started = false
   self._is_countdown_paused = false
   self._is_exit_confirm_showing = false
   self._has_finished = false
@@ -127,6 +123,7 @@ end
 function M:on_create()
   base.on_create(self)
   self:_add_ui_listener()
+  self:_init_btn_animators()
 end
 
 function M:check_3c_validate()
@@ -184,10 +181,6 @@ function M:update(delta_time)
   if self._has_finished or self._is_countdown_paused or not self._context then
     return
   end
-  if not self._is_game_started then
-    self:_update_start_countdown(delta_time)
-    return
-  end
   self._remain_time = math.max(0, self._remain_time - delta_time)
   self._refresh_timer = self._refresh_timer + delta_time
   if self._refresh_timer >= REFRESH_INTERVAL or self._remain_time <= 0 then
@@ -211,10 +204,7 @@ function M:_reset_session()
   self._wrong_index = 0
   self._remain_time = 0
   self._countdown_total = 0
-  self._start_countdown_remain = START_COUNTDOWN
-  self._stage_state = nil
   self._refresh_timer = 0
-  self._is_game_started = false
   self._is_countdown_paused = false
   self._is_exit_confirm_showing = false
   self._has_finished = false
@@ -228,9 +218,13 @@ function M:_load_context(context)
   self._remain_time = self._countdown_total
   self:_build_button_index_map()
   self:_refresh_qte_buttons()
-  self:_refresh_stage_state()
+  self:_set_stage_playing()
+  self:_play_enter_anim()
   self._state_group_difficulty:SetState(context.difficultyDisplay)
   UIUtil.set_text(self._txt_difficulty, context.difficultyDesc)
+  if self._btn_close then
+    UIUtil.set_active(self._btn_close, not context.isTaskMode)
+  end
 end
 
 function M:_build_button_index_map()
@@ -295,6 +289,13 @@ function M:_add_ui_listener()
   self:_bind_close_confirm()
 end
 
+function M:_init_btn_animators()
+  for index = 1, 4 do
+    local btn = self["_btn_qte_" .. tostring(index)]
+    self._btn_animator[index] = UIUtil.find_animator(btn.transform, "")
+  end
+end
+
 function M:_bind_qte_btn_state(btn, index)
   if not btn then
     return
@@ -346,7 +347,6 @@ function M:_ensure_action_items(count)
 end
 
 function M:_refresh_all()
-  self:_refresh_start_countdown()
   self:_refresh_action_items()
   self:_refresh_round_score()
   self:_refresh_countdown()
@@ -443,15 +443,6 @@ function M:_refresh_countdown()
   end
 end
 
-function M:_update_start_countdown(delta_time)
-  self._start_countdown_remain = math.max(0, self._start_countdown_remain - delta_time)
-  if self._start_countdown_remain <= 0 and not self._is_game_started then
-    self._is_game_started = true
-    self:_play_enter_anim()
-  end
-  self:_refresh_start_countdown()
-end
-
 function M:_play_enter_anim()
   if not self._has_binder then
     return
@@ -459,29 +450,14 @@ function M:_play_enter_anim()
   self.binder:PlayAnimation("anim_qtegamemainpage_rightbottom_in")
 end
 
-function M:_refresh_start_countdown()
-  self:_refresh_stage_state()
-  if not self._txt_cd_dynamic or self._is_game_started then
-    return
-  end
-  if self._start_countdown_remain > 0 then
-    UIUtil.set_text(self._txt_cd_dynamic, tostring(math.ceil(self._start_countdown_remain)))
-  end
-end
-
-function M:_refresh_stage_state()
-  local stage_state = self._is_game_started and StageState.Playing or StageState.StartCountdown
-  if self._stage_state == stage_state then
-    return
-  end
-  self._stage_state = stage_state
+function M:_set_stage_playing()
   if self._state_group_stage then
-    self._state_group_stage:SetState(stage_state)
+    self._state_group_stage:SetState(1)
   end
 end
 
 function M:_on_qte_button_pressed(button_index)
-  if not (not self._has_finished and not self._is_countdown_paused and self._is_game_started) or not self._context then
+  if self._has_finished or self._is_countdown_paused or not self._context then
     return
   end
   if self._enabled_button_index_map[button_index] ~= true then
@@ -533,18 +509,15 @@ function M:_show_exit_confirm_popup()
   self._is_countdown_paused = true
   self._is_exit_confirm_showing = true
   UIManagerInstance:open(EXIT_CONFIRM_CLS, {
-    info = get_text_or_default("Qte_Game_Exit_Confirm_Info", EXIT_CONFIRM_INFO),
+    content = get_text_or_default("Qte_Game_Exit_Confirm_Info", EXIT_CONFIRM_INFO),
     yes_text = UIUtil.get_text_by_id("Common_Yes"),
     no_text = UIUtil.get_text_by_id("Common_No"),
-    npc_head = self:_get_confirm_npc_icon_path(),
+    icon = self:_get_confirm_npc_icon_path(),
     yes_callback = function()
       self._is_exit_confirm_showing = false
       self:_finish(FinishReason.Exit, true)
     end,
     no_callback = function()
-      self:_resume_from_exit_confirm()
-    end,
-    close_callback = function()
       self:_resume_from_exit_confirm()
     end
   })
@@ -607,6 +580,10 @@ end
 function M:_reset_all_btn_state()
   for i = 1, 4 do
     self:_set_btn_state(i, BtnState.Default)
+    local animator = self._btn_animator[i]
+    if not_null(animator) then
+      animator:SetTrigger("normal")
+    end
   end
 end
 

@@ -6,7 +6,9 @@ local tag_cls = {
   [curio_emporium_module.entrance_tag_type.hot_sale] = "UI/CurioEmporium/EntrancePage/Panel/CurioEmporiumEntranceHotSalePanel",
   [curio_emporium_module.entrance_tag_type.season_bp] = "UI/CurioEmporium/EntrancePage/Panel/CurioEmporiumEntranceSeasonBpPanel",
   [curio_emporium_module.entrance_tag_type.first_recharge] = "UI/CurioEmporium/EntrancePage/Panel/CurioEmporiumEntranceFirstRechargePanel",
-  [curio_emporium_module.entrance_tag_type.monthly_pass] = "UI/CurioEmporium/EntrancePage/Panel/CurioEmporiumMonthlyPassPanel"
+  [curio_emporium_module.entrance_tag_type.monthly_pass] = "UI/CurioEmporium/EntrancePage/Panel/CurioEmporiumMonthlyPassPanel",
+  [curio_emporium_module.entrance_tag_type.gacha] = "UI/CurioEmporium/EntrancePage/Panel/CurioEmporiumGachaShopPanel",
+  [curio_emporium_module.entrance_tag_type.gift_pack] = "UI/CurioEmporium/EntrancePage/Panel/CurioEmporiumEntrancePackPanel"
 }
 local ctrl_mode = {touch = 1, keyMouseAndGamePad = 2}
 local SERVER_DATA_TIMEOUT = 5
@@ -100,6 +102,45 @@ function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.LuaRefreshCurioEmporiumRedPoint, pack(self, M.refresh_all_tag_red_point))
   self:add_evt_listener(EventID.OnEmergencySwitchStateChanged, pack(self, M._on_emergency_switch_changed))
+  self:add_evt_listener(EventID.OnActivityDataChanged, pack(self, M._on_gift_activity_changed))
+  self:add_evt_listener(EventID.OnActivityDataAdded, pack(self, M._on_gift_activity_changed))
+  self:add_evt_listener(EventID.OnActivityRemoved, pack(self, M._on_gift_activity_changed))
+  self:add_evt_listener(EventID.OnActivityListChanged, pack(self, M._on_gift_activity_changed))
+  self:add_evt_listener(EventID.LuaOnOpenConditionNotify, pack(self, M._on_gift_open_condition_notify))
+end
+
+function M:_on_gift_activity_changed(activity_id)
+  if is_null(self.game_obj) or not self:is_in_show_state() then
+    return
+  end
+  if activity_id and activity_id ~= 0 and not curio_emporium_module:is_gift_activity(curio_emporium_module.entrance_tag_type.gift_pack, activity_id) then
+    return
+  end
+  self:refresh_tag_visibility()
+end
+
+function M:_on_gift_open_condition_notify(condition_id)
+  if is_null(self.game_obj) or not self:is_in_show_state() then
+    return
+  end
+  if not curio_emporium_module:is_gift_unlock_condition(curio_emporium_module.entrance_tag_type.gift_pack, condition_id) then
+    return
+  end
+  self:refresh_tag_visibility()
+end
+
+function M:refresh_tag_visibility()
+  if is_null(self.game_obj) then
+    return
+  end
+  self:_refresh_tag_visibility()
+  if not self._server_data_ready or not self._cur_tag_id then
+    return
+  end
+  if curio_emporium_module:is_tag_visible(self._cur_tag_id) then
+    return
+  end
+  self:change_tag(curio_emporium_module:get_first_visible_tag_id())
 end
 
 function M:_on_emergency_switch_changed()
@@ -182,6 +223,7 @@ function M:_on_server_data_result(success)
     return
   end
   self._server_data_ready = true
+  curio_emporium_module:snapshot_first_recharge_tag_state()
   local target_tag_id = self:_get_target_tag_id()
   if self:get_extra_data() then
     self:set_extra_data(nil)
@@ -236,7 +278,7 @@ function M:_refresh_tag_visibility()
   end
 end
 
-function M:change_tag(tag_id)
+function M:change_tag(tag_id, select_gift_id)
   if not tag_id or not curio_emporium_module:is_tag_visible(tag_id) then
     return
   end
@@ -249,6 +291,12 @@ function M:change_tag(tag_id)
   self._is_internal_tag_change = true
   tag_item:set_selected()
   self._is_internal_tag_change = false
+  if select_gift_id then
+    local panel = self._panels[tag_id]
+    if panel and panel.select_gift then
+      panel:select_gift(select_gift_id)
+    end
+  end
 end
 
 function M:skip_next_resume_refresh()

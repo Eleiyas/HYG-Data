@@ -1,5 +1,6 @@
 local M = G.Class("LittleCornerViewDialogPicturePanel", G.UIPanel)
 local base = G.UIPanel
+local translate_util = require("Common/TranslateUtil")
 
 function M:init()
   base.init(self)
@@ -21,6 +22,10 @@ function M:init()
   self._cur_show_photo_index = 1
   self._cur_show_photo_file_key = ""
   self._show_pin = false
+  self._translated_source = nil
+  self._translated_text = nil
+  self._translated_lang = nil
+  self._translate_version = 0
   self._button_add = nil
   self._img_photo = nil
   self._btn_arrow_left = nil
@@ -51,6 +56,7 @@ function M:init()
   self._ui_state_group_blueprint = nil
   self._btn_blueprint_detail = nil
   self._blueprint_num_group = nil
+  self._tog_translate = nil
 end
 
 function M:on_create()
@@ -100,6 +106,12 @@ function M:register_events()
   self:add_evt_listener(EventID.WorldEdit.LuaUI.SharedBlueprintImported, function(retcode)
     self:_on_blueprint_query_result(retcode)
   end)
+  self:add_evt_listener(EventID.RemoteSaveDataAllUpdate, function()
+    self:_refresh_translation_if_visible()
+  end)
+  self:add_evt_listener(EventID.onAfterLanguageChange, function()
+    self:_refresh_translation_if_visible()
+  end)
 end
 
 function M:_add_ui_listener()
@@ -112,6 +124,9 @@ function M:_add_ui_listener()
   self:bind_callback(self._toggle_pin, pack(self, M._on_toggle_pin))
   if not_null(self._btn_blueprint_detail) then
     self:bind_callback(self._btn_blueprint_detail, pack(self, M._on_btn_blueprint_detail))
+  end
+  if not_null(self._tog_translate) then
+    self:bind_callback(self._tog_translate, pack(self, M._on_toggle_translate))
   end
 end
 
@@ -194,6 +209,11 @@ function M:_on_blueprint_query_result(retcode)
   UIManagerInstance:open("UI/BlueprintHabitat/BlueprintSharedInfoPage")
 end
 
+function M:_on_toggle_translate(is_on)
+  RemoteSaveUtil.set_bool(RemoteSaveID.little_corner_post_translate, is_on)
+  self:_refresh_content()
+end
+
 function M:_refresh_data()
   local post_view = self:get_extra_data()
   if is_null(post_view) then
@@ -226,6 +246,7 @@ function M:_refresh_ui()
   self:_refresh_category_layout()
   self:_refresh_photo()
   self:_refresh_title()
+  self:_refresh_translate_toggle()
   self:_refresh_content()
   self:_refresh_tag()
   self:_refresh_head()
@@ -288,10 +309,64 @@ function M:_refresh_content()
       local debug_info = string.format("[DEBUG]\n" .. "PostId: %s\n" .. "Uid: %s\n" .. "Uname: %s\n" .. "AvatarId: %s\n" .. "PicKey: %s\n" .. "Title: %s\n" .. "Content: %s\n" .. "Time: %s\n" .. "Tag: %s\n" .. "Thumb: %s\n" .. "ActivityId: %s\n" .. "IsLiked: %s\n" .. "TagIdList: [%s]\n" .. "Category: %s\n" .. "ExtraData: %s\n" .. "FavoriteCount: %s\n" .. "IsFavorited: %s\n" .. "IsFollowedAuthor: %s\n" .. "IsAuthorFollowingMe: %s", tostring(post_view and post_view.PostId or ""), tostring(post_view and post_view.Uid or ""), tostring(post_view and post_view.Uname or ""), tostring(post_view and post_view.AvatarId or ""), tostring(post_view and post_view.PicKey or ""), tostring(post_view and post_view.Title or ""), tostring(post_view and post_view.Content or ""), tostring(post_view and post_view.Time or ""), tostring(post_view and post_view.Tag or ""), tostring(post_view and post_view.Thumb or ""), tostring(post_view and post_view.ActivityId or ""), tostring(post_view and post_view.IsLiked or ""), tag_list_str, tostring(post_view and post_view.Category or ""), tostring(post_view and post_view.ExtraData or ""), tostring(post_view and post_view.FavoriteCount or ""), tostring(post_view and post_view.IsFavorited or ""), tostring(post_view and post_view.IsFollowedAuthor or ""), tostring(post_view and post_view.IsAuthorFollowingMe or ""))
       UIUtil.set_text(self._txt_content, debug_info)
     else
-      UIUtil.set_text(self._txt_content, self._post_content)
+      self:_apply_content_text()
     end
   end
   UIUtil.set_active(self._img_empty, self._post_content == "")
+end
+
+function M:_is_translate_toggle_visible()
+  return not little_corner_module.debug_mode and self._post_content ~= "" and chat_module:is_translation_available()
+end
+
+function M:_refresh_translation_if_visible()
+  if is_null(self.trans) or not self.trans.gameObject.activeInHierarchy then
+    return
+  end
+  self:_refresh_translate_toggle()
+  self:_refresh_content()
+end
+
+function M:_refresh_translate_toggle()
+  if is_null(self._tog_translate) then
+    return
+  end
+  local visible = self:_is_translate_toggle_visible()
+  UIUtil.set_active(self._tog_translate, visible)
+  if visible then
+    self._tog_translate.isOnValue = RemoteSaveUtil.get_bool(RemoteSaveID.little_corner_post_translate)
+  end
+end
+
+function M:_apply_content_text()
+  self._translate_version = self._translate_version + 1
+  local source = self._post_content
+  local translate_on = self:_is_translate_toggle_visible() and RemoteSaveUtil.get_bool(RemoteSaveID.little_corner_post_translate)
+  if not translate_on then
+    UIUtil.set_text(self._txt_content, source)
+    return
+  end
+  local lang = CsLocalizationManagerUtil.curLanguageStr or ""
+  if self._translated_source == source and self._translated_lang == lang and self._translated_text ~= nil then
+    UIUtil.set_text(self._txt_content, self._translated_text)
+    return
+  end
+  UIUtil.set_text(self._txt_content, source)
+  local version = self._translate_version
+  local post_view = self:get_extra_data()
+  local id = not_null(post_view) and tostring(post_view.PostId) or nil
+  translate_util.lite_translate_once(source, function(success, display_text)
+    if is_null(self.trans) or version ~= self._translate_version or not success then
+      return
+    end
+    if (CsLocalizationManagerUtil.curLanguageStr or "") ~= lang then
+      return
+    end
+    self._translated_source = source
+    self._translated_text = display_text
+    self._translated_lang = lang
+    UIUtil.set_text(self._txt_content, display_text)
+  end, id, true)
 end
 
 function M:_refresh_tag()

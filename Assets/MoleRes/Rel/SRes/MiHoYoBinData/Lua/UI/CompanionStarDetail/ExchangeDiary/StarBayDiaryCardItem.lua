@@ -1,5 +1,6 @@
 local M = G.Class("StarBayDiaryCardItem", G.UIPanel)
 local base = G.UIPanel
+local diary_util = require("UI/CompanionStarDetail/ExchangeDiary/StarBayDiaryUtil")
 
 local function set_image_if_valid(target, path, proxy)
   if is_null(target) or not string.is_valid(path) then
@@ -28,11 +29,6 @@ local PHOTO_REVIEW_STATUS_PENDING = 1
 
 local function is_photo_in_review(view_data)
   return view_data ~= nil and (view_data.photoReviewStatus or 0) == PHOTO_REVIEW_STATUS_PENDING
-end
-
-local function format_diary_date(timestamp)
-  local date_time = TimeUtil.ChangeServerUtcTimeToServerLocalTime(timestamp or 0)
-  return TextMapFormatUtil.FormatDateYMD(date_time)
 end
 
 function M:init()
@@ -155,6 +151,14 @@ function M:_refresh_small_illustration(style_cfg, type_cfg)
   end
 end
 
+function M:_get_display_text()
+  if is_null(self._view_data) then
+    return ""
+  end
+  local text = CsCompanionStarModuleUtil.GetDiaryDisplayTextForLua(self._view_data.npcId, self._view_data.unlockIndex)
+  return text or ""
+end
+
 function M:_apply_style_cfg(style_cfg)
   if style_cfg == nil or is_null(self._style_binding_group) then
     return
@@ -170,6 +174,14 @@ function M:is_photo_bind_snapshot_valid(bind_version, view_data, file_key)
   return not is_null(self.game_obj) and self.is_active and self._bind_version == bind_version and self._view_data == view_data and (self._bound_file_key or "") == (file_key or "")
 end
 
+function M:try_apply_photo_texture(album_photo)
+  if is_null(album_photo) or is_null(album_photo.photoThumbnailSprite) or album_photo.photoThumbnailSprite.texture == nil or is_null(self._photo_dynamic) then
+    return false
+  end
+  self._photo_dynamic.texture = album_photo.photoThumbnailSprite.texture
+  return true
+end
+
 function M:refresh(view_data, entry_cfg, style_cfg, type_cfg)
   self:_advance_bind_version(view_data)
   self._view_data = view_data
@@ -182,8 +194,12 @@ function M:refresh(view_data, entry_cfg, style_cfg, type_cfg)
     return
   end
   UIUtil.set_text(self._txt_title, entry_cfg.title:ToStringExplicit())
-  UIUtil.set_text(self._txt_content, entry_cfg.content:ToStringExplicit())
-  UIUtil.set_text(self._txt_date, format_diary_date(view_data.unlockTimestamp))
+  UIUtil.set_text(self._txt_content, self:_get_display_text())
+  if not is_null(self._scroll_diary) then
+    self._scroll_diary.velocity = Vector2.zero
+    self._scroll_diary.verticalNormalizedPosition = 1
+  end
+  UIUtil.set_text(self._txt_date, diary_util.format_diary_date(view_data.unlockTimestamp))
   self:_refresh_tag_icon(view_data, type_cfg)
   if type_cfg ~= nil then
     local display_name = type_cfg.displayName
@@ -199,7 +215,7 @@ function M:refresh(view_data, entry_cfg, style_cfg, type_cfg)
   end
   self:_apply_style_cfg(style_cfg)
   self:_refresh_small_illustration(style_cfg, type_cfg)
-  local has_photo = entry_cfg ~= nil and string.is_valid(entry_cfg.photoAlias)
+  local has_photo = entry_cfg ~= nil and string.is_valid(entry_cfg.photoAlias) and view_data ~= nil and string.is_valid(view_data.fileKey or "")
   if not is_null(self._photo_group) then
     UIUtil.set_active(self._photo_group, has_photo)
   end

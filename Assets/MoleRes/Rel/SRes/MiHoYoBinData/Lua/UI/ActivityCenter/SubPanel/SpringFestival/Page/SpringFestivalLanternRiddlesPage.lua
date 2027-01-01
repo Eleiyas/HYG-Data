@@ -2,7 +2,6 @@ local M = G.Class("SpringFestivalLanternRiddlesPage", "UI/ActivityCenter/SubPane
 local base = G.SpringFestivalPageBase
 local TOGGLE_PANEL_CLASS = "UI/ActivityCenter/SubPanel/SpringFestival/Page/SpringFestivalLanternRiddlesTogglePanel"
 local MISSION_PANEL_CLASS = "UI/ActivityCenter/SubPanel/SpringFestival/Page/SpringFestivalLanternMissionPanel"
-local COMMON_REWARD_DIALOG_PATH = "UI/CommonUI/CommonRewardDialog"
 
 function M:init()
   base.init(self)
@@ -42,6 +41,14 @@ end
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.OnRiddleActivityInfoChange, pack(self, M._on_riddle_activity_info_change))
+  self:add_evt_listener(EventID.RemoteSaveDataAllUpdate, pack(self, M._on_remote_save_all_update))
+end
+
+function M:_on_remote_save_all_update()
+  if not self:is_in_show_state() then
+    return
+  end
+  self:_refresh_remain_lantern()
 end
 
 function M:refresh()
@@ -49,6 +56,7 @@ function M:refresh()
   self:_refresh_toggles()
   self:_refresh_lantern_time()
   self:_refresh_tab_content()
+  self:_refresh_remain_lantern()
 end
 
 function M:on_time_tick()
@@ -91,6 +99,9 @@ function M:on_toggle_selected(index)
     return
   end
   self._selected_tab = index
+  if not is_null(self._state_bg) then
+    self._state_bg:SetState(index - 1)
+  end
   spring_festival_activity_module:mark_lantern_tab_read(index)
   self:_refresh_toggles()
   self:_apply_activity_time(self._text_timeremain, self._trans_timeremain)
@@ -114,11 +125,20 @@ function M:_refresh_tab_content()
     if 0 < max_active and max_active < cur_active then
       cur_active = max_active
     end
-    UIUtil.set_text_by_id(self._text_daunow, spring_festival_activity_module.lantern_active_value_text_id, string.format("%d/%d", cur_active, max_active))
+    UIUtil.set_text_by_id(self._text_daunow, spring_festival_activity_module.lantern_active_value_text_id, tostring(cur_active))
   end
   self:refresh_reward_list(self._layout_itemreward)
   self:_refresh_reward_visible()
   self:_refresh_mission_list()
+end
+
+function M:_refresh_remain_lantern()
+  local remain = riddle_module:sync_and_get_remain_lantern_count()
+  if remain == nil then
+    UIUtil.set_text(self._text_remain_lantern, "")
+    return
+  end
+  UIUtil.set_text_by_id(self._text_remain_lantern, "SpringFestival_LanternRiddles_Left", tostring(remain))
 end
 
 function M:_refresh_reward_visible()
@@ -178,6 +198,7 @@ function M:_on_riddle_activity_info_change()
   end
   self:_refresh_tab_content()
   self:_refresh_mission_list()
+  self:_refresh_remain_lantern()
   self:_refresh_toggles()
   self:_try_show_claim_reward_dialog()
 end
@@ -200,9 +221,7 @@ function M:_try_show_claim_reward_dialog()
   if pending.items == nil or #pending.items == 0 then
     return
   end
-  UIManagerInstance:open(COMMON_REWARD_DIALOG_PATH, {
-    items = pending.items
-  })
+  common_ui_module:show_reward_dialog(nil, nil, pending.items)
 end
 
 function M:get_desc_text()

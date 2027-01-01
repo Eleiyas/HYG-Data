@@ -39,7 +39,7 @@ function M:refresh(data)
   if item_module:item_is_recipe(item_id) then
     local recipe_cfg = recipe_module:get_recipe_cfg_by_id(item_id)
     if not is_null(recipe_cfg) then
-      local group_cfg = recipe_cfg.DiyGroupCfg
+      local group_cfg = recipe_module:get_group_cfg_by_recipe_cfg(recipe_cfg)
       if not is_null(group_cfg) then
         UIUtil.set_image(self._img_recipe_bg, group_cfg.cardpath, self._load_proxy)
       end
@@ -84,6 +84,9 @@ function M:_on_click()
 end
 
 function M:_on_btn_buy_click()
+  if tvshop_module:try_block_tv_shop_with_tip() then
+    return
+  end
   if self._raw_data and self._raw_data.ItemConfigId == STAR_ANCHOR_ITEM_ID and (CsPacketModuleUtil.GetItemNum(STAR_ANCHOR_ITEM_ID) or 0) >= STAR_ANCHOR_MAX_COUNT then
     UIUtil.show_tips_by_text_id("TVShopping_StarAnchor_LimitTip")
     return

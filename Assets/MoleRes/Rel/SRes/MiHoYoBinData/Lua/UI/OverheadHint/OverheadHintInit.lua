@@ -174,8 +174,7 @@ overhead_hint_module.overhead_hint_order = {
   feast_food_mark = 112,
   npc_favor_increase = 120,
   in_cutscene = 130,
-  small_theater = 131,
-  bp = 140
+  small_theater = 131
 }
 overhead_hint_module.ui_offset_y = 0
 overhead_hint_module.ui_offset_x = 0

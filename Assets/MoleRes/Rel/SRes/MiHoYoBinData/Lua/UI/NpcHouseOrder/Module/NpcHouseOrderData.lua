@@ -34,10 +34,7 @@ function npc_house_order_module:build_npc_order_data(order)
   self.house_order_data = {
     order = order,
     quest_cfg = quest_cfg,
-    npc_id = quest_cfg.npcid,
-    force_pulled = false,
-    npc_guid = 0,
-    wait_for_create = false
+    npc_id = quest_cfg.npcid
   }
 end
 

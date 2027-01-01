@@ -119,6 +119,7 @@ function M:refresh_view(play_anim)
       end
     end
   end
+  self:_refresh_translation(chat_unit)
   self:_refresh_gift_card(chat_unit, is_self, is_gift)
   self._cur_uid = chat_unit.from_uid
   self._is_chat_btn_pressing = false
@@ -132,6 +133,17 @@ function M:refresh_view(play_anim)
     end
     anim:Play()
   end
+end
+
+function M:_refresh_translation(chat_unit)
+  if is_null(self._translation_state) then
+    return
+  end
+  local state, translated = chat_module:get_chat_unit_translation(chat_unit)
+  if state == chat_module.CHAT_TRANSLATE_STATE.DONE and not_null(self._txt_translation) then
+    UIUtil.set_text(self._txt_translation, translated)
+  end
+  self._translation_state:SetState(state)
 end
 
 function M:calc_height_info()
@@ -156,6 +168,7 @@ function M:calc_height_info()
   UIUtil.set_active(text_obj, not is_emoji and not is_gift)
   UIUtil.set_active(emoji_obj, is_emoji and not is_gift)
   self:_apply_gift_card_active(is_self, is_gift)
+  self:_refresh_translation(chat_unit)
   if is_gift then
     LayoutRebuilder.ForceRebuildLayoutImmediate(self.trans)
     height = height + (not_null(gift_obj) and gift_obj.transform.rect.height or 0)

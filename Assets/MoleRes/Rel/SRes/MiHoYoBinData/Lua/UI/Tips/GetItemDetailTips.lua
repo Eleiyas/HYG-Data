@@ -85,7 +85,7 @@ function M:_show()
 end
 
 function M:_show_item_detail(cfg)
-  item_module:set_item_icon_with_prismatic(self._img_icon, cfg.id, cfg, nil, self:get_load_proxy(), self._img_icon_prismatic)
+  item_module:set_item_icon(self._img_icon, cfg.id, cfg, nil, self:get_load_proxy())
   UIUtil.set_text(self._txt_detail, cfg.getdescribe)
   UIUtil.set_text(self._txt_name, cfg.name)
   self._state_quality:SetState(cfg.rank)

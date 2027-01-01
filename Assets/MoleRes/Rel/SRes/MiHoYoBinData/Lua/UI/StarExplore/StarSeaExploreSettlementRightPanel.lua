@@ -6,6 +6,7 @@ function M:on_create()
   base.on_create(self)
   self:_add_btn_listener()
   self._item_cls = "UI/StarExplore/StarSeaExploreSettlementIslandItem"
+  self._gift_item_cls = "UI/StarExplore/MaterialStarExploreSettlementItem"
   self._collector_pool = {
     pool = {},
     active = {}
@@ -42,7 +43,7 @@ function M:_create_npc_gift_item()
     transform = item_transform,
     npc_head_image = UIUtil.find_cmpt(item_transform, "img_npc_head_dynamic", typeof(ImageEx)),
     npc_name_text = UIUtil.find_cmpt(item_transform, "txt_npc_name", typeof(TextEx)),
-    gift_item_list = UIUtil.find_cmpt(item_transform, "item_list", typeof(ListItemBinder)),
+    gift_item_list = UIUtil.find_cmpt(item_transform, "scroll_list/item_list", typeof(ListItemBinder)),
     gift_item_panels = {}
   }
 end
@@ -61,20 +62,14 @@ function M:_refresh_npc_gift_item(npc_gift_item, gift_data)
     if not gift_item_panel and gift_item_data then
       local gift_item_transform = npc_gift_item.gift_item_list:AddItem(0)
       if not_null(gift_item_transform) then
-        gift_item_panel = self:add_panel(self._item_cls, gift_item_transform)
+        gift_item_panel = self:add_panel(self._gift_item_cls, gift_item_transform)
         npc_gift_item.gift_item_panels[item_index] = gift_item_panel
       end
     end
     if gift_item_panel then
       gift_item_panel:set_active(gift_item_data ~= nil)
       if gift_item_data then
-        local item_cfg = ExcelDataUtil.get_value(typeof(BItemCfg), gift_item_data.ConfigId)
-        if not_null(item_cfg) then
-          gift_item_panel:set_data({
-            icon = item_cfg.icon,
-            count = gift_item_data.Count
-          }, 0)
-        end
+        gift_item_panel:set_data(gift_item_data, 2)
       end
     end
   end

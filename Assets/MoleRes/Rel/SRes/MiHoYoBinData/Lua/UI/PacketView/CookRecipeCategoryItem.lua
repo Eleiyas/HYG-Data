@@ -38,6 +38,7 @@ function M:refresh(cfg, is_selected, is_unlocked, show_order)
   if not_null(self._img_icon) and string.is_valid(icon_name) then
     UIUtil.set_image(self._img_icon, icon_name, self:get_load_proxy())
   end
+  self:_refresh_num(cfg)
   if is_selected then
     self:mark_viewed()
   end
@@ -51,6 +52,20 @@ function M:refresh(cfg, is_selected, is_unlocked, show_order)
     self._tog.isOn = is_selected == true
   end
   self:refresh_red()
+end
+
+function M:_refresh_num(cfg)
+  if is_null(self._txt_num) then
+    return
+  end
+  local is_secret = 0 < (cfg.isdefaultshow or 0)
+  self._txt_num.enabled = not is_secret
+  if is_secret then
+    UIUtil.set_text(self._txt_num, "")
+    return
+  end
+  local learned_count, total_count = CsCookModuleUtil.GetCookRecipeCountByCategoryId(self._category_id)
+  UIUtil.set_text(self._txt_num, string.format("%d/%d", learned_count or 0, total_count or 0))
 end
 
 function M:_is_category_red()

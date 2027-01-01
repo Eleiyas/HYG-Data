@@ -1,7 +1,5 @@
 local M = G.Class("NpcMoveHousePage", G.UIWindow)
 local base = G.UIWindow
-local NpcMoveHouseUtil = require("UI/NpcHouseMove/NpcMoveHouseUtil")
-local npc_move_house_list_panel_class_name = "UI/NpcHouseMove/NpcMoveHouseListPage"
 local npc_move_house_edit_panel_class_name = "UI/NpcHouseMove/NpcMoveHouseEditPage"
 
 function M:init()
@@ -12,47 +10,22 @@ end
 
 function M:on_create()
   base.on_create(self)
-  self._npc_move_house_list_panel = self:add_panel(npc_move_house_list_panel_class_name, self._trans_npcmovehouselistpanel)
+  UIUtil.set_active(self._trans_npcmovehouselistpanel, false)
   self._npc_move_house_edit_panel = self:add_panel(npc_move_house_edit_panel_class_name, self._trans_npcmovehouseeditpanel)
 end
 
 function M:on_enable()
   base.on_enable(self)
-  self:set_list_panel_active()
-end
-
-function M:register_events()
-  base.register_events(self)
-  self:add_evt_listener(EventID.OnNpcResidentsChangeCancelled, pack(self, M._on_npc_residents_change_cancelled))
-  self:add_evt_listener(EventID.onDailyRefresh, pack(self, M.set_list_panel_active))
-end
-
-function M:_on_npc_residents_change_cancelled()
-  self._npc_move_house_list_panel:refresh_panel(self)
-end
-
-function M:set_list_panel_active()
-  self._npc_move_house_list_panel:set_active(true)
-  self._npc_move_house_edit_panel:set_active(false)
-  self._npc_move_house_list_panel:refresh_panel(self)
+  self:set_edit_panel_active(0, true)
 end
 
 function M:set_edit_panel_active(npc_id, is_move_in)
-  self._npc_move_house_list_panel:set_active(false)
   self._npc_move_house_edit_panel:set_active(true)
   self._npc_move_house_edit_panel:refresh_panel(self, npc_id, is_move_in)
 end
 
-function M:on_list_panel_return()
-  self:_close(0, 0, 3)
-end
-
 function M:on_edit_panel_return(move_out_npc_id, move_in_npc_id, performance_callback_code)
-  if performance_callback_code == 3 then
-    self:set_list_panel_active()
-  else
-    self:_close(move_out_npc_id, move_in_npc_id, performance_callback_code)
-  end
+  self:_close(move_out_npc_id, move_in_npc_id, performance_callback_code)
 end
 
 function M:_close(move_out_npc_id, move_in_npc_id, performance_callback_code)

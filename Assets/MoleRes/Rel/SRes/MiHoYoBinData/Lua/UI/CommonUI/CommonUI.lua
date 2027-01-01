@@ -3,6 +3,8 @@ common_ui_module._cname = "common_ui_module"
 common_ui_module.sort_item_cls_name = "UI/CommonUI/SortItem"
 common_ui_module.common_item_cls_name = "UI/CommonUI/CommonItem"
 common_ui_module.common_coin_item_view_cls = "UI/CommonUI/CommonCoinItemView"
+local REWARD_DIALOG_PATH = "UI/Item/GetItemCommonDialog"
+local REWARD_PREVIEW_DIALOG_PATH = "UI/CommonUI/CommonRewardPreviewDialog"
 common_ui_module.bg_type = {
   none = 0,
   packet = 1,
@@ -31,7 +33,8 @@ common_ui_module.introduction_dialog_type = {
   family_comment = 35,
   bp_gift = 36,
   architect_reward = 41,
-  habitat_blueprint = 42
+  habitat_blueprint = 42,
+  blueprint_compliance = 50
 }
 common_ui_module.loading_mode = {
   scene = 1,
@@ -176,7 +179,7 @@ function common_ui_module:show_dialog_page(name, content, is_hide_page, yes_txt,
 end
 
 function common_ui_module:show_introduction_dialog(introduction_dialog_type)
-  UIManagerInstance:open("UI/CommonUI/IntroductionDialog", introduction_dialog_type)
+  return UIManagerInstance:open("UI/CommonUI/IntroductionDialog", introduction_dialog_type)
 end
 
 function common_ui_module:show_item_confirm_dialog(title_txt, items, left_txt, left_callback, right_txt, right_callback, is_show_close_btn, close_callback)
@@ -209,6 +212,27 @@ function common_ui_module:show_item_common_confirm_dialog(title_txt, content_txt
   UIManagerInstance:open("UI/ConfirmView/ItemConfirmCommonDialog", data)
 end
 
+function common_ui_module:build_confirm_popup(info_txt, yes_txt, no_txt, title_txt, yes_callback, no_callback, close_callback, style)
+  local popup = UIUtil.get_confirm_popup()
+  popup:set_texts(info_txt, yes_txt, no_txt, title_txt)
+  popup:set_callbacks(yes_callback, no_callback, close_callback)
+  popup:set_style(style)
+  return popup
+end
+
+function common_ui_module:show_confirm_popup(info_txt, yes_txt, no_txt, title_txt, yes_callback, no_callback, close_callback, style)
+  local popup = common_ui_module:build_confirm_popup(info_txt, yes_txt, no_txt, title_txt, yes_callback, no_callback, close_callback, style)
+  popup:show()
+  return popup
+end
+
+function common_ui_module:show_confirm_popup_with_item(info_txt, yes_txt, no_txt, title_txt, yes_callback, no_callback, close_callback, style, icon_path, item_current_number, item_max_number, icon_info)
+  local popup = common_ui_module:build_confirm_popup(info_txt, yes_txt, no_txt, title_txt, yes_callback, no_callback, close_callback, style)
+  popup:set_item(icon_path, item_current_number, item_max_number, icon_info)
+  popup:show()
+  return popup
+end
+
 function common_ui_module:show_get_grid_style_tips(id, show_time)
   UIManagerInstance:open("UI/Tips/GetGridStyleTips", {
     show_time = show_time or 1,
@@ -230,7 +254,7 @@ function common_ui_module:show_reward_dialog(title, icon, items)
     icon = icon,
     items = items
   }
-  UIManagerInstance:open("UI/CommonUI/CommonRewardDialog", data)
+  UIManagerInstance:open(REWARD_DIALOG_PATH, data)
 end
 
 function common_ui_module:show_reward_dialog_with_text_id(title_text_id, tip_text_id, icon, items, after_close_callback)
@@ -241,7 +265,7 @@ function common_ui_module:show_reward_dialog_with_text_id(title_text_id, tip_tex
     items = items,
     after_close_callback = after_close_callback
   }
-  UIManagerInstance:open("UI/CommonUI/CommonRewardDialog", data)
+  UIManagerInstance:open(REWARD_DIALOG_PATH, data)
 end
 
 function common_ui_module:show_reward_dialog_with_callback(title, icon, items, callback)
@@ -251,7 +275,19 @@ function common_ui_module:show_reward_dialog_with_callback(title, icon, items, c
     items = items,
     callback = callback
   }
-  UIManagerInstance:open("UI/CommonUI/CommonRewardDialog", data)
+  UIManagerInstance:open(REWARD_DIALOG_PATH, data)
+end
+
+function common_ui_module:show_reward_preview_dialog(reward_list, activity_id, activity_title_text_id)
+  if reward_list == nil or #reward_list == 0 then
+    return nil
+  end
+  local guid = UIManagerInstance:open(REWARD_PREVIEW_DIALOG_PATH, {
+    reward_list = reward_list,
+    activity_id = activity_id,
+    activity_title_text_id = activity_title_text_id
+  })
+  return guid
 end
 
 function common_ui_module:show_photo_view(data)
@@ -276,12 +312,21 @@ function common_ui_module:show_coin_lack_dialog(coin_id, title_key, on_jump)
   })
 end
 
+function common_ui_module:show_redemption_dialog(extra_data)
+  UIManagerInstance:open("UI/CommonUI/CommonRedemptionDialog", extra_data)
+end
+
 function common_ui_module:open_gift_friend_select_dialog(ctx)
   UIManagerInstance:open("UI/CommonUI/CommonGiftFriendSelectDialog", ctx)
 end
 
-function common_ui_module:show_coin_exchange_dialog(coin_id, const_coin_id)
-  UIManagerInstance:open("UI/CommonUI/CommonConfirmExchangeDialog", {coin_id = coin_id, const_coin_id = const_coin_id})
+function common_ui_module:show_coin_exchange_dialog(coin_id, const_coin_id, content_prefix_key, not_enough_text_id)
+  UIManagerInstance:open("UI/CommonUI/CommonConfirmExchangeDialog", {
+    coin_id = coin_id,
+    const_coin_id = const_coin_id,
+    content_prefix_key = content_prefix_key,
+    not_enough_text_id = not_enough_text_id
+  })
 end
 
 function common_ui_module:get_coin_exchange_cfg(coin_id, const_coin_id)
@@ -308,14 +353,21 @@ function common_ui_module:show_txt_info_confirm_dialog(title, info, info_list)
 end
 
 function common_ui_module:show_sort_dialog(options, selected_index, on_selected, align_target, offset, pos_state)
-  UIManagerInstance:open("UI/CommonUI/CommonSortDialog", {
-    options = options or {},
-    selected_index = selected_index or 1,
+  self:open_sort_dialog({
+    options = options,
+    selected_index = selected_index,
     on_selected = on_selected,
     align_target = align_target,
     offset = offset,
     pos_state = pos_state
   })
+end
+
+function common_ui_module:open_sort_dialog(ctx)
+  ctx = ctx or {}
+  ctx.options = ctx.options or {}
+  ctx.selected_index = ctx.selected_index or 1
+  UIManagerInstance:open("UI/CommonUI/CommonSortDialog", ctx)
 end
 
 return common_ui_module

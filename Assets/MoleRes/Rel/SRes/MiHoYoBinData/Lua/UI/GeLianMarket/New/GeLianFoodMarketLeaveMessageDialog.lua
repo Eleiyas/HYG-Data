@@ -53,6 +53,9 @@ function M:_add_ui_listener()
 end
 
 function M:_on_btn_todo()
+  if gelian_market_module:try_block_crop_market_with_tip() then
+    return
+  end
   if self._selected_message == "" then
     return
   end
@@ -116,7 +119,9 @@ function M:_init_food_icon_cls(trans, index)
     unselect_food_icon = UIUtil.find_image(trans, "UnSelect/Img_FoodIcon"),
     tog = UIUtil.find_toggle_ex(trans, "")
   }
-  self:bind_callback(cls.tog, codex_module.pack_with_params(self, M._on_tog_food_icon, index))
+  self:bind_callback(cls.tog, function(is_on)
+    self:_on_tog_food_icon(index, is_on)
+  end)
   return cls
 end
 
@@ -177,7 +182,9 @@ function M:_init_message_cls(trans, i)
     txt_message = UIUtil.find_text(trans, "Txt_Message"),
     btn_select = UIUtil.find_button_ex(trans, nil)
   }
-  self:bind_callback(cls.btn_select, codex_module.pack_with_params(self, M._on_message_select, i))
+  self:bind_callback(cls.btn_select, function()
+    self:_on_message_select(i)
+  end)
   self.binder:AddPointerChangeCallback(cls.btn_select, function(is_down)
     if is_down then
       self:_clear_message_button_selected_gameobject(cls)

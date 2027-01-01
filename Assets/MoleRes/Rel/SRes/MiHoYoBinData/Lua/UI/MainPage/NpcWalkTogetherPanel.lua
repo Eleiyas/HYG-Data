@@ -23,7 +23,7 @@ function M:init()
   self._view_sm = G.New("Common/SimpleStateMachine")
   self:_init_view_sm()
   self._curr_npc_id = nil
-  self._set_parent_retry_count = 3
+  self._set_parent_retry_count = 30
   self._is_click_instruction = false
 end
 
@@ -48,6 +48,8 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self._set_parent_retry_count = 30
+  self:_ensure_trans()
   self._curr_npc_id = CsNPCManagerUtil.GetInvitedNpcId()
   local sm_arg = {
     npc_id = self._curr_npc_id
@@ -138,9 +140,13 @@ function M:_update_view_state_on_refresh(sm_arg)
   local can_show = GameplayUtilities_Npc.CanShowInvitedNpcInThisScene()
   if not can_show then
     self._view_sm:change_state(view_state.lock, sm_arg, true)
-  else
-    self._view_sm:change_state(view_state.enter, sm_arg, true)
+    return
   end
+  if self._view_sm:get_state() == view_state.lock then
+    self._view_sm:change_state(view_state.enter, sm_arg, true)
+    return
+  end
+  self:_refresh_all_view()
 end
 
 function M:refresh()
@@ -162,13 +168,16 @@ function M:_is_current_scene_owner()
 end
 
 function M:_ensure_trans()
-  self._parent_trans = self.holder:get_panel(MainPanelType.EntranceButton):get_npc_walk_together_btn_trans()
-  if not_null(self._parent_trans) then
-    self.trans:SetParent(self._parent_trans)
+  local parent_trans = self.holder:get_panel(MainPanelType.EntranceButton):get_npc_walk_together_btn_trans()
+  if not_null(parent_trans) then
+    self._parent_trans = parent_trans
+    self.trans:SetParent(parent_trans)
     self.trans.anchoredPosition = Vector2(0, 0)
-  elseif 0 < self._set_parent_retry_count then
+    return
+  end
+  if 0 < self._set_parent_retry_count then
     self._set_parent_retry_count = self._set_parent_retry_count - 1
-    CsCoroutineManagerUtil.Invoke(1, function()
+    CsCoroutineManagerUtil.Invoke(0.1, function()
       self:_ensure_trans()
     end)
   end

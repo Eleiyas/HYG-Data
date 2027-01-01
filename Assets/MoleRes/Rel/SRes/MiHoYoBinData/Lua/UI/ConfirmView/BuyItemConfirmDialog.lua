@@ -20,6 +20,7 @@ function M:init()
   self._total_price = 0
   self._buy_count = 1
   self._max_count = 1
+  self._coin_type = 0
 end
 
 function M:on_create()
@@ -120,6 +121,7 @@ function M:refresh_data(data)
   self._close_callback = data.close_callback
   self._unit_price = data.unit_price
   self._max_count = data.max_count or 1
+  self._coin_type = data.coin_type or 0
   self._slider_count.maxValue = self._max_count
   self._slider_count.minValue = self._max_count == 1 and 0 or 1
   if self._max_count <= 1 then
@@ -144,7 +146,20 @@ function M:refresh_ui()
     UIUtil.set_text(self._txt_btn_right_title, self._right_txt)
   end
   self:refresh_grid_scroller(#self._lst_cur_show_data)
+  self:_refresh_coin_icon()
   self:_refresh_price_display()
+end
+
+function M:_refresh_coin_icon()
+  if is_null(self._img_coin) then
+    return
+  end
+  if self._coin_type and self._coin_type > 0 then
+    UIUtil.set_active(self._img_coin, true)
+    item_module:set_item_icon(self._img_coin, self._coin_type, nil, nil, self:get_load_proxy())
+  else
+    UIUtil.set_active(self._img_coin, false)
+  end
 end
 
 function M:refresh_grid_scroller(item_count)
@@ -169,6 +184,9 @@ function M:refresh_item(trans, index)
   end
   local item_data = self:get_item_data_at(index)
   item_module:set_item_cls_no_server_data(cls, item_data.config_id, item_data.num, self:get_load_proxy())
+  if not_null(cls.ui_state_group_lustrous) then
+    cls.ui_state_group_lustrous:SetState(item_module:is_lustrous(item_data) and 1 or 0)
+  end
   if not is_null(cls.ui_state_group_tag) then
     if item_data.is_protected then
       cls.ui_state_group_tag:SetState(1)

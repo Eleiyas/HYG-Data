@@ -1,6 +1,5 @@
 local base = require("UI/Gacha/GachaDrawShowPage")
 local M = G.Class("GachaDrawShowT0Page", base)
-local coin_item_view_cls = common_ui_module.common_coin_item_view_cls
 local item_in_interval = 0.06
 
 function M:init()
@@ -10,6 +9,19 @@ function M:init()
   self._show_items = nil
   self._show_tween = nil
   self._is_enabled = false
+end
+
+function M:on_create()
+  base.on_create(self)
+  if not_null(self._btn_draw) then
+    self:bind_callback(self._btn_draw, pack(self, M._on_click_draw))
+  end
+end
+
+function M:register_events()
+  base.register_events(self)
+  self:add_evt_listener(EventID.CoinExchangeResult, pack(self, M.on_coin_exchange_result))
+  self:add_lua_listener(lua_event_module.event_type.on_coin_exchange_not_enough_confirm, pack(self, M.on_coin_exchange_not_enough_confirm))
 end
 
 function M:on_enable()
@@ -28,6 +40,37 @@ function M:on_destroy()
   self:_stop_item_show()
   self._show_items = nil
   base.on_destroy(self)
+end
+
+function M:_refresh_extend()
+  base._refresh_extend(self)
+  self:_refresh_draw_ticket_price()
+end
+
+function M:_refresh_draw_ticket_price()
+  if self._activity_cfg == nil then
+    return
+  end
+  gacha_module:refresh_draw_ticket_price(self._activity_cfg, self._is_ten and GachaConst.draw_count.ten or GachaConst.draw_count.once, self._txt_draw_num, self._icon_draw_coin, self:get_load_proxy())
+  UIUtil.set_text_by_id(self._txt_draw, self._is_ten and "GachaDetails_txt_draw_ten" or "GachaDetails_txt_draw_once")
+end
+
+function M:_on_click_draw()
+  if self._activity_cfg == nil then
+    return
+  end
+  gacha_module:do_draw(self._activity_cfg, self._is_ten, true)
+end
+
+function M:on_coin_exchange_result(rsp)
+  if rsp == nil then
+    return
+  end
+  self:_refresh_extend()
+end
+
+function M:on_coin_exchange_not_enough_confirm()
+  self:_close_handler()
 end
 
 function M:refresh_item_active(cls)
@@ -99,7 +142,6 @@ function M:_on_items_in_finished()
   local items = self._show_items
   self._show_items = nil
   self:_stop_item_show()
-  self:_check_all_collect()
   if items == nil then
     return
   end
@@ -107,28 +149,6 @@ function M:_on_items_in_finished()
     if not_null(item.game_obj) then
       item:play_repeat_anim()
     end
-  end
-end
-
-function M:refresh_coin(gacha_id)
-  local activity_cfg = gacha_module:get_activity_cfg(gacha_id)
-  if activity_cfg == nil then
-    return
-  end
-  local exchange_coin_id = activity_cfg.exchangeshopcoinid or 0
-  if is_null(self._obj_coin_item) then
-    return
-  end
-  if self._coin_item == nil then
-    self._coin_item = self:add_panel(coin_item_view_cls, self._obj_coin_item, {
-      coin_id = exchange_coin_id,
-      auto_update = true,
-      show_detail = true
-    })
-    self._coin_item_coin_id = exchange_coin_id
-  elseif self._coin_item_coin_id ~= exchange_coin_id then
-    self._coin_item:set_coin_id(exchange_coin_id)
-    self._coin_item_coin_id = exchange_coin_id
   end
 end
 

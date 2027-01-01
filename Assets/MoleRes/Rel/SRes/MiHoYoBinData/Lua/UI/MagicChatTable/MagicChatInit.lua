@@ -57,7 +57,8 @@ magic_chat_module.UI_STATE = {
     NO_ACTIVITY = 0,
     TO_SELF_NOT_JOINED = 1,
     TO_SELF_JOINED = 2,
-    TO_OTHERS = 3
+    TO_OTHERS = 3,
+    TO_OTHERS_LIMIT_REACHED = 4
   }
 }
 magic_chat_module.UI_STATE.REPUTATION_BY_LEVEL = {

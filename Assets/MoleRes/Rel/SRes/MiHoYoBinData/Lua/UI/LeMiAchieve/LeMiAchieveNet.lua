@@ -18,6 +18,9 @@ function le_mi_achievement_module:un_register_cmd_handler()
 end
 
 function le_mi_achievement_module:finish_achieve_req(achieve_id)
+  if self:try_block_achievement_with_tip() then
+    return false
+  end
   if achieve_id <= 0 then
     return false
   end

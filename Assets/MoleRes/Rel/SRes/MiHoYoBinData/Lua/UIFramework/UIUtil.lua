@@ -628,6 +628,75 @@ local function show_tips_by_text_id(txt_id, ...)
   end
 end
 
+local default_name_rule_tips = {
+  empty = "Name_Is_Null",
+  illegal = "Name_Illegal_Character",
+  too_long = "Name_Is_Too_Long",
+  pure_digit = "Common_Character_Limit"
+}
+local pure_digit_max_count = 6
+
+local function get_name_rule_fail_key(name, max_count)
+  local trimmed = string.match(name or "", "^%s*(.-)%s*$")
+  local count = CsUIUtil.GetStringCount(trimmed)
+  if count == 0 then
+    return "empty"
+  end
+  if CsUIUtil.IsTextValid(trimmed) ~= 0 then
+    return "illegal"
+  end
+  if max_count < count then
+    return "too_long"
+  end
+  if CsUIUtil.IsPureDigitsOverLimit(trimmed, pure_digit_max_count) then
+    return "pure_digit"
+  end
+  return nil
+end
+
+local function check_name_rule(name, max_count, tips)
+  local fail_key = get_name_rule_fail_key(name, max_count)
+  if fail_key == nil then
+    return true
+  end
+  local tip_id = tips and tips[fail_key] or default_name_rule_tips[fail_key]
+  show_tips_by_text_id(tip_id)
+  return false
+end
+
+local function limit_pure_digit_input(input_field, max_digits)
+  local is_editing = input_field.isFocused or input_field.NativeEditActive
+  if not is_editing then
+    return
+  end
+  if input_field.IsBatchAppending then
+    return
+  end
+  local text = input_field.text
+  local truncated = CsUIUtil.TruncatePureDigits(text, max_digits or pure_digit_max_count)
+  if truncated == text then
+    return
+  end
+  input_field.text = truncated
+  input_field:NotifyLimitReached()
+end
+
+local function bind_pure_digit_limit(input_field, max_digits)
+  local function listener()
+    limit_pure_digit_input(input_field, max_digits)
+  end
+  
+  input_field.onValueChanged:AddListener(listener)
+  return listener
+end
+
+local function unbind_pure_digit_limit(input_field, listener)
+  if is_null(input_field) or listener == nil then
+    return
+  end
+  input_field.onValueChanged:RemoveListener(listener)
+end
+
 local function layout_text_filter(text)
   if not text then
     return text
@@ -703,6 +772,12 @@ end
 local function do_anim_txt_number_roll(txt, from_number, to_number, timer, digit_delay, call_back, ease)
   if is_null(txt) == false then
     txt:RollToValue(from_number, to_number, timer or 1, digit_delay or 0.1, call_back, ease or Ease.Linear)
+  end
+end
+
+local function stop_anim_txt_number_roll(txt)
+  if is_null(txt) == false then
+    txt:StopRoll()
   end
 end
 
@@ -852,6 +927,12 @@ local function get_confirm_popup()
     end
   end
   
+  function popup:set_only_cancel(only_cancel)
+    if self.data then
+      self.data.only_cancel = only_cancel
+    end
+  end
+  
   function popup:set_force_confirm(force)
     if self.data then
       self.data.force_confirm = force
@@ -985,11 +1066,16 @@ UIUtil.load_prefab_set_parent = load_prefab_set_parent
 UIUtil.destroy_go = destroy_go
 UIUtil.show_tips = show_tips
 UIUtil.show_tips_by_text_id = show_tips_by_text_id
+UIUtil.check_name_rule = check_name_rule
+UIUtil.limit_pure_digit_input = limit_pure_digit_input
+UIUtil.bind_pure_digit_limit = bind_pure_digit_limit
+UIUtil.unbind_pure_digit_limit = unbind_pure_digit_limit
 UIUtil.get_scroll_view_move_value = get_scroll_view_move_value
 UIUtil.get_scroll_view_move_value_x = get_scroll_view_move_value_x
 UIUtil.do_anim_txt_number_add = do_anim_txt_number_add
 UIUtil.do_anim_txt_number_ex = do_anim_txt_number_ex
 UIUtil.do_anim_txt_number_roll = do_anim_txt_number_roll
+UIUtil.stop_anim_txt_number_roll = stop_anim_txt_number_roll
 UIUtil.dt_to_anim = dt_to_anim
 UIUtil.mouse_position_to_ui = mouse_position_to_ui
 UIUtil.get_mono_binder_field = get_mono_binder_field
@@ -1129,8 +1215,13 @@ local function utc_iso_to_server_time_str(iso)
   return string.format("%04d-%02d-%02d %02d:%02d:%02d", dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, dt.Second)
 end
 
+local function is_us_country()
+  return AccountData.instance.country == "US"
+end
+
 UIUtil.get_coin_exchange_ratio = get_coin_exchange_ratio
 UIUtil.get_exchange_cost_for_lack = get_exchange_cost_for_lack
 UIUtil.utc_iso_to_server_time_str = utc_iso_to_server_time_str
+UIUtil.is_us_country = is_us_country
 UIUtil.StringBuffer = StringBuffer
 return UIUtil

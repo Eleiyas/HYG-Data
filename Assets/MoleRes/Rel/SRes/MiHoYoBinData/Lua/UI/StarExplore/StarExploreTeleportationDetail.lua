@@ -1,6 +1,7 @@
 local M = G.Class("StarExploreTeleportationDetail", G.UIPanel)
 local base = G.UIPanel
 local teleportation_npc_icon_cls = "UI/StarExplore/StarExploreTeleportationNpcIcon"
+local ANIM_RIGHT_IN = "anim_starexploreteleportationpage_right_in"
 local teleport_transition_in_seconds = 1
 local teleport_rsp_timeout_seconds = 10
 local teleport_rsp_registered = false
@@ -83,6 +84,9 @@ end
 function M:on_enable()
   base.on_enable(self)
   self:refresh_data()
+  if not is_null(self._anim_right) then
+    self._anim_right:Play(ANIM_RIGHT_IN, nil)
+  end
 end
 
 function M:on_create()
@@ -98,6 +102,7 @@ function M:set_data(data)
   self._data = data
   self._is_outside = data ~= nil and data.isOutsideStarSea == true
   self._is_season_layer = data ~= nil and data.isSeasonLayer == true
+  self._is_past_season_layer = data ~= nil and data.isPastSeasonLayer == true
   local galaxy_id = data and data.galaxyid or CsStarSeaManagerV2Util.GetGalaxyId()
   local layer = data and data.layer or CsStarSeaManagerV2Util.GetLayerId()
   local display_npc = {}
@@ -115,6 +120,10 @@ function M:set_data(data)
   end
   UIUtil.set_text(self._txt_station_name, place_name)
   if 0 < layer_cfg_id then
+    local season_npc_id_set
+    if self._is_outside and theme_season_module:is_season_ended() then
+      season_npc_id_set = theme_season_module:get_season_npc_id_set()
+    end
     local npc_pool_cfg_table = ExcelDataUtil.get_table(typeof(BStellarSeaNpcPoolCfg)) or {}
     for _, cfg in pairs(npc_pool_cfg_table) do
       local contains_layer = false
@@ -131,7 +140,8 @@ function M:set_data(data)
       end
       if contains_layer then
         local npc_id = cfg.npcid
-        if npc_id and 0 < npc_id then
+        local is_expired_season_npc = season_npc_id_set ~= nil and season_npc_id_set[npc_id] == true
+        if npc_id and 0 < npc_id and not is_expired_season_npc then
           table.insert(display_npc, npc_id)
         end
       end
@@ -139,11 +149,11 @@ function M:set_data(data)
   end
   local current = CsStarSeaManagerV2Util.GetLayerCurVisitNum(layer_cfg_id) or 0
   local goal = CsStarSeaManagerV2Util.GetLayerGoalVisitNum(layer_cfg_id) or 0
-  UIUtil.set_text(self._txt_progress_num, tostring(current) .. "/" .. tostring(goal))
+  UIUtil.set_text(self._txt_progress_num, TextMapFormatUtil.FormatInteger(current) .. "/" .. TextMapFormatUtil.FormatInteger(goal))
   UIUtil.set_text_by_id(self._txt_chance_encounter, "StarrySeaMapTeleportationPage_txt_chanceEncounter_1")
   UIUtil.set_text_by_id(self._txt_regional_explorationnum, "StarrySeaMapTeleportationPage_txt_explore_2")
   self._target_layer_id = layer_cfg_id
-  self:_refresh_npc_items(display_npc)
+  self:_refresh_npc_items(not self._is_past_season_layer and display_npc or nil)
   self:refresh_data()
   if not self._tp_btn_registered then
     self._tp_btn_registered = true
@@ -170,7 +180,7 @@ function M:_refresh_npc_items(display_npc)
         item = self:add_panel(teleportation_npc_icon_cls, go)
         self._npc_icon_items[display_idx] = item
       end
-      local is_encountered = self._is_outside or self._is_season_layer or _is_npc_unlocked(npc_id)
+      local is_encountered = self._is_outside or _is_npc_unlocked(npc_id)
       item.trans:SetParent(parent, false)
       item.trans:SetAsLastSibling()
       item:set_active(true)

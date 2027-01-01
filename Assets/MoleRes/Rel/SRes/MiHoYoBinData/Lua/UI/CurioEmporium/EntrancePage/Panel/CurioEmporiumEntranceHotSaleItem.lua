@@ -85,9 +85,9 @@ function M:_refresh_icon(item_id, load_proxy)
   if is_null(self._img_icon) then
     return
   end
-  item_module:set_item_icon(self._img_icon, item_id, nil, nil, load_proxy)
+  item_module:set_item_big_icon_or_icon(self._img_icon, item_id, load_proxy)
   if not is_null(self._img_suits) and curio_emporium_module:is_suit_auto_claim_gift(item_id) then
-    item_module:set_item_icon(self._img_suits, item_id, nil, nil, load_proxy)
+    item_module:set_item_big_icon_or_icon(self._img_suits, item_id, load_proxy)
   end
 end
 
@@ -95,7 +95,7 @@ function M:_refresh_label()
   if is_null(self._txt_label) then
     return
   end
-  UIUtil.set_text(self._txt_label, item_module:get_item_name_by_id(self._cfg.id) or "")
+  UIUtil.set_text(self._txt_label, curio_emporium_module:get_gift_name(self._cfg.id, self._sdk_goods_data))
 end
 
 function M:_refresh_quality(item_id)
@@ -220,12 +220,7 @@ function M:_refresh_time()
     UIUtil.set_active(self._txt_time, false)
     return
   end
-  local endtime = cfg.endtime
-  if not endtime or endtime == "" then
-    UIUtil.set_active(self._txt_time, false)
-    return
-  end
-  local end_ts = curio_emporium_module:parse_endtime(endtime)
+  local end_ts = curio_emporium_module:get_gift_end_time(cfg)
   if end_ts <= 0 then
     UIUtil.set_active(self._txt_time, false)
     return

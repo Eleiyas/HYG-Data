@@ -9,8 +9,8 @@ end
 function M:on_create()
   base.on_create(self)
   local max_count = ExcelDataUtil.get_value(typeof(BMessageBoardCfg), 2)
-  self._last_valid_text = ""
-  self._is_checking_input = false
+  self._input_filed.maxCharacters = self.holder.msg_limit
+  UIUtil.set_active(self._txt_limit, false)
   self:bind_callback(self._btn_close, function()
     self:change_state(EUIState.Hide)
   end)
@@ -35,35 +35,15 @@ end
 function M:on_enable()
   base.on_enable(self)
   self:refresh()
-  self._cur_count = 0
-  UIUtil.set_text(self._txt_limit, TextMapFormatUtil.FormatInteger(self._cur_count) .. "/" .. TextMapFormatUtil.FormatInteger(self.holder.msg_limit))
-  self._last_valid_text = self._input_filed.text
 end
 
 function M:update(deltaTime)
   base.update(self, deltaTime)
   if self._input_filed.text ~= "" then
     UIUtil.set_active(self._trans_empty, false)
+    return
   end
-  if self._cur_count == 0 then
-    UIUtil.set_active(self._trans_empty, not self._input_filed.isFocused)
-  end
-  local current_char_count = self:_get_utf8_char_count(self._input_filed.text)
-  if current_char_count ~= self._cur_count then
-    if current_char_count > self.holder.msg_limit and not self._is_checking_input then
-      self._is_checking_input = true
-      self._input_filed.text = self._last_valid_text
-      self._input_filed.caretPosition = string.len(self._last_valid_text)
-      self._is_checking_input = false
-      Logger.LogWarning("输入字符数超过限制: " .. self.holder.msg_limit)
-    else
-      self._cur_count = current_char_count
-      UIUtil.set_text(self._txt_limit, TextMapFormatUtil.FormatInteger(self._cur_count) .. "/" .. TextMapFormatUtil.FormatInteger(self.holder.msg_limit))
-      if current_char_count <= self.holder.msg_limit then
-        self._last_valid_text = self._input_filed.text
-      end
-    end
-  end
+  UIUtil.set_active(self._trans_empty, not self._input_filed.isFocused)
 end
 
 function M:_is_input_only_whitespace()
@@ -75,33 +55,9 @@ function M:_is_input_only_whitespace()
   return trimmed == ""
 end
 
-function M:_get_utf8_char_count(str)
-  if not str or str == "" then
-    return 0
-  end
-  local count = 0
-  local i = 1
-  local len = string.len(str)
-  while i <= len do
-    local byte = string.byte(str, i)
-    if byte < 128 then
-      i = i + 1
-    elseif byte < 224 then
-      i = i + 2
-    elseif byte < 240 then
-      i = i + 3
-    else
-      i = i + 4
-    end
-    count = count + 1
-  end
-  return count
-end
-
 function M:refresh()
   UIUtil.set_active(self._trans_empty, true)
   self._input_filed.text = ""
-  self._last_valid_text = ""
   UIUtil.set_text(self._txt_name, player_module.get_player_name())
   local head_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), player_module:get_player_data().playerServerData.AvatarID)
   UIUtil.set_image(self._img_head, head_cfg.respath, self:get_load_proxy())

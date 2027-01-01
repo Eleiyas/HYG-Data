@@ -60,7 +60,8 @@ back_bag_module.bag_show_type = {
   hair_dye_flower = 31,
   npc_birthday_decor = 32,
   npc_birthday_gift = 33,
-  secret_santa = 34
+  secret_santa = 34,
+  npc_diy_card_exchange = 35
 }
 back_bag_module.bag_main_type = {
   empty = -1,

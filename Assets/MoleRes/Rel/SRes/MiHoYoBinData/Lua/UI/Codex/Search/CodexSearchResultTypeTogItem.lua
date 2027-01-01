@@ -41,7 +41,7 @@ function M:refresh(data)
   if not_null(self._red_dot) then
     self._red_dot:ShowRedPoint(RedPointType.None)
   end
-  self:_unselected_state()
+  self:un_select()
   self:set_active(true)
 end
 

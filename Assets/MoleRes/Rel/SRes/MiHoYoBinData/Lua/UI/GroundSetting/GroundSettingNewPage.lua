@@ -141,13 +141,14 @@ function M:bind_input_action()
   self:bind_input_and_fun(ActionType.Act.E, pack(self, M._on_key_switch_tab))
   self:bind_input_and_fun(ActionType.Act.C, pack(self, M._on_key_modify))
   self:bind_input_and_fun(ActionType.Act.ToolWheel, pack(self, M._on_tool_wheel_click), ActionType.EType.ButtonPressed)
+  self:bind_input_and_fun(ActionType.Act.Esc, pack(self, M._on_btn_close), ActionType.EType.ButtonPressed)
 end
 
 function M:handle_input_action(action)
   if not self:is_showing() then
     return
   end
-  self:_inter_handle_input_action(action)
+  base.handle_input_action(self, action)
 end
 
 function M:is_showing()

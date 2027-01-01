@@ -58,7 +58,7 @@ function M:_refresh()
     local cache_data = extra_data.cache_data
     local timestamp = CsMiTaiModuleUtil.GetScoreLevelUnlockedTime(cache_data.level)
     if timestamp and 0 < timestamp then
-      local dateString = os.date("%Y-%m-%d", timestamp)
+      local dateString = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime())
       UIUtil.set_text(self._txt_date, dateString)
     else
       UIUtil.set_text(self._txt_date, "")

@@ -3,21 +3,14 @@ local base = G.UIPanel
 
 function M:init()
   base.init(self)
-  self._node_items = nil
   self._group_data = nil
-  self._node_item_height = 0
-  self._height = 0
-  self._node_list_height = 0
-  self._open_size_delta = nil
-  self._close_size_delta = nil
+  self._scroller = nil
+  self._node_index = -1
 end
 
 function M:on_create()
   base.on_create(self)
   self:_add_ui_listener()
-  self._height = self.rect_trans.rect.height
-  self._node_item_height = self._trans_memo_node_item.rect.height
-  self._close_size_delta = Vector2(self.rect_trans.rect.width, self._height)
 end
 
 function M:on_enable()
@@ -38,26 +31,28 @@ function M:_on_btn_select_click()
   end
   self._group_data.is_open = not self._group_data.is_open
   self:_refresh_arrow_state()
-  self:_refresh_node_list_height(true)
+  if is_null(self._scroller) or self._node_index < 0 then
+    return
+  end
   if self._group_data.is_open then
-    lua_event_module:send_event(lua_event_module.event_type.memo_page_group_item_parent_rebuild, self._node_list_height)
+    self._scroller:ExpandNode(self._node_index)
   else
-    lua_event_module:send_event(lua_event_module.event_type.memo_page_group_item_parent_rebuild, -self._node_list_height)
+    self._scroller:CollapseNode(self._node_index)
   end
 end
 
-function M:refresh(data)
+function M:refresh(data, scroller, node_index)
   local is_hide = is_null(data)
   self:set_active(not is_hide)
   if is_hide then
     return
   end
   self._group_data = data
+  self._scroller = scroller
+  self._node_index = node_index or -1
   UIUtil.set_image(self._img_icon, data.icon, self:get_load_proxy())
   UIUtil.set_text(self._txt_title, data.group_title)
   self:_refresh_arrow_state()
-  self:_refresh_node_items()
-  self:_refresh_node_list_height(false)
 end
 
 function M:refresh_select_ui(group_id)
@@ -79,14 +74,6 @@ function M:get_pos()
   return self.trans:GetPosition()
 end
 
-function M:get_height()
-  if self._group_data.is_open then
-    return self._height + self._node_list_height
-  else
-    return self._height
-  end
-end
-
 function M:_refresh_arrow_state()
   local arrow_state = 0
   if self._group_data.group_type == memo_module.grouping_type.npc_favor then
@@ -95,42 +82,6 @@ function M:_refresh_arrow_state()
     arrow_state = 1
   end
   self._ui_state_group_arrow:SetState(arrow_state)
-end
-
-function M:_refresh_node_items()
-  if self._group_data == nil then
-    return
-  end
-  if self._node_items == nil then
-    self._node_items = {}
-  end
-  local node_data_num = #self._group_data.nodes
-  local max_num = math.max(#self._node_items, node_data_num)
-  for i = 1, max_num do
-    local cls = self._node_items[i]
-    local node_data = self._group_data.nodes[i]
-    if cls == nil then
-      cls = self:_init_node_item()
-      self._node_items[i] = cls
-    end
-    cls:refresh(node_data, node_data_num - i)
-    cls:refresh_pos(node_data_num - i)
-  end
-  self._node_list_height = self._node_item_height * node_data_num
-  self._open_size_delta = Vector2(self.rect_trans.rect.width, self._height + self._node_list_height)
-end
-
-function M:_init_node_item()
-  local trans = self._trans_node_parent:AddChildFromPrefab(self._trans_memo_node_item)
-  return self:add_panel(memo_module.node_item_cls_name, trans)
-end
-
-function M:_refresh_node_list_height(is_play_anim)
-  if self._group_data.is_open then
-    self.rect_trans:SetSizeDeltaY(self._height + self._node_list_height)
-  else
-    self.rect_trans:SetSizeDeltaY(self._height)
-  end
 end
 
 return M

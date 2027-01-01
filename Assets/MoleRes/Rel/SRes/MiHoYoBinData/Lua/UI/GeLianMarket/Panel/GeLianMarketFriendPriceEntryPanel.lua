@@ -45,7 +45,7 @@ end
 
 function M:_refresh_crop_entries(entries)
   local count = math.min(#entries, MAX_CROP_COUNT)
-  UIUtil.set_active(self._txt_empty, count == 0)
+  self._state_group_price:SetState(count == 0 and 1 or 0)
   for i = #self._crop_items + 1, count do
     local trans = self._list_item_binder_crop:AddItem(0, true)
     if is_null(trans) then

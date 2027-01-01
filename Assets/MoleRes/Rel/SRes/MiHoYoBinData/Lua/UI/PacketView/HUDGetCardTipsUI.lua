@@ -20,6 +20,11 @@ function M:on_create()
   self:bind_callback(self._btn_learn_more, pack(self, M._on_btn_learn_more_click))
 end
 
+function M:bind_input_action()
+  base.bind_input_action(self)
+  self:bind_input_and_btn(ActionType.Act.L3, self._btn_learn_more)
+end
+
 function M:on_enable()
   base.on_enable(self)
   local extra_data = self:get_extra_data() or {}
@@ -66,6 +71,9 @@ function M:_need_show_learn_more()
 end
 
 function M:_on_btn_learn_more_click()
+  if not UIManagerInstance:is_main_page_in_idle() then
+    return
+  end
   if not item_module:can_operate_card_item(true) then
     return
   end

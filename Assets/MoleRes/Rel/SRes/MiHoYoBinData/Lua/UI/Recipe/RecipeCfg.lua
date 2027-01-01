@@ -15,20 +15,15 @@ function recipe_module:get_recipe_cfg_by_id(recipe_id)
   return self._all_recipe_cfg[recipe_id]
 end
 
-function recipe_module:get_group_state_by_id(recipe_id)
-  local group_id = recipe_module:get_recipe_cfg_by_id(recipe_id).DiyGroupCfg.groupid
-  local cur_num = #(recipe_module:get_all_has_recipe_group()[group_id] or {})
-  local max_num = #(recipe_module:get_recipe_cfg_ids_by_group_id(group_id) or {})
-  if cur_num == 1 and not red_point_module:is_recorded_with_id(red_point_module.red_point_type.diy_group_recipe, group_id * 10) then
-    red_point_module:record_with_id(red_point_module.red_point_type.diy_group_recipe, group_id)
-    red_point_module:record_with_id(red_point_module.red_point_type.diy_group_recipe, group_id * 10)
-    lua_event_module:send_event(lua_event_module.event_type.diy_group_recipe)
+function recipe_module:get_group_id_by_recipe_cfg(recipe_cfg)
+  if recipe_cfg == nil then
+    return 0
   end
-  if cur_num == max_num and not red_point_module:is_recorded_with_id(red_point_module.red_point_type.diy_group_recipe, group_id * 20) then
-    red_point_module:record_with_id(red_point_module.red_point_type.diy_group_recipe, group_id)
-    red_point_module:record_with_id(red_point_module.red_point_type.diy_group_recipe, group_id * 20)
-    lua_event_module:send_event(lua_event_module.event_type.diy_group_recipe)
+  local fur_cfg = ExcelDataUtil.get_value(typeof(BFurnitureCfg), recipe_cfg.itemid)
+  if is_null(fur_cfg) then
+    return 0
   end
+  return fur_cfg.packageid or 0
 end
 
 function recipe_module:get_recipe_cfg_by_item_id(item_id)
@@ -60,15 +55,21 @@ function recipe_module:_load_all_recipe_cfg()
   local all_group = {}
   for k, cfg in pairs(self._all_recipe_cfg) do
     self._item_recipe_id[cfg.itemid] = tonumber(k)
-    if all_group[cfg.groupid] == nil then
-      all_group[cfg.groupid] = {}
+    local group_id = recipe_module:get_group_id_by_recipe_cfg(cfg)
+    if 0 < group_id then
+      if all_group[group_id] == nil then
+        all_group[group_id] = {}
+      end
+      table.insert(all_group[group_id], cfg)
     end
-    table.insert(all_group[cfg.groupid], cfg)
   end
   for i, v in pairs(all_group) do
     self._all_recipe_group_id[i] = {}
     table.sort(v, function(a, b)
-      return a.groupindex < b.groupindex
+      if a.groupindex ~= b.groupindex then
+        return a.groupindex < b.groupindex
+      end
+      return a.id < b.id
     end)
     for _, vv in ipairs(v) do
       table.insert(self._all_recipe_group_id[i], vv.id)
@@ -125,13 +126,28 @@ function recipe_module:get_group_cfg_by_id(id)
   return self._all_group_cfg[id]
 end
 
+function recipe_module:get_group_cfg_by_recipe_cfg(recipe_cfg)
+  return recipe_module:get_group_cfg_by_id(recipe_module:get_group_id_by_recipe_cfg(recipe_cfg))
+end
+
+function recipe_module:get_group_item_cfg_by_id(group_id)
+  if group_id == nil or group_id <= 0 then
+    return nil
+  end
+  local cfg = ExcelDataUtil.get_value(typeof(BItemCfg), group_id)
+  if is_null(cfg) then
+    return nil
+  end
+  return cfg
+end
+
 function recipe_module:get_all_group_ids()
-  if self._all_group_cfg == nil then
-    recipe_module:_load_group_cfg()
+  if self._all_recipe_group_id == nil then
+    recipe_module:_load_all_recipe_cfg()
   end
   if self._sort_group_id == nil then
     self._sort_group_id = {}
-    for k, _ in pairs(self._all_group_cfg) do
+    for k, _ in pairs(self._all_recipe_group_id) do
       table.insert(self._sort_group_id, k)
     end
     table.sort(self._sort_group_id, function(a, b)
@@ -139,6 +155,48 @@ function recipe_module:get_all_group_ids()
     end)
   end
   return self._sort_group_id
+end
+
+function recipe_module:get_card_source_ids_by_group_id(group_id)
+  if group_id == nil or group_id <= 0 then
+    return {}
+  end
+  self._group_card_source_ids = self._group_card_source_ids or {}
+  if self._group_card_source_ids[group_id] ~= nil then
+    return self._group_card_source_ids[group_id]
+  end
+  local source_ids = {}
+  local shown_desc = {}
+  for _, recipe_id in ipairs(recipe_module:get_recipe_cfg_ids_by_group_id(group_id)) do
+    local card_cfg = ExcelDataUtil.get_value(typeof(BItemCfg), recipe_id)
+    if not is_null(card_cfg) then
+      for _, source_id in ipairs(flatbuffer_vector_to_table(card_cfg, "sourceid") or {}) do
+        local source_cfg = ExcelDataUtil.get_value(typeof(BSourceCfg), source_id)
+        if not is_null(source_cfg) and string.is_valid(source_cfg.sourcedescription) and not shown_desc[source_cfg.sourcedescription] then
+          shown_desc[source_cfg.sourcedescription] = true
+          table.insert(source_ids, source_id)
+        end
+      end
+    end
+  end
+  self._group_card_source_ids[group_id] = source_ids
+  return source_ids
+end
+
+function recipe_module:get_all_diy_group_ids()
+  if self._all_group_cfg == nil then
+    recipe_module:_load_group_cfg()
+  end
+  if self._sort_diy_group_id == nil then
+    self._sort_diy_group_id = {}
+    for k, _ in pairs(self._all_group_cfg) do
+      table.insert(self._sort_diy_group_id, tonumber(k))
+    end
+    table.sort(self._sort_diy_group_id, function(a, b)
+      return a < b
+    end)
+  end
+  return self._sort_diy_group_id
 end
 
 function recipe_module:_load_group_cfg()

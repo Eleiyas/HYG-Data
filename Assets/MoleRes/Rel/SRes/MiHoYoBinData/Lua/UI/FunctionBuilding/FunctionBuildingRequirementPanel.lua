@@ -62,8 +62,8 @@ function M:_refresh_building_requirements()
 end
 
 function M:_refresh_progress()
-  local percentage = math.floor(100 * CsConstructionSiteManagerUtil.ActiveConstructionSiteData:GetTotalProgress())
-  local progress_text = string.format("%d<size=16>%%</size>", percentage)
+  local percent_text = TextMapFormatUtil.FormatPercentFloor(CsConstructionSiteManagerUtil.ActiveConstructionSiteData:GetTotalProgress(), 0)
+  local progress_text = string.gsub(percent_text, "%%", "<size=16>%%</size>")
   UIUtil.set_text(self._txt_progressnum, progress_text)
 end
 

@@ -34,7 +34,7 @@ function M:_refresh_filter_state()
     return
   end
   local tab_info = self:get_cur_tab_info()
-  local show_filter = self:init_sort_info() and tab_info and not tab_info.isHideFilterUI
+  local show_filter = self:init_filter_info() and tab_info and not tab_info.isHideFilterUI
   self._ui_state_group_filter:SetState(show_filter and 1 or 0)
 end
 

@@ -1,7 +1,18 @@
 family_comment_module = family_comment_module or {}
+local VISIBILITY_TEXT_IDS = {
+  [MessageBoardLighthouseVisibility.Public] = "Liuyanban_Public",
+  [MessageBoardLighthouseVisibility.Private] = "Liuyanban_Private"
+}
+local VISIBILITY_CONFIRM_TEXT_IDS = {
+  [MessageBoardLighthouseVisibility.Public] = "Liuyanban_To_Public_Tips",
+  [MessageBoardLighthouseVisibility.Private] = "Liuyanban_To_Private_Tips"
+}
+local PENDING_VISIBILITY_TEXT_IDS = {
+  [MessageBoardLighthouseVisibility.Public] = "Liuyanban_To_Public",
+  [MessageBoardLighthouseVisibility.Private] = "Liuyanban_To_Private"
+}
 
 function family_comment_module:_init_data()
-  self._mock_permission = 0
   self._next_like_request_time = 0
   self._locally_read_comment_guids = {}
   self._translation_cache = {}
@@ -57,8 +68,34 @@ function family_comment_module:get_comment_tags(comment)
   return tags
 end
 
-function family_comment_module:get_permission()
-  return self._mock_permission or 0
+function family_comment_module:get_lighthouse_visibility()
+  local visibility = CsPlayerVisitModuleUtil.PendingLighthouseVisibility
+  if visibility == MessageBoardLighthouseVisibility.None then
+    visibility = CsPlayerVisitModuleUtil.LighthouseVisibility
+  end
+  return visibility
+end
+
+function family_comment_module:get_lighthouse_visibility_text_id(visibility)
+  visibility = visibility or self:get_lighthouse_visibility()
+  return VISIBILITY_TEXT_IDS[visibility]
+end
+
+function family_comment_module:get_lighthouse_visibility_status_text_id()
+  local visibility = CsPlayerVisitModuleUtil.LighthouseVisibility
+  local pending_visibility = CsPlayerVisitModuleUtil.PendingLighthouseVisibility
+  if pending_visibility ~= MessageBoardLighthouseVisibility.None and pending_visibility ~= visibility then
+    return PENDING_VISIBILITY_TEXT_IDS[pending_visibility]
+  end
+  return VISIBILITY_TEXT_IDS[visibility]
+end
+
+function family_comment_module:get_lighthouse_visibility_confirm_text_id(visibility)
+  return VISIBILITY_CONFIRM_TEXT_IDS[visibility]
+end
+
+function family_comment_module:is_lighthouse_visibility_switch(visibility)
+  return visibility ~= CsPlayerVisitModuleUtil.LighthouseVisibility
 end
 
 return family_comment_module

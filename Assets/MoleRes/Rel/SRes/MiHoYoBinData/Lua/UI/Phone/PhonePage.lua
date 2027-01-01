@@ -31,6 +31,12 @@ function M:_init_feedback_entry()
   end
 end
 
+function M:on_open()
+  base.on_open(self)
+  self._resume_from_cover = false
+  self._hold_scroll_until_layout = false
+end
+
 function M:on_create()
   base.on_create(self)
   self:_add_btn_listener()
@@ -45,16 +51,21 @@ end
 
 function M:on_enable()
   base.on_enable(self)
-  if not self._show_by_stack then
+  local resume = self._resume_from_cover == true
+  self._resume_from_cover = false
+  self._hold_scroll_until_layout = resume
+  if resume then
+  else
     self:enter_phone_page_state()
   end
   self._open_photograph = false
+  curio_emporium_module:request_first_recharge_state_if_needed()
+  little_corner_module:request_post_red_dot()
   self:_refresh_view()
   if not is_null(self.binder) then
     self.binder:SetEnterAnimSpeed(1)
   end
   EventCenter.Broadcast(EventID.LuaSetOverheadHintShowState, false)
-  UIUtil.set_active(self._btn_quitgame, true)
   self._is_close = false
   self._is_self_close = false
 end
@@ -66,6 +77,7 @@ function M:set_active(active, ignore_anim)
     else
       ignore_anim = true
     end
+  elseif self._resume_from_cover then
   end
   base.set_active(self, active, ignore_anim)
   if active == false and self.config.input_lock_type ~= input_lock_type.none then
@@ -77,6 +89,8 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+  self:_save_scroll_position()
+  self._resume_from_cover = true
   self:set_extra_data(nil)
   if self._page_panel then
     self._page_panel:set_extra_data(nil)
@@ -89,6 +103,8 @@ end
 
 function M:clear_on_relogin()
   self:_exit_phone_page_state()
+  self._resume_from_cover = false
+  self._hold_scroll_until_layout = false
 end
 
 function M:enter_phone_page_state()
@@ -133,6 +149,10 @@ end
 function M:_on_exit_phone_state_call_back()
 end
 
+function M:stop_ability()
+  EntityUtil.stop_phone_ability()
+end
+
 function M:update(deltaTime)
   self:_check_phone_page_state()
   self:_update_scroll_anim(deltaTime)
@@ -147,16 +167,18 @@ function M:register_events()
   base.register_events(self)
   self:add_lua_listener(lua_event_module.event_type.phone_func_open, pack(self, M.on_phone_func_open))
   self:add_lua_listener(lua_event_module.event_type.on_mails_update, pack(self, M._refresh_mail_red_point))
+  self:add_lua_listener(lua_event_module.event_type.letter_update, pack(self, M._refresh_mail_red_point))
   self:add_lua_listener(lua_event_module.event_type.close_phone_page, pack(self, M._on_btn_close_click))
   self:add_evt_listener(EventID.OnWeatherChange, pack(self, M._refresh_weather_info))
   self:add_evt_listener(EventID.RefreshAnnoRedPoint, pack(self, M._refresh_anno_notice_red_point))
   self:add_evt_listener(EventID.RefreshSDKInfoRedPoint, pack(self, M._refresh_feedback_red_point))
   self:add_evt_listener(EventID.LuaOpenStateNotify, pack(self, M._refresh_avatar_info_red_point))
+  self:add_evt_listener(EventID.OnEmergencySwitchStateChanged, pack(self, M._refresh_emergency_switch_entries))
 end
 
 function M:bind_input_action()
   base.bind_input_action(self)
-  self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
+  self:bind_input_and_btn(ActionType.Act.Back, self._back_ground_btn)
 end
 
 function M:_add_btn_listener()
@@ -166,13 +188,15 @@ function M:_add_btn_listener()
   self:bind_callback(self._back_ground_btn, function()
     self:_on_btn_close_click()
   end)
+  self:bind_callback(self._btn_quit, function()
+    self:_on_quit_game()
+  end)
   self:bind_callback(self._copy_guid_btn, pack(self, M._on_copy_guid))
   self:bind_callback(self._info_btn, pack(self, M._on_info_btn))
   self:bind_callback(self._notice_btn, pack(self, M._on_notice_btn))
   self:bind_callback(self._btn_feedback, pack(self, M._on_feedback_btn))
   self:bind_callback(self._btn_avatar_info, pack(self, M._on_avatar_info_click))
   self:bind_callback(self._btn_copyuid, pack(self, M._on_copy_guid))
-  self:bind_callback(self._btn_quitgame, pack(self, M._on_quit_game))
   self:bind_callback(self._menu_close_btn, pack(self, M._on_btn_close_click))
   self:bind_callback(self._btn_hint_red_point_up, function()
     self:_on_hint_red_point_click(true)
@@ -210,6 +234,9 @@ function M:_on_btn_close_click(is_self_close)
 end
 
 function M:_on_avatar_info_click()
+  if not Lua3CUtil.can_enter_function_entrance(FunctionEntranceType.AvatarInfo, false) then
+    return
+  end
   if self:_in_menu_show() then
     self:_hide_menu()
   end
@@ -228,18 +255,31 @@ end
 function M:_refresh_view()
   self:_refresh_base_info()
   self:_refresh_weather_info()
-  self:_refresh_open_functions()
   self:_refresh_mail_red_point()
   self:_refresh_anno_notice_red_point()
   self:_refresh_feedback_red_point()
   self:_refresh_avatar_info_red_point()
+  self:_refresh_emergency_switch_entries()
   self._mask_viewport.enabled = true
+end
+
+function M:_refresh_emergency_switch_entries(_)
+  if not is_null(self._mail_btn) then
+    UIUtil.set_active(self._mail_btn, not mails_module:is_mail_entry_hidden())
+  end
+  if not is_null(self._notice_btn) then
+    UIUtil.set_active(self._notice_btn, not CsMiHoYoSDKManagerUtil.IsAnnouncementEntryHidden())
+  end
+  if not is_null(self._btn_feedback) then
+    UIUtil.set_active(self._btn_feedback, not FeedbackUrlUtil.is_hide_mode())
+  end
+  self:_refresh_open_functions()
 end
 
 function M:_refresh_base_info()
   local now_time = os.date("%H:%M", TimeUtil.ServerUtcTimeSeconds)
   local am_pm = os.date("%p", TimeUtil.ServerUtcTimeSeconds)
-  local now_date = os.date("%m/%d", TimeUtil.ServerUtcTimeSeconds)
+  local now_date = TextMapFormatUtil.FormatDateMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(TimeUtil.ServerUtcTimeSeconds):ToLocalTime())
   local player_name = player_module:get_player_name()
   local signature = player_module:get_player_data().Signature
   local uid = tostring(player_module:get_player_uid())
@@ -271,6 +311,15 @@ end
 function M:_is_app_blocked_by_emergency_switch(open_state_type)
   if open_state_type == OpenStateType.OpenStateCurioShop then
     return curio_emporium_module:is_store_blocked()
+  end
+  if open_state_type == OpenStateType.OpenStateActivityCenter then
+    return activity_center_module:is_activity_center_entry_hidden()
+  end
+  if open_state_type == OpenStateType.OpenStateThemeSeason then
+    return theme_season_module:is_theme_season_entry_hidden()
+  end
+  if open_state_type == OpenStateType.OpenStateCurioGacha then
+    return gacha_module:is_gacha_entry_hidden()
   end
   return false
 end
@@ -318,7 +367,55 @@ function M:_refresh_app_list()
   self._page_panel:set_extra_data(self:get_extra_data())
   self._page_panel:set_data(self._func_on_cfg_tbl, 0)
   self._page_panel:check_download_animation()
-  CsCoroutineManagerUtil.InvokeNextFrame(pack(self, M._reset_scroll_position))
+  if self._hold_scroll_until_layout then
+    CsCoroutineManagerUtil.InvokeNextFrame(pack(self, M._restore_scroll_position))
+  else
+    CsCoroutineManagerUtil.InvokeNextFrame(pack(self, M._reset_scroll_position))
+  end
+end
+
+function M:_save_scroll_position()
+  self._saved_scroll_y = nil
+  if is_null(self._scroll_app) or is_null(self._scroll_app.content) then
+    return
+  end
+  self._saved_scroll_y = self._scroll_app.content.anchoredPosition.y
+end
+
+function M:_restore_scroll_position()
+  self._hold_scroll_until_layout = false
+  if is_null(self._scroll_app) or is_null(self._scroll_app.content) or self._saved_scroll_y == nil then
+    return
+  end
+  self._scroll_anim = nil
+  self._scroll_app:StopMovement()
+  local pos = self._scroll_app.content.anchoredPosition
+  self._scroll_app.content.anchoredPosition = Vector2(pos.x, self._saved_scroll_y)
+  self:_refresh_red_point_hint()
+end
+
+function M:_sample_enter_anim_end()
+  if is_null(self.binder) or is_null(self.binder._uiAnimationHelper) then
+    return
+  end
+  local animas = self.binder._uiAnimationHelper.allAnimas
+  if is_null(animas) then
+    return
+  end
+  for i = 0, animas.Count - 1 do
+    local variant = animas[i]
+    local is_enter = variant ~= nil and (variant.uiAnimationType == 1 or variant.clipName == "BGPhoneEnterAnimTest")
+    if is_enter and not is_null(variant.animation) and string.is_valid(variant.clipName) then
+      local clip = variant.animation:GetClip(variant.clipName)
+      if not is_null(clip) then
+        local sample_time = clip.length
+        if 0 < sample_time then
+          sample_time = sample_time - 1.0E-4
+        end
+        clip:SampleAnimation(variant.animation.gameObject, sample_time)
+      end
+    end
+  end
 end
 
 function M:_reset_scroll_position()
@@ -384,7 +481,7 @@ function M:_refresh_red_point_hint()
   self._hint_up_target = nil
   self._hint_down_target = nil
   for _, func_item in pairs(self._page_panel:get_func_items()) do
-    if func_item ~= nil and not_null(func_item.trans) then
+    if func_item ~= nil and func_item.is_active and not_null(func_item.trans) then
       local red_point_type = func_item:get_red_point_type()
       if red_point_type ~= RedPointType.None then
         local side, distance = self:_get_app_view_side(func_item.trans)
@@ -563,49 +660,7 @@ function M:_on_friend_btn()
 end
 
 function M:_on_feedback_btn()
-  local base_url = GlobalVars and GlobalVars.FeedbackUrl or ""
-  if base_url == nil or base_url == "" then
-    return
-  end
-  local platform_enum = ApplicationUtil.GetTargetPlatform()
-  local platform_value = platform_enum and platform_enum or -1
-  local platform_str = ApplicationUtil.GetTargetPlatformNameForSDK()
-  local lang_str = CS.miHoYo.HYG.LuaBridge.CsLocalizationManagerUtil.curLanguageStr or "zh-cn"
-  local os_system = CS.UnityEngine.SystemInfo.operatingSystem or ""
-  local device_model = CS.UnityEngine.SystemInfo.deviceModel or ""
-  local device_info = string.format("%s | %s", device_model, os_system)
-  local client_version = CsGameManagerUtil.gameConfig and CsGameManagerUtil.gameConfig.version or ""
-  local params = {
-    plat_type = platform_str,
-    platform = platform_value,
-    lang = string.lower(tostring(lang_str)),
-    os_system = tostring(os_system),
-    device_model = tostring(device_model),
-    device_info = tostring(device_info),
-    client_version = tostring(client_version)
-  }
-  
-  local function urlencode(s)
-    return CS.UnityEngine.Networking.UnityWebRequest.EscapeURL(tostring(s))
-  end
-  
-  local query_tbl = {}
-  for k, v in pairs(params) do
-    table.insert(query_tbl, k .. "=" .. urlencode(v))
-  end
-  local url = base_url
-  if string.find(base_url, "?", 1, true) then
-    url = base_url .. "&" .. table.concat(query_tbl, "&")
-  else
-    url = base_url .. "?" .. table.concat(query_tbl, "&")
-  end
-  print("[Phone] Open Feedback URL=", url)
-  local rp = CS.UnityEngine.Application.platform
-  if rp == CS.UnityEngine.RuntimePlatform.WindowsPlayer or rp == CS.UnityEngine.RuntimePlatform.WindowsEditor then
-    CsOpenURLUtil.OpenUrlExternal(url)
-  else
-    CsOpenURLUtil.OpenFeedBackUrl(url)
-  end
+  FeedbackUrlUtil.open()
 end
 
 function M:_show_menu()
@@ -632,19 +687,12 @@ end
 
 function M:on_phone_func_open(open_state_type)
   if open_state_type == OpenStateType.OpenStateCamera then
-    if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchClosePhotoCamera) then
-      CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
-      return
-    end
-    if GameplayUtilities_Avatar.ShouldShowPhotographyPageUnavailableTip() then
-      UIUtil.show_tips_by_text_id("Common_Page_Lock_Tip")
-      return
-    end
-    if self.config.input_lock_type ~= input_lock_type.none then
-      InputManagerIns:unlock_3C(self)
-    end
-    self:close_self()
-    UINavigatorIns.enter_photograph()
+    UINavigatorIns.enter_photograph(nil, function()
+      if self.config.input_lock_type ~= input_lock_type.none then
+        InputManagerIns:unlock_3C(self)
+      end
+      self:close_self()
+    end)
   end
 end
 

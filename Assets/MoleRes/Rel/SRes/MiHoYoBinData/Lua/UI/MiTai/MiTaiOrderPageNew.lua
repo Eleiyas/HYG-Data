@@ -185,7 +185,9 @@ function M:get_order_list_by_house_type(house_type, include_locked)
 end
 
 function M:switch_to_panel(panel_type, on_enter_complete, on_panel_activated)
+  Logger.Log("[MiTaiOrderTrace] switch request, current=" .. tostring(self._current_active_panel_type) .. ", target=" .. tostring(panel_type))
   if panel_type == self._current_active_panel_type or self._is_transitioning then
+    Logger.Log("[MiTaiOrderTrace] switch blocked, same_panel=" .. tostring(panel_type == self._current_active_panel_type) .. ", transitioning=" .. tostring(self._is_transitioning) .. ", target=" .. tostring(panel_type))
     return
   end
   self._is_transitioning = true
@@ -193,12 +195,18 @@ function M:switch_to_panel(panel_type, on_enter_complete, on_panel_activated)
   local current_type = self._current_active_panel_type
   
   local function do_enter()
+    Logger.Log("[MiTaiOrderTrace] exit done, load target=" .. tostring(panel_type))
     self:_get_or_load_panel(panel_type, function(panel)
+      Logger.Log("[MiTaiOrderTrace] panel ready, target=" .. tostring(panel_type) .. ", panel=" .. tostring(sub_panel_data[panel_type].class_name) .. ", loaded=" .. tostring(panel ~= nil))
       local data = sub_panel_data[panel_type]
       if data.panel_cam_states then
         CsUISceneManagerUtil.ChangeCameraState(data.panel_cam_states)
       end
+      if panel and panel.guard_buttons then
+        panel:guard_buttons(false)
+      end
       self:_show_panel_with_anim(panel, function()
+        Logger.Log("[MiTaiOrderTrace] enter done, target=" .. tostring(panel_type))
         self._is_transitioning = false
         self:_guard_all_buttons(true)
         self._current_active_panel_type = panel_type
@@ -271,6 +279,7 @@ function M:show_welcome_panel(target_house_type)
   self:switch_to_panel(sub_panel_type.welcome, function()
     self:switch_to_panel(sub_panel_type.detail, nil, function()
       if self._mitai_order_detail_panel then
+        self._mitai_order_detail_panel:reset_time_to_day()
         self._mitai_order_detail_panel:set_toggle(target_house_type)
         self._mitai_order_detail_panel:refresh_red_points()
       end
@@ -360,15 +369,17 @@ function M:on_place_order_finished(order, result_code, is_success)
 end
 
 function M:show_settlement_panel()
-  self:clear_house_obj()
   self:switch_to_panel(sub_panel_type.settlement, function()
     if self._mitai_order_settlement_panel then
       self._mitai_order_settlement_panel:refresh_panel(self._ret_code)
     end
+  end, function()
+    self:clear_house_obj()
   end)
 end
 
 function M:close_self()
+  Logger.Log("[MiTaiOrderTrace] close_self, result=" .. tostring(self._ret_code) .. ", current=" .. tostring(self._current_active_panel_type) .. ", transitioning=" .. tostring(self._is_transitioning))
   self:clear_house_obj()
   self._is_loading_house = false
   EventCenter.Broadcast(EventID.LuaSetOverheadHintShowState, true)
@@ -412,32 +423,6 @@ function M:update_order_lists()
         table.insert(self._unlocked_and_released_order_lists_by_housetype[house_cfg.housetype], order)
       end
     end
-  end
-  self:_sort_npc_house_orders_by_blueprint(self._panel_display_order_lists_by_housetype[2])
-  self:_sort_npc_house_orders_by_blueprint(self._unlocked_and_released_order_lists_by_housetype[2])
-end
-
-function M:_sort_npc_house_orders_by_blueprint(order_list)
-  if not order_list or #order_list <= 1 then
-    return
-  end
-  local decorated = {}
-  for idx, order in ipairs(order_list) do
-    local has_blueprint = MiTaiUtil.is_saving_requirement_met(order)
-    table.insert(decorated, {
-      order = order,
-      idx = idx,
-      has_blueprint = has_blueprint
-    })
-  end
-  table.sort(decorated, function(a, b)
-    if a.has_blueprint ~= b.has_blueprint then
-      return a.has_blueprint
-    end
-    return a.idx < b.idx
-  end)
-  for i, item in ipairs(decorated) do
-    order_list[i] = item.order
   end
 end
 
@@ -499,7 +484,8 @@ function M:load_house_obj(order, use_order_color)
                 self:change_house_obj_material(color_cfg.materialpath, color_cfg.doormaterialpath)
               end
             end
-            self:_set_house_light(false)
+            local is_night = self._mitai_order_detail_panel and self._mitai_order_detail_panel:is_night()
+            self:_set_house_light(is_night)
             self._is_loading_house = false
           end, house_obj_root, false)
           return

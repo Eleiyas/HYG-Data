@@ -62,7 +62,8 @@ function M:refresh(title_cfg)
   elseif self._txt then
     UIUtil.set_text(self._txt, social_module:resolve_title_text(title_cfg.playertitlename, title_cfg.titleid))
   end
-  if social_module.unlock_title_ids[title_cfg.titleid] then
+  local is_unlocked = title_cfg.is_unequip or social_module.unlock_title_ids[title_cfg.titleid]
+  if is_unlocked then
     self._ui_state:SetState(0)
     self._toggle.interactable = true
   else
@@ -78,7 +79,7 @@ end
 
 function M:_set_red_mark_state()
   local red_point_type
-  if red_point_module:is_recorded_with_id(red_point_module.red_point_type.player_title, self._cur_cfg.titleid) then
+  if not self._cur_cfg.is_unequip and red_point_module:is_recorded_with_id(red_point_module.red_point_type.player_title, self._cur_cfg.titleid) then
     red_point_type = RedPointType.StrongRP
   else
     red_point_type = RedPointType.None

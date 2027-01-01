@@ -27,13 +27,29 @@ input_lock_from = {
   UIOpenAndClose = 2,
   DelayLock = 4,
   AppUnlock = 8,
-  Pay = 16
+  Pay = 16,
+  WorldEditorEnter = 32
+}
+local soft_lock_mask = input_lock_from.UIOpenAndClose
+local empty_penetrating = {}
+ui_open_close_lock_whitelist = {
+  [ActionType.Act.Move] = 1,
+  [ActionType.Act.Camera] = 1,
+  [ActionType.Act.FixedCamera] = 1,
+  [ActionType.Act.CameraRAllowed] = 1,
+  [ActionType.Act.RotateAllow] = 1,
+  [ActionType.Act.CameraUpAndDown] = 1
 }
 
 function M:__ctor()
   self._mouse_manager = MouseManager
   self._lock_input = false
   self._lock_bit = 0
+  self._frame_locks = {}
+  self._soft_lock_whitelist = nil
+  self._merged_penetrating_cache = nil
+  self._merged_penetrating_src_a = nil
+  self._merged_penetrating_src_b = nil
   self._wait_clock = 0
   self._is_touch_mask_init = false
   self.ctrl_data_module = require(player_controller_data_module_class_name)
@@ -91,8 +107,13 @@ function M:dispatch_input_event(snapshot)
             local ctrl_cfg = window.config.player_ctrl_cfg.ctrl_cfg
             self:_dispatch_player_ctrl(ctrl_cfg, window.config.player_ctrl_cfg.extra_cfg)
             dispatched_player_ctrl = true
+            local window_penetrating
             if self.use_penetrating_actions then
-              CsInputManagerUtil.SetPenetratingActions(self.penetrating_actions)
+              window_penetrating = self.penetrating_actions or empty_penetrating
+            end
+            local cs_penetrating = self:_merge_penetrating(window_penetrating, self._soft_lock_whitelist)
+            if cs_penetrating then
+              CsInputManagerUtil.SetPenetratingActions(cs_penetrating)
             end
             local move_input_enabled = ctrl_cfg.move
             local camera_input_enabled = ctrl_cfg.camera
@@ -141,6 +162,28 @@ function M:dispatch_input_event(snapshot)
   return false
 end
 
+function M:_merge_penetrating(a, b)
+  if a == nil then
+    return b
+  end
+  if b == nil then
+    return a
+  end
+  if self._merged_penetrating_src_a == a and self._merged_penetrating_src_b == b and self._merged_penetrating_cache then
+    return self._merged_penetrating_cache
+  end
+  local merged = {}
+  for key, _ in pairs(a) do
+    if b[key] == 1 then
+      merged[key] = 1
+    end
+  end
+  self._merged_penetrating_src_a = a
+  self._merged_penetrating_src_b = b
+  self._merged_penetrating_cache = merged
+  return merged
+end
+
 function M:_bind_penetrate_action(actions)
   if table.count(self.penetrating_actions) > 0 and actions then
     local new_penetrate_actions = {}
@@ -178,10 +221,11 @@ function M:_dispatch_player_ctrl(ctrl_cfg, extra_cfg)
 end
 
 function M:_check_input_availability()
-  if self._lock_input then
-    return false
-  end
-  return true
+  return not self:_has_hard_lock()
+end
+
+function M:_has_hard_lock()
+  return self._lock_bit & ~soft_lock_mask ~= 0
 end
 
 function M:_add_event()
@@ -214,6 +258,7 @@ function M:update(deltaTime)
       self:unlock_input(input_lock_from.DelayLock)
     end
   end
+  self:_tick_frame_locks()
   if self.player_controller and self.player_controller.update then
     self.player_controller:update(deltaTime)
   end
@@ -248,10 +293,15 @@ function M:_handle_global_event()
 end
 
 function M:check_input_event(action)
-  if self._frame_snapshot and (self.penetrating_actions == nil or self.penetrating_actions[action.type] == 1) then
-    local mask = self._frame_snapshot[action.type]
-    if mask then
-      return mask & 1 << action.event_type ~= 0
+  if self._frame_snapshot then
+    if self._soft_lock_whitelist and self._soft_lock_whitelist[action.type] ~= 1 then
+      return false
+    end
+    if self.penetrating_actions == nil or self.penetrating_actions[action.type] == 1 then
+      local mask = self._frame_snapshot[action.type]
+      if mask then
+        return mask & 1 << action.event_type ~= 0
+      end
     end
   end
   return false
@@ -355,9 +405,7 @@ function M:set_mouse_active(active, restorePos)
     return
   end
   if not is_null(self._mouse_manager) and self._mouse_manager.lockSetup then
-    return
-  end
-  if self:get_control_mode() ~= ActionType.ControlModeType.KeyboardWithMouse then
+    self._mouse_active = active
     return
   end
   if restorePos == nil then
@@ -401,9 +449,9 @@ function M:change_mode_type_with_out_ui(mode_type)
   end
 end
 
-function M:change_mode_type(mode_type)
+function M:change_mode_type_by_gm(mode_type)
   if not is_null(CsInputManagerUtil) then
-    CsInputManagerUtil.ChangeControlModeWithoutUI(mode_type)
+    CsInputManagerUtil.ChangeControlModeByGM(mode_type)
   end
   if mode_type == ActionType.ControlModeType.TouchScreen then
     UIManagerInstance:change_layout_version(LayoutVersion.Mobile, true)
@@ -425,7 +473,7 @@ function M:clear()
 end
 
 function M:is_input_locked()
-  return self._lock_input
+  return self:_has_hard_lock()
 end
 
 function M:lock_input(from, mask_type)
@@ -439,7 +487,7 @@ function M:lock_input(from, mask_type)
     self:_lock_touch(mask_type)
   end
   self._lock_input = self._lock_bit ~= 0
-  CsInputManagerUtil.disableInput = self._lock_input
+  self:_sync_disable_input()
 end
 
 function M:unlock_input(from)
@@ -449,11 +497,48 @@ function M:unlock_input(from)
   end
   self._lock_bit = self._lock_bit & ~from
   Logger.Log("解锁输入 " .. tostring(self._lock_bit))
+  self._frame_locks[from] = nil
+  if from & soft_lock_mask ~= 0 and self._lock_bit & soft_lock_mask == 0 then
+    self._soft_lock_whitelist = nil
+  end
   self._lock_input = self._lock_bit ~= 0
   if not self._lock_input then
     self:_unlock_touch()
   end
-  CsInputManagerUtil.disableInput = self._lock_input
+  self:_sync_disable_input()
+end
+
+function M:_sync_disable_input()
+  CsInputManagerUtil.disableInput = self:_has_hard_lock()
+end
+
+function M:lock_input_frames(from, frames, whitelist, mask_type)
+  if not from or 52 < from then
+    Logger.LogWarning("按帧锁定输入时，传入的参数不合法 " .. tostring(from))
+    return
+  end
+  if not frames or frames <= 0 then
+    return
+  end
+  self._frame_locks[from] = frames
+  if from & soft_lock_mask ~= 0 then
+    self._soft_lock_whitelist = whitelist or empty_penetrating
+  end
+  self:lock_input(from, mask_type)
+end
+
+function M:_tick_frame_locks()
+  if next(self._frame_locks) == nil then
+    return
+  end
+  for from, left in pairs(self._frame_locks) do
+    left = left - 1
+    if left <= 0 then
+      self:unlock_input(from)
+    else
+      self._frame_locks[from] = left
+    end
+  end
 end
 
 function M:lock_input_while(time)
@@ -525,18 +610,22 @@ function M:_show_touch_mask(is_show)
 end
 
 function M:lock_mouse_setup(lock)
-  if self:get_control_mode() ~= ActionType.ControlModeType.KeyboardWithMouse then
+  if is_null(self._mouse_manager) then
     return
   end
-  if not is_null(self._mouse_manager) then
-    self._mouse_manager.lockSetup = lock
-    if lock == false and not is_null(self._mouse_manager) then
-      if self._mouse_active then
-        self._mouse_manager.UnlockMouse()
-      else
-        self._mouse_manager.LockMouse()
-      end
+  local is_key_mouse = self:get_control_mode() == ActionType.ControlModeType.KeyboardWithMouse
+  if lock then
+    if not is_key_mouse then
+      return
     end
+    self._mouse_manager.lockSetup = true
+    return
+  end
+  self._mouse_manager.lockSetup = false
+  if self._mouse_active then
+    self._mouse_manager.UnlockMouse()
+  else
+    self._mouse_manager.LockMouse()
   end
 end
 

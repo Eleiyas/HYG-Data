@@ -20,6 +20,7 @@ function social_module:add_event()
   self._events[EventID.LuaOnFindPlayerRsp] = pack(self, social_module._handle_find_player_rsp)
   self._events[EventID.OnPasserByRequestListNotify] = pack(self, social_module._handle_passerby_request_list_notify)
   self._events[EventID.OnPasserByRequestChangeNotify] = pack(self, social_module._handle_passerby_request_change_notify)
+  self._events[EventID.LuaOnAddFriendRsp] = pack(self, social_module._handle_lua_on_add_friend_rsp)
   self._events[EventID.FriendRelationChangeNotify] = pack(self, social_module.handle_friend_relation_notify)
   self._events[EventID.OnSocialPlayerInfoChangeNotify] = pack(self, social_module._handle_player_info_change_notify)
   self._events[EventID.FriendForwardOperateNotify] = pack(self, social_module.handle_friend_forward_notify)
@@ -31,9 +32,52 @@ function social_module:add_event()
   self._events[EventID.ShowRecvSignalRecordTips] = pack(self, social_module._on_show_recv_signal_record_tips)
   self._events[EventID.OnSocialGiftInboxChanged] = pack(self, social_module._on_social_gift_inbox_changed)
   self._events[EventID.LuaOpenGatherPermissionTips] = pack(self, social_module.open_gather_permission_tips)
+  self._events[EventID.LuaOnPlayerAvatarNewUnlocked] = pack(self, social_module._on_player_avatar_new_unlocked)
+  self._events[EventID.LuaOnPlayerTitleNewUnlocked] = pack(self, social_module._on_player_title_new_unlocked)
+  self._events[EventID.LuaOnPlayerTitleChange] = pack(self, social_module._on_player_title_changed)
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
   end
+end
+
+function social_module:_on_player_title_changed()
+  UIUtil.show_tips_by_text_id("PLAYER_TITLE_SUCCESS")
+end
+
+function social_module:_on_player_title_new_unlocked(title_id)
+  title_id = tonumber(title_id) or 0
+  local title_cfg = ExcelDataUtil.get_value(typeof(BPlayerTitleCfg), title_id)
+  if title_cfg == nil then
+    Logger.LogError("称号解锁提示：PlayerTitleCfg 里没有 id " .. title_id)
+    return
+  end
+  local item_id = title_cfg.itemid or 0
+  if item_id == 0 then
+    Logger.LogWarning("称号解锁提示：称号 " .. title_id .. " 没配 ItemID，获得物品提示无法展示")
+    return
+  end
+  local item_data = CS.Proto.Item()
+  item_data.ConFigID = item_id
+  item_data.Count = 1
+  item_module:show_get_item_tip(item_data)
+end
+
+function social_module:_on_player_avatar_new_unlocked(avatar_id)
+  avatar_id = tonumber(avatar_id) or 0
+  local head_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), avatar_id)
+  if head_cfg == nil then
+    Logger.LogError("头像解锁提示：PlayerHeadCfg 里没有 id " .. avatar_id)
+    return
+  end
+  local item_id = head_cfg.itemid or 0
+  if item_id == 0 then
+    Logger.LogWarning("头像解锁提示：头像 " .. avatar_id .. " 没配 ItemID，获得物品提示无法展示")
+    return
+  end
+  local item_data = CS.Proto.Item()
+  item_data.ConFigID = item_id
+  item_data.Count = 1
+  item_module:show_get_item_tip(item_data)
 end
 
 function social_module:_on_social_gift_inbox_changed()
@@ -56,6 +100,7 @@ function social_module:remove_event()
 end
 
 function social_module:_on_holding_sign_visit_notify(content)
+  UIUtil.show_tips_by_text_id("Signboard_Tips_4", content.FromPlayerNickname)
 end
 
 function social_module:_on_social_apply_visite(from_uid, avatar_id, is_start_multi_world)
@@ -154,15 +199,21 @@ function social_module:_on_passerby_change_notify(notify)
   if notify.ChangeType == PasserByChangeType.PasserByExchangeTypeAdd then
     hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.passerby_tip, {
       name = notify.BriefInfo.Nickname,
-      change_type = PasserByChangeType.PasserByExchangeTypeAdd
+      avatar_id = notify.BriefInfo.AvatarId,
+      change_type = PasserByChangeType.PasserByExchangeTypeAdd,
+      use_starring_tips = false
     })
   end
 end
 
-function social_module:_on_show_recv_signal_record_tips(brief_info)
+function social_module:_on_show_recv_signal_record_tips(notify)
+  local brief_info = notify.BriefInfo or notify
+  local by_send = notify.SignalChangeReasonType == PasserBySingalChangeReasonType.PasserBySignalChangeReasonBySend
   hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.passerby_tip, {
     name = brief_info.Nickname,
-    change_type = PasserByChangeType.PasserByExchangeTypeChange
+    avatar_id = brief_info.AvatarId,
+    change_type = PasserByChangeType.PasserByExchangeTypeChange,
+    use_starring_tips = self:is_starring_friend_activity_running() and not by_send
   })
 end
 
@@ -204,6 +255,12 @@ end
 local function _prepare_social_transport(context)
   _log_social_transport_context(context)
   _report_social_transport(context)
+end
+
+function social_module:request_visit_player_by_code(entry_source, visit_code)
+  local context = _create_social_transport_context(entry_source, social_module.social_transport_action.apply_visit_player_mainland, social_module.social_transport_target_kind.player_mainland, 0, GameSceneCfg.MainLevelId)
+  _prepare_social_transport(context)
+  CsPlayerVisitModuleUtil.VisitCodeEnterReq(visit_code)
 end
 
 function social_module:request_visit_player_mainland(entry_source, request_uid, callback)

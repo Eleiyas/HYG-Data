@@ -115,12 +115,6 @@ function M:get_detail_tags(item_data)
         icon = def.icon,
         value = value
       })
-    else
-      table.insert(tags, {
-        title_id = def.title_id,
-        icon = def.icon,
-        value = codex_module.default_lock_info
-      })
     end
   end
   return tags

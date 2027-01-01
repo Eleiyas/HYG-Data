@@ -7,7 +7,7 @@ function M:init()
   self._txt_title = nil
   self._txt_group_title = nil
   self._list_item_binder = nil
-  self._tag_items = {}
+  self._tag_item_pools = {}
 end
 
 function M:on_create()
@@ -27,27 +27,48 @@ function M:_refresh_ui()
   local group_cfg = data.group_cfg
   local dialog = data.dialog
   UIUtil.set_text(self._txt_group_title, group_cfg.title)
-  local tag_count = group_cfg.tagsLength
-  for i = 0, tag_count - 1 do
-    local tag_id = group_cfg:tags(i)
-    local idx = i + 1
-    local item = self._tag_items[idx]
+  local tag_ids = data.tag_ids or little_corner_module:get_available_tags_in_group(group_cfg)
+  local template = little_corner_module.tag_item_template
+  local kind = little_corner_module:is_activity_tag_group(group_cfg) and template.icon or template.normal
+  local used_count = {}
+  for _, tag_id in ipairs(tag_ids) do
+    local pool = self._tag_item_pools[kind]
+    if not pool then
+      pool = {}
+      self._tag_item_pools[kind] = pool
+    end
+    local idx = (used_count[kind] or 0) + 1
+    used_count[kind] = idx
+    local item = pool[idx]
     if not item then
-      local obj = self._list_item_binder:AddItem(0)
+      local obj = self._list_item_binder:AddItem(kind)
       if not_null(obj) then
-        item = self:add_panel(tag_item_cls, obj, {tag_id = tag_id, dialog = dialog})
-        self._tag_items[idx] = item
+        item = self:add_panel(tag_item_cls, obj, {
+          tag_id = tag_id,
+          group_cfg = group_cfg,
+          dialog = dialog
+        })
+        pool[idx] = item
         UIUtil.set_active(obj, true)
       end
     else
-      item:set_extra_data({tag_id = tag_id, dialog = dialog})
+      item:set_extra_data({
+        tag_id = tag_id,
+        group_cfg = group_cfg,
+        dialog = dialog
+      })
       item:force_refresh()
       UIUtil.set_active(item.game_obj, true)
     end
+    if item and not_null(item.game_obj) then
+      item.game_obj.transform:SetAsLastSibling()
+    end
   end
-  for i = tag_count + 1, #self._tag_items do
-    if self._tag_items[i] then
-      UIUtil.set_active(self._tag_items[i].game_obj, false)
+  for kind, pool in pairs(self._tag_item_pools) do
+    for i = (used_count[kind] or 0) + 1, #pool do
+      if pool[i] then
+        UIUtil.set_active(pool[i].game_obj, false)
+      end
     end
   end
 end

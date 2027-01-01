@@ -28,6 +28,7 @@ function M:on_disable()
     self._query_timer = nil
     EventCenter.Broadcast(EventID.luaClosePayWaitPage, nil)
   end
+  self:_stop_ftc_node()
 end
 
 function M:update(delta_time)
@@ -57,6 +58,10 @@ function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.LuaOnStoreGoodsInfoRefreshed, pack(self, M._on_store_goods_info_refreshed))
   self:add_evt_listener(EventID.LuaOnOpenConditionNotify, pack(self, M._on_open_condition_notify))
+  self:add_evt_listener(EventID.OnActivityDataChanged, pack(self, M._on_activity_changed))
+  self:add_evt_listener(EventID.OnActivityDataAdded, pack(self, M._on_activity_changed))
+  self:add_evt_listener(EventID.OnActivityRemoved, pack(self, M._on_activity_changed))
+  self:add_evt_listener(EventID.OnActivityListChanged, pack(self, M._on_activity_changed))
 end
 
 function M:_on_open_condition_notify(condition_id)
@@ -64,6 +69,16 @@ function M:_on_open_condition_notify(condition_id)
     return
   end
   if not curio_emporium_module:is_month_card_unlock_condition(condition_id) then
+    return
+  end
+  self:_try_refresh_month_card()
+end
+
+function M:_on_activity_changed(activity_id)
+  if is_null(self.game_obj) or not self:is_in_show_state() then
+    return
+  end
+  if activity_id and activity_id ~= 0 and not curio_emporium_module:is_month_card_activity(activity_id) then
     return
   end
   self:_try_refresh_month_card()
@@ -85,7 +100,7 @@ end
 
 function M:set_tag_cfg(cfg)
   base.set_tag_cfg(self, cfg)
-  UIUtil.set_text(self._txt_ad_des, cfg and cfg.advdesc or "")
+  self:_refresh_ad_des()
 end
 
 function M:refresh()
@@ -93,6 +108,7 @@ function M:refresh()
   self._next_gift_time_change = curio_emporium_module:get_next_month_card_time_change()
   self._cfg = self:_find_month_card_cfg()
   self._sdk_goods_data = nil
+  self:_stop_ftc_node()
   if not self._cfg then
     UIUtil.set_active(self._obj_root, false)
     return
@@ -111,7 +127,7 @@ end
 function M:_find_month_card_cfg()
   local all_cfgs = curio_emporium_module:get_all_gift_cfg()
   for _, cfg in pairs(all_cfgs or {}) do
-    if curio_emporium_module:is_month_card_gift(cfg) and curio_emporium_module:is_gift_started(cfg) and not curio_emporium_module:is_gift_ended(cfg) and curio_emporium_module:is_gift_unlocked(cfg) then
+    if curio_emporium_module:is_month_card_gift(cfg) and curio_emporium_module:is_gift_activity_open(cfg) and curio_emporium_module:is_gift_unlocked(cfg) then
       return cfg
     end
   end
@@ -120,16 +136,17 @@ end
 
 function M:_try_refresh_month_card()
   if self._query_timer then
-    return
+    return false
   end
   self._next_gift_time_change = curio_emporium_module:get_next_month_card_time_change()
   local cfg = self:_find_month_card_cfg()
   local cur_id = self._cfg and self._cfg.id or nil
   local new_id = cfg and cfg.id or nil
   if cur_id == new_id then
-    return
+    return false
   end
   self:refresh()
+  return true
 end
 
 function M:_on_query_finish(success, goods_dict)
@@ -139,6 +156,9 @@ function M:_on_query_finish(success, goods_dict)
   self._query_timer = nil
   EventCenter.Broadcast(EventID.luaClosePayWaitPage, nil)
   if is_null(self.game_obj) then
+    return
+  end
+  if self:_try_refresh_month_card() then
     return
   end
   local dict = success and goods_dict or nil
@@ -152,11 +172,20 @@ function M:_on_query_finish(success, goods_dict)
 end
 
 function M:_refresh_detail()
-  UIUtil.set_text(self._txt_name, item_module:get_item_name_by_id(self._cfg.id) or "")
+  self:_refresh_ad_des()
+  UIUtil.set_text(self._txt_name, curio_emporium_module:get_gift_name(self._cfg.id, self._sdk_goods_data))
   self:_refresh_price()
   self:_refresh_pass_state()
   self:_refresh_reward_items()
   self:_refresh_buy_btn_state()
+  self:_refresh_ftc_node()
+end
+
+function M:_refresh_ad_des()
+  if is_null(self._txt_ad_des) then
+    return
+  end
+  UIUtil.set_text(self._txt_ad_des, self._tag_cfg and self._tag_cfg.advdesc or "")
 end
 
 function M:_refresh_price()
@@ -220,7 +249,7 @@ function M:_on_btn_buy_click()
   if curio_emporium_module:try_block_tag_with_tip(curio_emporium_module.entrance_tag_type.monthly_pass) then
     return
   end
-  if self._cfg and curio_emporium_module:is_gift_ended(self._cfg) then
+  if self._cfg and not curio_emporium_module:is_gift_activity_open(self._cfg) then
     self:_try_refresh_month_card()
     return
   end
@@ -230,13 +259,11 @@ function M:_on_btn_buy_click()
   if self._cfg:goodsid_is_empty() then
     return
   end
-  local cfg_id = self._cfg.id
   CsGameStoreModuleUtil.PayGoods(self._cfg.goodsid, function(ret, msg)
     if ret ~= 0 then
       Logger.LogWarning("[CurioEmporiumMonthlyPass] Pay failed, ret=" .. tostring(ret) .. " msg=" .. tostring(msg))
       return
     end
-    curio_emporium_module:show_purchase_reward(cfg_id)
     if is_null(self.game_obj) then
       return
     end
@@ -249,6 +276,33 @@ function M:_on_btn_info_click()
     return
   end
   common_ui_module:show_introduction_dialog(introduction_id)
+end
+
+function M:_refresh_ftc_node()
+  if is_null(self._ftc_node_controll) then
+    return
+  end
+  local is_us_country = UIUtil.is_us_country()
+  UIUtil.set_active(self._ftc_node_controll, is_us_country)
+  if not is_us_country then
+    return
+  end
+  local vip_card_cfg = curio_emporium_module:get_vip_card_cfg()
+  if not vip_card_cfg then
+    self:_stop_ftc_node()
+    return
+  end
+  local claim_all_desc = curio_emporium_module:get_ftc_clainall_desc(vip_card_cfg)
+  local ftc_currency_descs = {claim_all_desc, claim_all_desc}
+  self._ftc_node_controll:StartMarquee(ftc_currency_descs)
+end
+
+function M:_stop_ftc_node()
+  if is_null(self._ftc_node_controll) then
+    return
+  end
+  self._ftc_node_controll:StopMarquee()
+  UIUtil.set_active(self._ftc_node_controll, false)
 end
 
 return M

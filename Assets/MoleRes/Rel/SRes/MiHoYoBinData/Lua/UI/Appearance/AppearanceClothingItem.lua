@@ -31,25 +31,16 @@ function M:refresh(guid, index)
   UIUtil.set_active(self._obj_empty, guid == 0)
   UIUtil.set_active(self._obj_content, guid and 0 < guid)
   if guid == nil or guid < 0 then
-    if not_null(self._img_icon_prismatic) then
-      self._img_icon_prismatic.sprite = nil
-    end
-    return
-  end
-  if guid == nil then
     return
   end
   local item = back_bag_module:get_item_from_manager_by_guid(guid, PlayerBagManagerType.Normal)
   if is_null(item) then
-    if not_null(self._img_icon_prismatic) then
-      self._img_icon_prismatic.sprite = nil
-    end
     return
   end
   self._item_id = item.ConFigID
   local item_cfg = item_module:get_cfg_by_id(self._item_id)
   self._name_str = item_module:get_item_name_by_id(self._item_id)
-  item_module:set_item_big_icon_with_prismatic(self._img_icon, 0, item_cfg, self:get_load_proxy(), self._img_icon_prismatic)
+  item_module:set_item_big_icon(self._img_icon, 0, item_cfg, self:get_load_proxy())
   self._ui_start_group_rank:SetState(item_cfg.rank)
   self._is_worn = appearance_module:clothing_is_worn_by_guid(guid)
   self._is_new = not red_point_module:is_recorded_with_id(red_point_module.red_point_type.appearance_cloth_new, self._item_id)

@@ -6,7 +6,6 @@ function M:init()
   self._height = 0
   self._node_data = nil
   self._is_select = false
-  self._countdown = 0
 end
 
 function M:on_create()
@@ -17,16 +16,6 @@ end
 
 function M:on_enable()
   base.on_enable(self)
-end
-
-function M:update(deltaTime)
-  base.update(self, deltaTime)
-  if self._countdown > 0 then
-    self._countdown = self._countdown - deltaTime
-    if self._countdown <= 0 then
-      lua_event_module:send_event(lua_event_module.event_type.show_memo_node_expired_tips, self._is_select, self._node_data.is_tracking)
-    end
-  end
 end
 
 function M:on_disable()
@@ -41,6 +30,11 @@ function M:on_btn_select_click()
   if self._is_select then
     return
   end
+  self:_apply_select()
+  lua_event_module:send_event(lua_event_module.event_type.memo_page_node_item_click, self, self._node_data)
+end
+
+function M:_apply_select()
   if self._node_data.source_type == tracking_module.data_source_type.task then
     if task_module:get_task_red_point_state(self._node_data.source_id) then
       task_module:set_task_red_point_state(self._node_data.source_id)
@@ -50,11 +44,9 @@ function M:on_btn_select_click()
   end
   memo_module:set_tab_select_info(self._node_data.tab_type, self._node_data.category_id, self._node_data.group_id, self._node_data.index)
   self:_refresh_new()
-  lua_event_module:send_event(lua_event_module.event_type.memo_page_node_item_click, self, self._node_data)
 end
 
 function M:refresh(node_data)
-  self._countdown = 0
   self._is_select = false
   self._node_data = node_data
   local is_hide = is_null(node_data)
@@ -63,15 +55,10 @@ function M:refresh(node_data)
     return false
   end
   self:_refresh_ui()
-  if 0 < self._node_data.end_time then
-    self._countdown = self._node_data.end_time - TimeUtil.ServerUtcTimeSeconds
+  if memo_module:check_node_is_select(self._node_data.tab_type, self._node_data.category_id, self._node_data.group_id, self._node_data.index) then
+    self:_apply_select()
   end
-  local is_select = memo_module:check_node_is_select(self._node_data.tab_type, self._node_data.category_id, self._node_data.group_id, self._node_data.index)
-  if is_select then
-    self:on_btn_select_click()
-  else
-    self:refresh_select()
-  end
+  self:refresh_select()
   return true
 end
 
@@ -82,10 +69,6 @@ function M:refresh_select()
   end
   self._is_select = memo_module:check_node_is_select(self._node_data.tab_type, self._node_data.category_id, self._node_data.group_id, self._node_data.index)
   self._btn_select:SetSelect(self._is_select)
-end
-
-function M:refresh_pos(pos_index)
-  self.rect_trans:SetAnchoredPosY(self._height * pos_index)
 end
 
 function M:_refresh_ui()
@@ -112,7 +95,7 @@ function M:_refresh_ui()
   self._ui_state_group_title:SetState(title_state)
   self:_refresh_new()
   self:_refresh_style()
-  self:refresh_tracking_ui()
+  self:refresh_tracking_ui(true)
   self:_refresh_award_bubble()
   UIUtil.set_text(self._txt_title, self._node_data.title)
 end

@@ -56,6 +56,10 @@ end
 
 function M:_refresh_tag_items(npc_id, label_cfg)
   local tag_cfg_list = companion_star_module:get_tag_list_by_label(npc_id, label_cfg.labelemotion)
+  if tag_cfg_list == nil or #tag_cfg_list == 0 then
+    self:set_active(false)
+    return
+  end
   local count = 0
   local tag_t = self:_get_tag_type_by_label(label_cfg.labelemotion)
   local tag_obj, tag_parent = self:_get_tag_obj_and_parent_by_tag_type(tag_t)

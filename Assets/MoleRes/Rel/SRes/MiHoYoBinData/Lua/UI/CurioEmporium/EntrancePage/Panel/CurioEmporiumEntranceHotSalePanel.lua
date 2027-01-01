@@ -2,7 +2,6 @@ local M = G.Class("CurioEmporiumEntranceHotSalePanel", G.CurioEmporiumEntrancePa
 local base = G.CurioEmporiumEntrancePanelBase
 local group_cls = "UI/CurioEmporium/EntrancePage/Panel/CurioEmporiumEntranceHotSaleGroup"
 local model_preview_view_cls = "UI/CommonUI/CommonModelPreviewView"
-local HOT_SALE_TYPE = 3
 local QUERY_TIMEOUT = 15
 
 local function collect_gift_id_set(groups)
@@ -45,6 +44,8 @@ local quality_state = {
 function M:init()
   base.init(self)
   self.config.prefab_path = "UI/CurioEmporium/CurioEmporiumDirectSalePanel"
+  self._pending_select_gift_id = nil
+  self._filter_func_type = curio_emporium_module.entrance_tag_type.hot_sale
 end
 
 function M:on_create()
@@ -62,6 +63,9 @@ function M:on_create()
   base.on_create(self)
   self:_add_btn_listener()
   self._model_preview_view = self:add_panel(model_preview_view_cls, self._obj_common_model_group)
+  if self._selected_cfg and not self._is_suit_gift then
+    self:_refresh_model_preview()
+  end
 end
 
 function M:on_enable()
@@ -106,13 +110,27 @@ function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.LuaOnStoreGoodsInfoRefreshed, pack(self, M._on_store_goods_info_refreshed))
   self:add_evt_listener(EventID.LuaOnOpenConditionNotify, pack(self, M._on_open_condition_notify))
+  self:add_evt_listener(EventID.OnActivityDataChanged, pack(self, M._on_activity_changed))
+  self:add_evt_listener(EventID.OnActivityDataAdded, pack(self, M._on_activity_changed))
+  self:add_evt_listener(EventID.OnActivityRemoved, pack(self, M._on_activity_changed))
+  self:add_evt_listener(EventID.OnActivityListChanged, pack(self, M._on_activity_changed))
 end
 
 function M:_on_open_condition_notify(condition_id)
   if is_null(self.game_obj) or not self:is_in_show_state() then
     return
   end
-  if not curio_emporium_module:is_gift_unlock_condition(HOT_SALE_TYPE, condition_id) then
+  if not curio_emporium_module:is_gift_unlock_condition(self._filter_func_type, condition_id) then
+    return
+  end
+  self:_try_rebuild_gift_list()
+end
+
+function M:_on_activity_changed(activity_id)
+  if is_null(self.game_obj) or not self:is_in_show_state() then
+    return
+  end
+  if activity_id and activity_id ~= 0 and not curio_emporium_module:is_gift_activity(self._filter_func_type, activity_id) then
     return
   end
   self:_try_rebuild_gift_list()
@@ -216,7 +234,7 @@ function M:refresh()
   base.refresh(self)
   self._grouped_cfgs = self:_get_candidate_groups()
   self._candidate_gift_ids = collect_gift_id_set(self._grouped_cfgs)
-  self._next_gift_time_change = curio_emporium_module:get_next_gift_time_change(HOT_SALE_TYPE)
+  self._next_gift_time_change = curio_emporium_module:get_next_gift_time_change(self._filter_func_type)
   if #self._grouped_cfgs <= 0 then
     self._goods_dict = nil
     UIUtil.set_active(self._obj_root, false)
@@ -232,7 +250,10 @@ function M:refresh()
     self:_hide_suit_preview()
     curio_emporium_module:query_hot_sale_goods(pack(self, M._on_query_finish))
   else
+    UIUtil.set_active(self._obj_root, true)
+    self:_sort_grouped_cfgs_by_sold_out(nil)
     self:_refresh_groups(nil)
+    self:_select_initial_item()
   end
 end
 
@@ -257,19 +278,22 @@ function M:_on_query_finish(success, goods_dict)
     return
   end
   self._goods_dict = success and goods_dict or nil
+  if self:_try_rebuild_gift_list() then
+    return
+  end
   self._grouped_cfgs = self:_filter_undisplayable_groups(self._grouped_cfgs, self._goods_dict)
   local has_any = #self._grouped_cfgs > 0
   UIUtil.set_active(self._obj_root, has_any)
   self:_sort_grouped_cfgs_by_sold_out(self._goods_dict)
   self:_refresh_groups(self._goods_dict)
   if has_any then
-    self:_select_first_item()
+    self:_select_initial_item()
   end
 end
 
 function M:_get_candidate_groups()
   local result = {}
-  local groups = curio_emporium_module:get_gift_cfg_grouped_by_tag(HOT_SALE_TYPE)
+  local groups = curio_emporium_module:get_gift_cfg_grouped_by_tag(self._filter_func_type)
   for _, group in ipairs(groups or {}) do
     local cfgs = {}
     for _, cfg in ipairs(group.cfgs) do
@@ -284,7 +308,27 @@ function M:_get_candidate_groups()
       })
     end
   end
+  result = self:_filter_candidate_groups(result)
   return result
+end
+
+function M:_filter_candidate_groups(result)
+  local is_us_country = UIUtil.is_us_country()
+  local filtered_groups = {}
+  for _, group in ipairs(result) do
+    local new_cfgs = {}
+    for _, cfg in ipairs(group.cfgs) do
+      local item_is_show = curio_emporium_module:is_gift_show_by_ftc(cfg, is_us_country)
+      if item_is_show then
+        table.insert(new_cfgs, cfg)
+      end
+    end
+    if 0 < #new_cfgs then
+      group.cfgs = new_cfgs
+      table.insert(filtered_groups, group)
+    end
+  end
+  return filtered_groups
 end
 
 function M:_filter_undisplayable_groups(groups, goods_dict)
@@ -308,16 +352,16 @@ end
 
 function M:_try_rebuild_gift_list()
   if self._query_timer then
-    return
+    return false
   end
-  self._next_gift_time_change = curio_emporium_module:get_next_gift_time_change(HOT_SALE_TYPE)
+  self._next_gift_time_change = curio_emporium_module:get_next_gift_time_change(self._filter_func_type)
   local candidates = self:_get_candidate_groups()
   if is_same_gift_id_set(self._candidate_gift_ids, candidates) then
-    return
+    return false
   end
   if not self._goods_dict then
     self:refresh()
-    return
+    return true
   end
   self._candidate_gift_ids = collect_gift_id_set(candidates)
   self._grouped_cfgs = self:_filter_undisplayable_groups(candidates, self._goods_dict)
@@ -327,6 +371,7 @@ function M:_try_rebuild_gift_list()
     self:_clear_selection()
   end
   self:_refresh_groups_keep_selection()
+  return true
 end
 
 function M:_clear_selection()
@@ -384,6 +429,33 @@ function M:_select_first_item()
   end
 end
 
+function M:_select_initial_item()
+  local gift_id = self._pending_select_gift_id
+  self._pending_select_gift_id = nil
+  if gift_id then
+    local cfg, item = self:_find_cfg_and_item_by_id(gift_id)
+    if cfg then
+      self:_on_item_selected(cfg, item)
+      return
+    end
+  end
+  self:_select_first_item()
+end
+
+function M:select_gift(gift_id)
+  if not gift_id or gift_id <= 0 then
+    return
+  end
+  if is_null(self.game_obj) or self._query_timer or not self._grouped_cfgs then
+    self._pending_select_gift_id = gift_id
+    return
+  end
+  local cfg, item = self:_find_cfg_and_item_by_id(gift_id)
+  if cfg then
+    self:_on_item_selected(cfg, item)
+  end
+end
+
 function M:_is_cfg_sold_out(cfg, goods_dict)
   if not cfg then
     return false
@@ -413,7 +485,7 @@ function M:_sort_grouped_cfgs_by_sold_out(goods_dict)
       if a_sold ~= b_sold then
         return not a_sold
       end
-      return (a.index or 0) < (b.index or 0)
+      return (a.index or 0) > (b.index or 0)
     end)
   end
 end
@@ -433,7 +505,7 @@ end
 
 function M:_restore_selection(selected_id)
   if not selected_id then
-    self:_select_first_item()
+    self:_select_initial_item()
     return
   end
   local cfg, item = self:_find_cfg_and_item_by_id(selected_id)
@@ -533,7 +605,7 @@ function M:_refresh_pass_state()
 end
 
 function M:_refresh_name()
-  local name = item_module:get_item_name_by_id(self._selected_cfg.id) or ""
+  local name = curio_emporium_module:get_gift_name(self._selected_cfg.id, self._selected_sdk_goods_data)
   UIUtil.set_text(self._txt_name, name)
 end
 
@@ -612,12 +684,7 @@ function M:_refresh_time()
     UIUtil.set_active(self._txt_time, false)
     return
   end
-  local endtime = cfg.endtime
-  if not endtime or endtime == "" then
-    UIUtil.set_active(self._txt_time, false)
-    return
-  end
-  local end_ts = curio_emporium_module:parse_endtime(endtime)
+  local end_ts = curio_emporium_module:get_gift_end_time(cfg)
   if end_ts <= 0 then
     UIUtil.set_active(self._txt_time, false)
     return
@@ -640,10 +707,10 @@ function M:_refresh_limit()
     return
   end
   if not cfg:goodsid_is_empty() then
-    local remain, total = curio_emporium_module:get_sdk_goods_limit(self._selected_sdk_goods_data)
-    if total then
+    local remain = curio_emporium_module:get_sdk_goods_limit(self._selected_sdk_goods_data)
+    if remain then
       UIUtil.set_active(self._txt_limit, true)
-      UIUtil.set_text_by_id(self._txt_limit, "Curio_Emporium_Good_Limit_Txt", remain, total)
+      UIUtil.set_text_by_id(self._txt_limit, "Curio_Emporium_Good_Limit_Txt", remain)
     else
       UIUtil.set_active(self._txt_limit, false)
     end
@@ -660,7 +727,7 @@ function M:_refresh_limit()
         remain = 0
       end
       UIUtil.set_active(self._txt_limit, true)
-      UIUtil.set_text_by_id(self._txt_limit, "Curio_Emporium_Good_Limit_Txt", remain, purchase_limit)
+      UIUtil.set_text_by_id(self._txt_limit, "Curio_Emporium_Good_Limit_Txt", remain)
     else
       UIUtil.set_active(self._txt_limit, false)
     end
@@ -730,13 +797,9 @@ function M:_refresh_buy_btn_state()
     return
   end
   UIUtil.set_active(self._btn_buy, true)
-  local endtime = cfg.endtime
-  if endtime and endtime ~= "" then
-    local end_ts = curio_emporium_module:parse_endtime(endtime)
-    if 0 < end_ts and end_ts <= TimeUtil.ServerUtcTimeSeconds then
-      self._btn_buy.interactable = false
-      return
-    end
+  if not curio_emporium_module:is_gift_activity_open(cfg) then
+    self._btn_buy.interactable = false
+    return
   end
   if not cfg:goodsid_is_empty() then
     if not curio_emporium_module:can_buy_sdk_goods(self._selected_sdk_goods_data) then
@@ -799,7 +862,7 @@ function M:_open_gift_dialog(cfg, has_goods_id)
   local items = curio_emporium_module:get_gift_item_list(cfg.id)
   local data = {
     items = items,
-    title = item_module:get_item_name_by_id(cfg.id) or "",
+    title = curio_emporium_module:get_gift_name(cfg.id, self._selected_sdk_goods_data),
     content_desc = UIUtil.get_text_by_id("Curio_Emporium_Good_Included_Tip"),
     gift_item_id = cfg.id,
     gift_item_num = 1,
@@ -821,9 +884,9 @@ function M:_open_gift_dialog(cfg, has_goods_id)
     end
     data.price_text = price_text
     data.show_top_coin = false
-    local remain, total = curio_emporium_module:get_sdk_goods_limit(self._selected_sdk_goods_data)
-    if total then
-      data.limit_text = UIUtil.get_text_by_id("Curio_Emporium_Good_Limit_Txt", remain, total)
+    local remain = curio_emporium_module:get_sdk_goods_limit(self._selected_sdk_goods_data)
+    if remain then
+      data.limit_text = UIUtil.get_text_by_id("Curio_Emporium_Good_Limit_Txt", remain)
     end
   else
     data.coin_id = cfg.costitemid or 0
@@ -837,7 +900,7 @@ function M:_open_gift_dialog(cfg, has_goods_id)
       if remain < 0 then
         remain = 0
       end
-      data.limit_text = UIUtil.get_text_by_id("Curio_Emporium_Good_Limit_Txt", remain, purchase_limit)
+      data.limit_text = UIUtil.get_text_by_id("Curio_Emporium_Good_Limit_Txt", remain)
     end
   end
   UIManagerInstance:open("UI/ConfirmView/CommonGiftDetailsDialog", data)
@@ -924,9 +987,7 @@ function M:_do_buy(cfg, num)
   local cfg_id = cfg.id
   if not cfg:goodsid_is_empty() then
     CsGameStoreModuleUtil.PayGoods(cfg.goodsid, function(ret, msg)
-      if ret == 0 then
-        curio_emporium_module:show_purchase_reward(cfg_id)
-      else
+      if ret ~= 0 then
         Logger.LogWarning("[CurioEmporiumHotSale] Pay failed, ret=" .. tostring(ret) .. " msg=" .. tostring(msg))
       end
       if is_null(self.game_obj) then
@@ -970,11 +1031,22 @@ function M:_on_info_click()
   if not self._selected_cfg then
     return
   end
-  local item_id = self._single_item_id or self._selected_cfg.id
-  if curio_emporium_module:is_month_card_gift(self._selected_cfg) then
-    item_id = self._selected_cfg.id
+  item_module:open_item_info_dialog(self:_get_info_item_id(self._selected_cfg))
+end
+
+function M:_get_info_item_id(cfg)
+  if cfg.showtype ~= 1 then
+    return cfg.id
   end
-  item_module:open_item_info_dialog(item_id)
+  local items = curio_emporium_module:get_gift_item_list(cfg.id)
+  if #items ~= 1 then
+    return cfg.id
+  end
+  local item_id = items[1].config_id
+  if not item_id or item_id <= 0 then
+    return cfg.id
+  end
+  return item_id
 end
 
 function M:_on_look_click()

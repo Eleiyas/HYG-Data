@@ -1,6 +1,7 @@
 local M = G.Class("TVShoppingListPanel", G.UIPanel)
 local base = G.UIPanel
 local item_group_cls_name = "UI/TVShopping/TVShoppingListGroupPanel"
+local FAVOR_INTRODUCTION_ID = 19
 
 function M:init()
   base.init(self)
@@ -22,9 +23,15 @@ end
 function M:on_enable()
   base.on_enable(self)
   self._is_close = false
-  self._tab_type = self:get_extra_data().tab_type
-  self._page_id = self:get_extra_data().page_id
-  self._main_tab_id = self:get_extra_data().main_tab_id
+  self:apply_page_data()
+end
+
+function M:apply_page_data()
+  local extra = self:get_extra_data() or {}
+  self._tab_type = extra.tab_type
+  self._page_id = extra.page_id
+  self._main_tab_id = extra.main_tab_id
+  self._locate_goods_id = extra.locate_goods_id
   self:_refresh_list(true)
 end
 
@@ -94,12 +101,12 @@ function M:_refresh_list(need_refresh_select)
     self:_set_sub_notice_favor_mode()
   else
     local page_data = tvshop_module:get_sub_page_data(self._tab_type, self._page_id)
-    goods = array_to_table(page_data.page.GoodList)
+    goods = self:_get_page_goods(page_data)
     if page_data.page_type == "TV_SHOP_PAGE_DAILY" then
       self._need_refresh_time = true
       self:_set_sub_notice_normal_mode(true)
     else
-      local main_tab_id = self._main_tab_id or tvshop_module:get_main_tab_id_for_sub(self._page_id)
+      local main_tab_id = self._main_tab_id or tvshop_module:get_main_tab_id_by_page_id(self._page_id)
       if main_tab_id and tvshop_module:is_main_tab_event(main_tab_id) then
         self._event_remain_seconds = tvshop_module:get_main_tab_remain_seconds(main_tab_id)
         if self._event_remain_seconds > 0 then
@@ -115,6 +122,15 @@ function M:_refresh_list(need_refresh_select)
     end
   end
   local group_goods = self:_packet_goods(goods, self._page_id)
+  if self._page_id == -1 then
+    if #group_goods == 0 then
+      table.insert(group_goods, {
+        goods = goods or {}
+      })
+    end
+    group_goods[1].title = UIUtil.get_text_by_id("TVShopping_FavorLimitShort", tvshop_module:get_favorite_count(), tvshop_module:get_favorite_limit())
+    group_goods[1].introduction_id = FAVOR_INTRODUCTION_ID
+  end
   local bg_style = self.holder and self.holder:get_bg_style() or 0
   for i, v in ipairs(group_goods) do
     if self._group_items[i] == nil then
@@ -129,17 +145,21 @@ function M:_refresh_list(need_refresh_select)
   end
   if need_refresh_select or self._page_id == -1 then
     if 0 < #group_goods then
-      local last_selected_data = self.holder:get_page_last_selected(self._page_id)
       local target_item, pos
-      if last_selected_data then
-        for i, group in ipairs(self._group_items) do
-          if group.is_active then
-            local item = group:find_item(last_selected_data.GoodsId)
-            if item and item.is_active then
-              target_item = item
-              pos = self.holder:get_page_last_position(self._page_id)
-              break
-            end
+      local locate_goods_id = self._locate_goods_id
+      self._locate_goods_id = nil
+      if locate_goods_id then
+        target_item = self:_find_item_in_groups(locate_goods_id)
+        if target_item then
+          pos = self:_calc_scroll_value_to_top(target_item)
+        end
+      end
+      if target_item == nil then
+        local last_selected_data = self.holder:get_page_last_selected(self._page_id)
+        if last_selected_data then
+          target_item = self:_find_item_in_groups(last_selected_data.GoodsId)
+          if target_item then
+            pos = self.holder:get_page_last_position(self._page_id)
           end
         end
       end
@@ -147,14 +167,48 @@ function M:_refresh_list(need_refresh_select)
         target_item = self._group_items[1]:get_first()
         pos = 1
       end
-      self._scroll_rect.verticalScrollbar.value = pos
-      self:_select_item_callback(target_item, pos)
+      if target_item == nil or target_item._raw_data == nil then
+        self:_select_item_callback(nil)
+      else
+        self._scroll_rect.verticalScrollbar.value = pos
+        self:_select_item_callback(target_item, pos)
+      end
     else
       self:_select_item_callback(nil)
     end
   else
     self:_select_item_callback(self._cur_select_item)
   end
+end
+
+function M:_find_item_in_groups(goods_id)
+  for _, group in ipairs(self._group_items) do
+    if group.is_active then
+      local item = group:find_item(goods_id)
+      if item and item.is_active then
+        return item
+      end
+    end
+  end
+  return nil
+end
+
+function M:_calc_scroll_value_to_top(item)
+  local content = self._trans_content
+  local viewport = self._scroll_rect.viewport
+  if item == nil or is_null(content) or is_null(viewport) or is_null(item.rect_trans) then
+    return 1
+  end
+  LayoutRebuilder.ForceRebuildLayoutImmediate(content)
+  local scrollable = content.rect.height - viewport.rect.height
+  if scrollable <= 0 then
+    return 1
+  end
+  local item_rect = item.rect_trans
+  local pivot_y = content:InverseTransformPoint(item_rect.position).y
+  local item_top = pivot_y + item_rect.rect.height * item_rect.pivot.y
+  local offset = math.max(0, math.min(content.rect.yMax - item_top, scrollable))
+  return 1 - offset / scrollable
 end
 
 function M:_packet_goods(goods, page_id)
@@ -175,7 +229,30 @@ function M:_packet_goods(goods, page_id)
   if #good_group == 0 and goods and 0 < #goods then
     table.insert(good_group, {goods = goods})
   end
+  local main_tab_id = self._main_tab_id or tvshop_module:get_main_tab_id_by_page_id(page_id)
+  if main_tab_id and tvshop_module:is_main_tab_event(main_tab_id) then
+    local page_name = cfg and cfg.pagename or ""
+    if page_name == nil or page_name == "" then
+      page_name = UIUtil.get_text_by_id("tvshoppagecfg_pagename_" .. tostring(page_id))
+    end
+    if page_name ~= nil and page_name ~= "" and page_name ~= "tvshoppagecfg_pagename_" .. tostring(page_id) then
+      for _, group in ipairs(good_group) do
+        if group.cfg and string.is_valid(group.cfg.goodstag) then
+          group.title = page_name
+        end
+      end
+    end
+  end
   return good_group
+end
+
+function M:_get_page_goods(page_data)
+  local raw_goods = {}
+  if page_data and page_data.page then
+    raw_goods = array_to_table(page_data.page.GoodList)
+  end
+  local main_tab_id = self._main_tab_id or tvshop_module:get_main_tab_id_by_page_id(self._page_id)
+  return tvshop_module:get_display_goods(self._page_id, main_tab_id, raw_goods)
 end
 
 function M:_build_packet_goods_data(goods, cfg)
@@ -232,7 +309,7 @@ function M:_select_item_callback(item, pos)
     self._cur_select_item:set_select(true)
     self.holder:refresh_select(item._raw_data, item._tab_type, item._page_id, position)
   else
-    self.holder:clear_select()
+    self.holder:clear_select(self._page_id == -1)
   end
 end
 
@@ -290,10 +367,7 @@ function M:_build_fresh_goods_map()
   if self._page_id == -1 then
     goods = tvshop_module:get_favorite_goods()
   else
-    local page_data = tvshop_module:get_sub_page_data(self._tab_type, self._page_id)
-    if page_data and page_data.page then
-      goods = array_to_table(page_data.page.GoodList)
-    end
+    goods = self:_get_page_goods(tvshop_module:get_sub_page_data(self._tab_type, self._page_id))
   end
   local map = {}
   if goods then
@@ -352,17 +426,9 @@ function M:_set_sub_notice_favor_mode()
   if not is_null(self._trans_icon) then
     UIUtil.set_active(self._trans_icon, false)
   end
-  self:_refresh_favor_notice_text()
-end
-
-function M:_refresh_favor_notice_text()
-  if is_null(self._text_time) then
-    return
+  if not is_null(self._text_time) then
+    UIUtil.set_active(self._text_time, false)
   end
-  UIUtil.set_active(self._text_time, true)
-  local count = tvshop_module:get_favorite_count()
-  local limit = tvshop_module:get_favorite_limit()
-  UIUtil.set_text_by_id(self._text_time, "TVShopping_FavorLimit", count, limit)
 end
 
 return M

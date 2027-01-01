@@ -30,7 +30,7 @@ function M:on_enable()
   EntityUtil.hide_or_show_avatar(player_module:get_player_guid(), false, 0.3)
   for type, data in pairs(self._progress_data) do
     data.value = 0
-    self._progress_data[type].panel:set_precent(0)
+    self._progress_data[type].panel:set_precent_immediately(0)
   end
   self._state_tip:SetState(0)
   self:refresh_fertilizer_blend_ui()
@@ -82,7 +82,8 @@ function M:_init_progress_data()
       text_ids = {
         title_lock = "FertilizerBlending_MoreValue1_Lock",
         title_unlock = "FertilizerBlending_MoreValue1",
-        info = "FertilizerBlending_MoreValue2"
+        info_lock = "FertilizerBlending_MoreValue2_Lock",
+        info_unlock = "FertilizerBlending_MoreValue2"
       }
     },
     [fertilizer_blend_module.element_type.nitrogen] = {
@@ -93,7 +94,8 @@ function M:_init_progress_data()
       text_ids = {
         title_lock = "FertilizerBlending_StrongValue1_Lock",
         title_unlock = "FertilizerBlending_StrongValue1",
-        info = "FertilizerBlending_StrongValue2"
+        info_lock = "FertilizerBlending_StrongValue2_Lock",
+        info_unlock = "FertilizerBlending_StrongValue2"
       }
     },
     [fertilizer_blend_module.element_type.phosphorus] = {
@@ -104,7 +106,8 @@ function M:_init_progress_data()
       text_ids = {
         title_lock = "FertilizerBlending_SpeedValue1_Lock",
         title_unlock = "FertilizerBlending_SpeedValue1",
-        info = "FertilizerBlending_SpeedValue2"
+        info_lock = "FertilizerBlending_SpeedValue2_Lock",
+        info_unlock = "FertilizerBlending_SpeedValue2"
       }
     }
   }
@@ -155,10 +158,11 @@ function M:_on_btn_show_tip_click(type)
   local text_ids = self._progress_data[type].text_ids
   if self._progress_data[type].panel:is_unlocked() then
     UIUtil.set_text_by_id(self._txt_tip_title, text_ids.title_unlock)
+    UIUtil.set_text_by_id(self._txt_tip_info, text_ids.info_unlock)
   else
     UIUtil.set_text_by_id(self._txt_tip_title, text_ids.title_lock)
+    UIUtil.set_text_by_id(self._txt_tip_info, text_ids.info_lock)
   end
-  UIUtil.set_text_by_id(self._txt_tip_info, text_ids.info)
   if not red_point_module:is_recorded_with_id(red_point_module.red_point_type.fertilizer_blend_knp, type) then
     red_point_module:record_with_id(red_point_module.red_point_type.fertilizer_blend_knp, type)
     self._progress_data[type].panel:refresh()
@@ -238,19 +242,26 @@ function M:_refresh_tips()
 end
 
 function M:_refresh_progress_ui()
+  local is_preview_unlocked = fertilizer_blend_module:is_element_unlocked(fertilizer_blend_module.element_type.nitrogen)
+  self._state_preview_unlock:SetState(is_preview_unlocked and 1 or 0)
   fertilizer_blend_module:refresh_elements_value()
   for type, data in pairs(self._progress_data) do
     data.value = fertilizer_blend_module:get_element_value(type)
     self._progress_data[type].panel:set_precent(100 * data.value / data.max)
   end
   local min, max, is_max = fertilizer_blend_module:get_preview_output_num()
+  UIUtil.set_active(self._trans_proportion_tip, is_preview_unlocked and is_max)
   if min == 0 and max == 0 then
     UIUtil.set_active(self._trans_consuming, false)
     self._state_output_max:SetState(0)
     return
   end
   UIUtil.set_active(self._trans_consuming, true)
-  UIUtil.set_text_by_id(self._txt_output, "Planting_Fertilizer_Num", string.format("%s~%s", TextMapFormatUtil.FormatInteger(min), TextMapFormatUtil.FormatInteger(max)))
+  if min ~= max then
+    UIUtil.set_text_by_id(self._txt_output, "Planting_Fertilizer_Num", string.format("%s~%s", TextMapFormatUtil.FormatInteger(min), TextMapFormatUtil.FormatInteger(max)))
+  else
+    UIUtil.set_text_by_id(self._txt_output, "Planting_Fertilizer_Num", TextMapFormatUtil.FormatInteger(min))
+  end
   self._state_output_max:SetState(is_max and 1 or 0)
   local consuming_seconds = fertilizer_blend_module:get_consuming_time_seconds(max)
   UIUtil.set_text(self._txt_time, UIUtil.format_left_time(consuming_seconds))
@@ -285,11 +296,13 @@ function M:on_update_bag_item_selected_num(server_data)
     self:refresh_cur_select_item_num(0)
     return
   end
-  if cur_num > remain then
-    cur_num = remain
-    self:refresh_cur_select_item_num(cur_num)
-  end
   local panel_max_num = math.min(server_data.Count, remain)
+  if not fertilizer_blend_module:has_selected_item(server_data.StackGuid) then
+    cur_num = fertilizer_blend_module:get_auto_put_in_num(server_data.ConfigId, panel_max_num)
+  else
+    cur_num = math.min(cur_num, panel_max_num)
+  end
+  self:refresh_cur_select_item_num(cur_num)
   self._stack_num_panel:change_state(EUIState.Show)
   self._stack_num_panel:show({
     cur_num = cur_num,

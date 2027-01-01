@@ -119,7 +119,11 @@ function M:_on_btn_add()
 end
 
 function M:_on_btn_item()
-  item_module:open_item_info_dialog(self._data.ItemConfigId, self._data.ItemCount, nil)
+  item_module:open_item_info_dialog(self._data.ItemConfigId, self._data.ItemCount, {
+    ConFigID = self._data.ItemConfigId,
+    Count = self._data.ItemCount,
+    ColorVariantId = self._data.ColorVariantId or 0
+  })
 end
 
 function M:_on_add_success()

@@ -87,6 +87,9 @@ function M:register_events()
   self:add_evt_listener(EventID.OnPasserByAddRecvSignalRecordNotify, function()
     self:_refresh_btn_record_red()
   end)
+  self:add_evt_listener(EventID.OnPasserByDelRecvSignalRecordNotify, function()
+    self:_refresh_btn_record_red()
+  end)
   self:add_evt_listener(EventID.OnFriendRequestingUidsNotify, function()
     self:_refresh_btn_interact_state()
   end)
@@ -159,17 +162,13 @@ function M:_add_ui_listener()
 end
 
 function M:_on_btn_interact_click()
-  if self._cur_info.SignalStrength >= social_module:get_passerby_cfg().friendsignalthreshold and not CsSocialModuleUtil.IsFriendRequestingByUid(self._cur_info.Uid) then
-    social_module:open_passerby_friends_yoo_hoo_info(true, {
-      nick_name = self._cur_info.Nickname
-    }, self._cur_info.Uid)
-    return
-  end
   local valid = true
+  local can_bond = self._cur_info.SignalStrength >= social_module:get_passerby_cfg().friendsignalthreshold and not CsSocialModuleUtil.IsFriendRequestingByUid(self._cur_info.Uid)
   local menus = {
     {
       desc = UIUtil.get_text_by_id("PASSER_ADD_FRIEND"),
       valid = valid,
+      is_highlight = can_bond,
       close = true,
       call_back_action = pack(self, M._add_friend)
     },
@@ -208,6 +207,9 @@ function M:_on_btn_fire_click()
   if self._cur_info == nil then
     return
   end
+  if social_module:try_block_friend_request_with_tip() then
+    return
+  end
   if self._cur_info.SignalStrength >= social_module:get_passerby_cfg().friendsignalthreshold then
     UIUtil.show_tips_by_text_id("PASSER_SIG_MAX")
     return
@@ -224,6 +226,9 @@ function M:_on_btn_fire_click()
 end
 
 function M:_on_btn_record_click()
+  if social_module:try_block_friend_system_with_tip() then
+    return
+  end
   social_module:open_passerby_recv_signal_record_info()
 end
 
@@ -235,6 +240,7 @@ function M:_on_btn_more_click()
   local menus_data = {
     show_position = CsUIUtil.CalculateCanvasLocalPosition(self._trans_more, UIManagerInstance.canvas_rect, 0.5, 1),
     state = 1,
+    uid = self._cur_info.Uid,
     menus = {
       {
         desc = top_str,
@@ -254,7 +260,7 @@ function M:_on_btn_more_click()
 end
 
 function M:_on_btn_introduction_click()
-  common_ui_module:show_introduction_dialog(common_ui_module.introduction_dialog_type.passerby_friend)
+  tutorial_module:open_tutorial_handbook_page_with_tutorial_id(5, 13, 1)
 end
 
 function M:_on_btn_star_lv_click()
@@ -363,7 +369,7 @@ function M:_refresh_bottom_ui()
 end
 
 function M:_is_sale_info_entry_valid()
-  return CsGeLianMarketModuleUtil.IsSelfUnlock() == true and SaleBoxSocialInfoView.is_self_stall_unlocked()
+  return CsGeLianMarketModuleUtil.QueryPlayerData(CS.miHoYo.HYG.GeLianMarketScope.Self).State.IsUnlock == true and SaleBoxSocialInfoView.is_self_stall_unlocked()
 end
 
 function M:_build_sale_info_menu_item()
@@ -478,6 +484,12 @@ function M:_add_friend()
     UIUtil.show_tips_by_text_id("PASSER_BY_FRIEND_WAIT")
     return
   end
+  if self._cur_info.SignalStrength >= social_module:get_passerby_cfg().friendsignalthreshold then
+    social_module:open_passerby_friends_yoo_hoo_info(true, {
+      nick_name = self._cur_info.Nickname
+    }, self._cur_info.Uid)
+    return
+  end
   social_module:open_add_friend_confirm_info(self._cur_info.Uid, false, self._cur_info.Nickname)
 end
 
@@ -568,6 +580,9 @@ function M:_refresh_btn_record_red()
 end
 
 function M:_set_top()
+  if social_module:try_block_friend_system_with_tip() then
+    return
+  end
   self:_hide_all_max_effect()
   if self._cur_info.ToppingTime > 0 then
     CsSocialModuleUtil.PasserByToppingReq(self._cur_info.Uid, false)
@@ -577,6 +592,9 @@ function M:_set_top()
 end
 
 function M:_delete()
+  if social_module:try_block_friend_system_with_tip() then
+    return
+  end
   CsSocialModuleUtil.PasserByDelReq(self._cur_info.Uid)
 end
 

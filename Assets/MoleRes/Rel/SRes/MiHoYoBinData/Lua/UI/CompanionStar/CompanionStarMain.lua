@@ -2,6 +2,18 @@ companion_star_module = companion_star_module or {}
 companion_star_module._open_seq = 0
 companion_star_module._open_input_locked = false
 
+function companion_star_module:is_stellar_bay_blocked()
+  return CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseStellarBay)
+end
+
+function companion_star_module:try_block_stellar_bay_with_tip()
+  if not self:is_stellar_bay_blocked() then
+    return false
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  return true
+end
+
 function companion_star_module:cancel_open_detail()
   self._open_seq = self._open_seq + 1
   if self._open_input_locked then
@@ -30,6 +42,10 @@ function companion_star_module:remove_event()
 end
 
 function companion_star_module:_open_detail(npc_id)
+  if self:try_block_stellar_bay_with_tip() then
+    EventCenter.Broadcast(EventID.Performance.OnStarMapDetailEnd, 0)
+    return
+  end
   local star_data = self:find_star_data(npc_id)
   if star_data then
     self:cancel_open_detail()
@@ -51,13 +67,13 @@ function companion_star_module:open_detail_by_npc_id(npc_id)
   if not npc_id or npc_id == 0 then
     return
   end
-  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseStellarBay) then
-    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  if self:try_block_stellar_bay_with_tip() then
     return
   end
   if not CsCompanionStarModuleUtil.ExchangedContact(npc_id) then
     return
   end
+  self:refresh_all_unlock_data()
   local star_data = self:find_star_data(npc_id)
   if star_data then
     self:cancel_open_detail()
@@ -78,8 +94,7 @@ function companion_star_module:open_detail_by_npc_id(npc_id)
 end
 
 function companion_star_module:open_detail()
-  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseStellarBay) then
-    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+  if self:try_block_stellar_bay_with_tip() then
     return
   end
   companion_star_module:start_debug_timer_log()

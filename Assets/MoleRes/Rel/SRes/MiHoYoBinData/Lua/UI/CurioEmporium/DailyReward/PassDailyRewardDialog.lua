@@ -12,6 +12,7 @@ function M:init()
   base.init(self)
   self.config.prefab_path = "UI/CurioEmporium/PassDailyRewardDialog"
   self.config.type = EUIType.Dialog
+  self.config.input_lock_type = input_lock_type.lock_all
 end
 
 function M:on_create()
@@ -27,6 +28,8 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self._notify_version = nil
+  self._reward_items = nil
   self:_refresh_reward_state()
 end
 
@@ -39,8 +42,28 @@ function M:on_close()
 end
 
 function M:close_self()
-  CsGameStoreModuleUtil.ClearDailyRewardNotify()
+  local notify_version = self._notify_version
+  local items = self._reward_items or {}
   base.close_self(self)
+  
+  local function clear_notify()
+    if CsGameStoreModuleUtil.IsNull() then
+      return
+    end
+    if notify_version then
+      CsGameStoreModuleUtil.TryClearDailyRewardNotify(notify_version)
+    end
+  end
+  
+  if #items <= 0 then
+    clear_notify()
+    return
+  end
+  local guid = item_module:open_get_item_common_dialog(items, {after_close_callback = clear_notify})
+  if guid == nil then
+    Logger.LogWarning("[PassDailyRewardDialog] open GetItemCommonDialog failed, clear notify directly")
+    clear_notify()
+  end
 end
 
 function M:on_destroy()
@@ -65,6 +88,8 @@ function M:_refresh_reward_state()
     Logger.LogWarning("[PassDailyRewardDialog] DailyRewardNotify is nil")
     return
   end
+  self._notify_version = CsGameStoreModuleUtil.GetDailyRewardNotifyVersion()
+  self._reward_items = self:_collect_merged_reward_items()
   local has_monthly_pass = not is_null(notify.VipCardReward)
   local has_battle_pass = not is_null(notify.BpReward)
   if has_monthly_pass and self._monthly_pass_panel then
@@ -82,6 +107,41 @@ function M:_refresh_reward_state()
   else
     Logger.LogWarning("[PassDailyRewardDialog] DailyRewardNotify contains no reward data")
   end
+end
+
+function M:_collect_merged_reward_items()
+  local items = {}
+  local notify = CsGameStoreModuleUtil.HasDailyRewardNotify() and CsGameStoreModuleUtil.GetDailyRewardNotify() or nil
+  if is_null(notify) then
+    return items
+  end
+  local index_by_id = {}
+  
+  local function append(item_list)
+    local count = is_null(item_list) and 0 or item_list.Count
+    for i = 0, count - 1 do
+      local item = item_list[i]
+      local item_id = tonumber(item.ItemId) or 0
+      local item_count = tonumber(item.ItemCount) or 0
+      if 0 < item_id and 0 < item_count then
+        local idx = index_by_id[item_id]
+        if idx then
+          items[idx].num = items[idx].num + item_count
+        else
+          table.insert(items, {id = item_id, num = item_count})
+          index_by_id[item_id] = #items
+        end
+      end
+    end
+  end
+  
+  if not is_null(notify.VipCardReward) then
+    append(notify.VipCardReward.ItemList)
+  end
+  if not is_null(notify.BpReward) then
+    append(notify.BpReward.ItemList)
+  end
+  return items
 end
 
 return M

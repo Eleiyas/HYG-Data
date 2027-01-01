@@ -71,8 +71,14 @@ end
 
 function M:_refresh_info(cfg)
   UIUtil.set_text(self._txt_lv, tostring(self._level))
-  UIUtil.set_text(self._txt_title, cfg.levelname)
-  UIUtil.set_text(self._txt_describe, cfg.leveldescribe)
+  local descriptions = lua_str_split(cfg.leveldescribe or "", ";")
+  UIUtil.set_text(self._txt_title, descriptions[1] or "")
+  local describe = descriptions[2]
+  local has_describe = string.is_valid(describe)
+  UIUtil.set_active(self._txt_describe, has_describe)
+  if has_describe then
+    UIUtil.set_text(self._txt_describe, describe)
+  end
 end
 
 function M:_refresh_reward()

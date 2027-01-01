@@ -31,11 +31,11 @@ function M:register_events()
     self:set_select_item_index(0)
     local event_value = back_bag_module:get_replace_item_type()
     back_bag_module:set_replace_item_type(back_bag_module.replace_item_type.none)
-    UIManagerInstance:close(self.guid)
+    self:close_self()
     EventCenter.Broadcast(EventID.Performance.OnReplaceBagEnd, event_value)
   end)
   self:add_evt_listener(EventID.LuaUpdateDepotData, function(change_data)
-    UIManagerInstance:close(self.guid)
+    self:close_self()
     EventCenter.Broadcast(EventID.Performance.OnReplaceBagEnd, back_bag_module.replace_item_type.move_to_warehouse)
   end)
   self:add_lua_listener(lua_event_module.event_type.close_item_num_dialog, function(is_close)
@@ -68,7 +68,7 @@ function M:_on_btn_close_click()
     return
   end
   self._is_close = true
-  UIManagerInstance:close(self.guid)
+  self:close_self()
   EventCenter.Broadcast(EventID.Performance.OnReplaceBagEnd, back_bag_module:get_replace_item_type())
   back_bag_module:set_replace_item_type(back_bag_module.replace_item_type.none)
 end

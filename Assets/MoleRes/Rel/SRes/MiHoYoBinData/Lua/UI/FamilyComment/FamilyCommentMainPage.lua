@@ -54,6 +54,9 @@ function M:register_events()
   self:add_lua_listener(lua_event_module.event_type.family_comment_like_changed, function()
     self:_refresh_like()
   end)
+  self:add_evt_listener(EventID.OnMessageBoardLighthouseVisibilityChange, function()
+    self:_refresh_permission_status()
+  end)
 end
 
 function M:bind_input_action()
@@ -107,6 +110,7 @@ function M:_on_btn_social_level_click()
 end
 
 function M:_on_btn_setting_click()
+  family_comment_module:open_setting_dialog()
 end
 
 function M:_on_btn_info_click()
@@ -124,11 +128,19 @@ end
 
 function M:_refresh_states()
   self._ui_top_state:SetState(self._is_owner and 0 or 1)
-  self._ui_bottom_state:SetState(self._is_owner and 0 or 1)
+  local bottom_state = self._is_owner and 0 or 1
+  if self._is_owner and #self._comments == 0 and #family_comment_module:get_hot_tags() == 0 then
+    bottom_state = 2
+  end
+  self._ui_bottom_state:SetState(bottom_state)
   self._ui_comment_state:SetState(0 < #self._comments and 1 or 0)
   self._btn_edit_comments.interactable = self._is_owner
   UIUtil.set_text(self._txt_comment_count, TextMapFormatUtil.FormatInteger(#self._comments))
-  UIUtil.set_text_by_id(self._txt_permission_status, "Liuyanban_Public")
+  self:_refresh_permission_status()
+end
+
+function M:_refresh_permission_status()
+  UIUtil.set_text_by_id(self._txt_permission_status, family_comment_module:get_lighthouse_visibility_status_text_id())
 end
 
 function M:_refresh_like()
@@ -226,6 +238,7 @@ function M:on_delete_panel_delete()
     end
   end
   if #guid_list == 0 and #tag_list == 0 then
+    UIUtil.show_tips_by_text_id("Liuyanban_Delete_No_Selected")
     return
   end
   family_comment_module:open_delete_confirm_dialog({
@@ -239,7 +252,6 @@ function M:_on_delete_confirm(guid_list, tag_list)
   family_comment_module:delete_comments(guid_list)
   family_comment_module:delete_tags(tag_list)
   self:_set_edit_mode(false)
-  return true
 end
 
 function M:_refresh_social_level()

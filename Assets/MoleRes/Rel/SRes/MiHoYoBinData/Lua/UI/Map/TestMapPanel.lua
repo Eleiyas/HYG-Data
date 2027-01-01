@@ -33,11 +33,13 @@ function M:on_create()
   self._guid_to_other_scene_panel = {}
   self._guid_to_other_scene_panel_creating = {}
   self._guid_to_other_scene_player_names = {}
+  self._session_id = 0
   self._neighbor_panel = self:add_panel(neighbor_panel_class_name, self._trans_neighbor)
 end
 
 function M:on_enable()
   base.on_enable(self)
+  self._session_id = self._session_id + 1
   if not self._enabled then
     EventCenter.Broadcast(EventID.OnMapPageOpened)
     self._enabled = true
@@ -49,7 +51,6 @@ function M:on_enable()
   self._zoom_sen = CsAssetConfigManagerUtil.MainMapConfig.ZoomSpeed
   self._zoom_att = CsAssetConfigManagerUtil.MainMapConfig.ZoomAtt
   self._pinch_zoom_sensitivity = CsAssetConfigManagerUtil.MainMapConfig.ZoomSpeedPinch
-  EventCenter.Broadcast(EventID.LuaSetOverheadHintShowState, false)
   self:_check_current_map_mode()
   self._map_bubble:Register()
   self._initial_yaw = CsAssetConfigManagerUtil.MainMapConfig.CamInitialYaw
@@ -248,7 +249,7 @@ function M:turn_off_all_toggles_in_tab(loaded_icons)
 end
 
 function M:on_disable()
-  EventCenter.Broadcast(EventID.LuaSetOverheadHintShowState, true)
+  self._session_id = self._session_id + 1
   if self._handle_to_icon_panel then
     for handle, panel in pairs(self._handle_to_icon_panel) do
       if panel and not_null(panel.trans) then
@@ -396,6 +397,9 @@ end
 
 function M:register_locator_panel(handle, config)
   if self._handle_to_locator_panel[handle.Value] then
+    return
+  end
+  if is_null(config.SideIconSprite) or is_null(config.MiniModelPrefab) then
     return
   end
   local locator_type = config:GetLocatorType()
@@ -685,7 +689,12 @@ function M:register_2d_icon(renderer)
   if not self._handle_to_icon_panel then
     self._handle_to_icon_panel = {}
   end
+  local session_id = self._session_id
   self.holder:load_prefab_async(map_icon_prefab_path, function(obj)
+    if session_id ~= self._session_id then
+      UIUtil.destroy_go(obj)
+      return
+    end
     local panel = self:add_panel(map_icon_panel_class_name, obj, {renderer = renderer})
     self._handle_to_icon_panel[handle.Value] = panel
     panel:set_active(true)
@@ -714,7 +723,12 @@ function M:register_other_player_name(renderer)
   if not self._handle_to_player_name_panel then
     self._handle_to_player_name_panel = {}
   end
+  local session_id = self._session_id
   self.holder:load_prefab_async(other_player_name_prefab_path, function(obj)
+    if session_id ~= self._session_id then
+      UIUtil.destroy_go(obj)
+      return
+    end
     local panel = self:add_panel(other_player_name_class_name, obj, {
       renderer = renderer,
       trans_hot_zone = self._trans_map_2d_name_hot_zone
@@ -745,23 +759,39 @@ function M:on_other_player_info_change()
 end
 
 function M:_update_other_player_in_other_scene()
-  local valid_uids = {}
+  local valid_player_info = {}
   local visitor_infos_dic = CsSocialModuleUtil.GetAllVisitorInfos()
   local visitor_infos = dic_to_list_table(visitor_infos_dic)
   for _, visitor_info in ipairs(visitor_infos) do
-    valid_uids[visitor_info.VisitorUid] = true
+    valid_player_info[visitor_info.VisitorUid] = {
+      scene_id = visitor_info.SceneId,
+      player_name = visitor_info.NickName
+    }
   end
   local world_owner_uid = CsGameplayUtilitiesPlayerUtil.GetWorldOwnerUid()
-  if world_owner_uid ~= 0 then
-    valid_uids[world_owner_uid] = true
+  local world_owner_info = CsWorldInfoLuaBridgeUtil.GetWorldOwnerInfo()
+  if world_owner_info ~= nil and world_owner_info.PlayerUid ~= 0 then
+    valid_player_info[world_owner_info.PlayerUid] = {
+      scene_id = world_owner_info.SceneId,
+      player_name = world_owner_info.NickName
+    }
+  elseif world_owner_uid ~= 0 then
+    valid_player_info[world_owner_uid] = {scene_id = 0, player_name = nil}
   end
   local player_infos_dic = CsSocialModuleUtil.GetWorldPlayerBriefInfos()
   local player_infos = dic_to_list_table(player_infos_dic)
-  self._guid_to_other_scene_player_names = {}
   for _, info in ipairs(player_infos) do
-    local scene_id = info.SceneId
-    local is_local = CsMap3DManagerUtil.IsLocalPlayerByUid(info.PlayerUid)
-    if not is_local and valid_uids[info.PlayerUid] and scene_id ~= GameSceneCfg.MainLevelId and scene_id ~= GameSceneCfg.LoginSceneId then
+    local player_info = valid_player_info[info.PlayerUid]
+    if player_info ~= nil then
+      player_info.scene_id = info.SceneId
+      player_info.player_name = info.NickName
+    end
+  end
+  self._guid_to_other_scene_player_names = {}
+  for player_uid, player_info in pairs(valid_player_info) do
+    local scene_id = player_info.scene_id
+    local is_local = CsMap3DManagerUtil.IsLocalPlayerByUid(player_uid)
+    if not is_local and scene_id ~= 0 and scene_id ~= GameSceneCfg.MainLevelId and scene_id ~= GameSceneCfg.LoginSceneId then
       local guid = CsMiTaiModuleUtil.GetHouseEntityGuidBySceneId(scene_id)
       if guid ~= 0 and self._guid_to_other_scene_panel[guid] == nil and not self._guid_to_other_scene_panel_creating[guid] then
         self._guid_to_other_scene_panel_creating[guid] = true
@@ -782,7 +812,7 @@ function M:_update_other_player_in_other_scene()
       if self._guid_to_other_scene_player_names[guid] == nil then
         self._guid_to_other_scene_player_names[guid] = {}
       end
-      table.insert(self._guid_to_other_scene_player_names[guid], info.NickName)
+      table.insert(self._guid_to_other_scene_player_names[guid], player_info.player_name)
     end
   end
   local guids_to_remove = {}
@@ -818,7 +848,12 @@ function M:register_task_tracking_icon(renderer, is_exact)
   if not self._handle_to_task_tracking_icon_panel then
     self._handle_to_task_tracking_icon_panel = {}
   end
+  local session_id = self._session_id
   self.holder:load_prefab_async(task_tracking_prefab_path, function(obj)
+    if session_id ~= self._session_id then
+      UIUtil.destroy_go(obj)
+      return
+    end
     local panel = self:add_panel(task_tracking_group_class_name, obj, {renderer = renderer, is_exact = is_exact})
     self._handle_to_task_tracking_icon_panel[handle.Value] = panel
     panel:set_active(true)

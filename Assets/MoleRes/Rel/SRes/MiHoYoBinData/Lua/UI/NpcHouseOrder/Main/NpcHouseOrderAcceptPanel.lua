@@ -63,7 +63,7 @@ function M:_on_btn_accept_click()
             npc_house_order_module:play_accept_performance()
           end
         else
-          GameSceneUtility.JumpToNpcHouse(npc_house_order_module.house_order_data.npc_id)
+          CsGameplayUtilitiesSceneUtil.JumpToNpcHouseByPlayerRequest(npc_house_order_module.house_order_data.npc_id)
         end
       end
     end)

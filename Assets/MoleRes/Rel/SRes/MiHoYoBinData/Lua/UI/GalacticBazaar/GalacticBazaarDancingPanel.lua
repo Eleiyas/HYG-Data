@@ -11,6 +11,18 @@ function M:on_create()
   base.on_create(self)
   self:_add_btn_listener()
   self._callback = nil
+  
+  function self._action_dispatcher(input)
+    if self._callback then
+      self._callback(input)
+    end
+  end
+  
+  self._action_items = {
+    pc = {},
+    mobile = {}
+  }
+  self._player_items = {}
   self._action_item_pool = {
     pool = {},
     active = {}
@@ -34,12 +46,6 @@ end
 
 function M:on_enable()
   base.on_enable(self)
-  self._player_have = {
-    [1] = 0,
-    [2] = 0,
-    [3] = 0,
-    [4] = 0
-  }
   self._id_to_btn = {}
   self._player_uid_to_cls = {}
   UIUtil.set_active(self._txt_popu, false)
@@ -151,36 +157,50 @@ end
 function M:refresh_view(callback)
   UIUtil.set_active(self._trans_score, galactic_bazaar_module.is_show_score)
   self._callback = callback
+  self._max_count_down = galactic_bazaar_module.pre_count_down or 0
+  self:_refresh_count_down_slider(self._max_count_down)
   self:_set_action()
 end
 
 function M:_set_action()
   local action_list = galactic_bazaar_module:get_dancing_action_list()
-  if not InputManagerIns.is_touch() then
-    self._platform_state:SetState(0)
-    local pc_action_left = self:add_panel(self._action_item_cls, self._trans_pc_left)
-    pc_action_left:set_data(action_list[1], self._callback)
-    self._id_to_btn[action_list[1].id] = pc_action_left:get_btn()
-    self._id_to_btn[action_list[1].id]:SetState(1)
-    local pc_action_right = self:add_panel(self._action_item_cls, self._trans_pc_right)
-    pc_action_right:set_data(action_list[3], self._callback)
-    self._id_to_btn[action_list[3].id] = pc_action_right:get_btn()
-    self._id_to_btn[action_list[3].id]:SetState(1)
-    local pc_action_center = self:add_panel(self._action_item_cls, self._trans_pc_up)
-    pc_action_center:set_data(action_list[2], self._callback)
-    self._id_to_btn[action_list[2].id] = pc_action_center:get_btn()
-    self._id_to_btn[action_list[2].id]:SetState(1)
-  else
-    self._platform_state:SetState(1)
-    local mobile_action_left = self:add_panel(self._action_item_cls, self._trans_mob_left)
-    mobile_action_left:set_data(action_list[1], self._callback)
-    self._id_to_btn[action_list[1].id] = mobile_action_left:get_btn()
-    local mobile_action_right = self:add_panel(self._action_item_cls, self._trans_mob_right)
-    mobile_action_right:set_data(action_list[3], self._callback)
-    self._id_to_btn[action_list[3].id] = mobile_action_right:get_btn()
-    local mobile_action_center = self:add_panel(self._action_item_cls, self._trans_mob_up)
-    mobile_action_center:set_data(action_list[2], self._callback)
-    self._id_to_btn[action_list[2].id] = mobile_action_center:get_btn()
+  self._is_touch = InputManagerIns.is_touch()
+  local mode = self._is_touch and "mobile" or "pc"
+  local trans_list = self._is_touch and {
+    self._trans_mob_left,
+    self._trans_mob_up,
+    self._trans_mob_right
+  } or {
+    self._trans_pc_left,
+    self._trans_pc_up,
+    self._trans_pc_right
+  }
+  self._platform_state:SetState(self._is_touch and 1 or 0)
+  self._id_to_btn = {}
+  for cached_mode, items in pairs(self._action_items) do
+    for _, item in pairs(items) do
+      item:set_active(cached_mode == mode)
+    end
+  end
+  local items = self._action_items[mode]
+  for index, cfg in ipairs(action_list) do
+    local item = items[index]
+    if not item then
+      item = self:add_panel(self._action_item_cls, trans_list[index])
+      items[index] = item
+      item:set_data(cfg, self._action_dispatcher)
+    else
+      item._cfg = cfg
+      if not_null(item._action_state) then
+        item._action_state:SetState(cfg.uistate)
+      end
+    end
+    item:set_active(true)
+    local btn = item:get_btn()
+    self._id_to_btn[cfg.id] = btn
+    if not self._is_touch then
+      btn:SetState(1)
+    end
   end
 end
 
@@ -189,24 +209,26 @@ function M:_set_player_score()
   if galactic_bazaar_module.dancing_person_list == nil then
     galactic_bazaar_module.dancing_person_list = {}
   end
+  local players_by_slot = {}
   for _, player_info in ipairs(galactic_bazaar_module.dancing_person_list) do
     local index = CsSceneActivityModuleUtil.GetPlayerLocationIndex(player_info.PlayerUid)
-    local player_trans = self._trans_player_list[index]
-    if 1 <= index and index <= 4 and not is_null(player_trans) then
-      local item = self:add_panel(self._player_item_cls, player_trans)
-      UIUtil.set_active(player_trans, true)
-      self._player_have[index] = 1
-      item:set_data(player_info)
-      self._player_uid_to_cls[player_info.PlayerUid] = item
+    if index and 1 <= index and index <= 4 and not is_null(self._trans_player_list[index]) then
+      players_by_slot[index] = player_info
     else
       Logger.LogError("GalacticBazaarDancingPanel invalid player slot, uid=" .. tostring(player_info.PlayerUid) .. ", slot=" .. tostring(index))
     end
   end
-  for index, state in pairs(self._player_have) do
-    if state == 0 then
-      local item = self:add_panel(self._player_item_cls, self._trans_player_list[index])
-      UIUtil.set_active(self._trans_player_list[index], true)
-      item:set_data()
+  for index, player_trans in pairs(self._trans_player_list) do
+    local item = self._player_items[index]
+    if not item then
+      item = self:add_panel(self._player_item_cls, player_trans)
+      self._player_items[index] = item
+    end
+    UIUtil.set_active(player_trans, true)
+    local player_info = players_by_slot[index]
+    item:set_data(player_info)
+    if player_info then
+      self._player_uid_to_cls[player_info.PlayerUid] = item
     end
   end
 end

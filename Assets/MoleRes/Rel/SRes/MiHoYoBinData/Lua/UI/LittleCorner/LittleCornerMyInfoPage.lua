@@ -90,6 +90,7 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_ui_listener()
   self._waterfall_scroll_post_list:RegisterReachBottomAction(pack(self, M._on_reach_bottom))
   self._coin_view = self:add_panel(coin_item_view_cls, self._obj_coin_item, {
@@ -134,6 +135,7 @@ function M:on_enable()
   base.on_enable(self)
   self:_refresh_user_info()
   self:_request_post_list()
+  self:_refresh_post_items_red_point()
   self:_try_show_creator_level_up_dialog()
 end
 
@@ -184,6 +186,7 @@ function M:register_events()
   end)
   self:add_lua_listener(lua_event_module.event_type.on_little_corner_reward_notify_reddot_state_event, function()
     self:_refresh_creator_level_red_point()
+    self:_refresh_post_items_red_point()
   end)
   self:add_evt_listener(EventID.OnXhsHomepageBgUpdated, function()
     self:_refresh_bg()
@@ -780,8 +783,15 @@ function M:_refresh_post_item(trans, index)
   end
   self._item_extra.post_view = post_view
   self._item_extra.enable_pin = self._is_self and self._cur_panel_type == panel_type_enum.my_page
+  self._item_extra.show_interact_red_point = self._is_self and self._cur_panel_type == panel_type_enum.my_page
   cls_obj:set_extra_data(self._item_extra)
   cls_obj:force_refresh()
+end
+
+function M:_refresh_post_items_red_point()
+  for _, item in pairs(self._post_items) do
+    item:refresh_interact_red_point()
+  end
 end
 
 return M

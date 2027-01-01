@@ -62,7 +62,9 @@ end
 
 local function _put_away(option_value, option)
   local guid = player_module:get_player_guid()
-  CsToolUtil.UnequipToolSpecificByMakeGuid(guid, option_value.MakeGUID)
+  local held_item = CsPacketModuleUtil.GetHeldItemInStack(option_value)
+  local make_guid = is_null(held_item) and option_value.MakeGUID or held_item.MakeGUID
+  CsToolUtil.UnequipToolSpecificByMakeGuid(guid, make_guid)
   return true
 end
 
@@ -88,7 +90,7 @@ local function _open(option_value, option)
     end
   elseif item_module:is_flyer(0, option_value.idCfg) then
     item_module:add_leaflet_data(option_value)
-  elseif item_module:is_drift_box(0, option_value.idCfg) or item_module:is_paperplane(0, option_value.idCfg) then
+  elseif item_module:is_drift_box(0, option_value.idCfg) or item_module:is_paperplane(0, option_value.idCfg) or item_module:is_birthday_npc_gift(0, option_value.idCfg) then
     UIManagerInstance:open("UI/InGameLetter/DriftPaperPage", option_value)
   elseif item_module:is_xmeishe_xoidse(0, option_value.idCfg) then
     _open_xmeishe_xoidse(option_value, 1)
@@ -222,10 +224,9 @@ local function _eat(option_value, option, on_eat)
         end
       end
     end
-    local target_item = CsPacketModuleUtil.GetFoodTarget(option_value)
-    CsPacketModuleUtil.EatFood(target_item)
+    CsPacketModuleUtil.EatFood(option_value)
     if on_eat ~= nil then
-      on_eat(target_item)
+      on_eat(option_value)
     end
   end
   
@@ -245,8 +246,7 @@ end
 
 local function _hold_food_in_hand(option_value, option)
   local guid = player_module:get_player_guid()
-  local target_item = CsPacketModuleUtil.GetFoodTarget(option_value)
-  CsToolUtil.EquipToolByMakeGuid(guid, target_item.MakeGUID)
+  CsToolUtil.EquipToolByMakeGuid(guid, option_value.MakeGUID)
   return true
 end
 
@@ -277,9 +277,8 @@ local function _wrap_gift(option_value, option)
 end
 
 local function _decorate_with_food_here(option_value, option)
-  local target_item = CsPacketModuleUtil.GetFoodTarget(option_value)
   lua_event_module:send_event(lua_event_module.event_type.hide_packet_page, nil)
-  open_lua_ui_module:open_lua_ui(open_lua_ui_module.lua_ui_type.area_select_tool, {target_item})
+  open_lua_ui_module:open_lua_ui(open_lua_ui_module.lua_ui_type.area_select_tool, {option_value})
   return true
 end
 
@@ -541,6 +540,26 @@ local function _gift_bp_coupon(option_value, option)
   return theme_season_module:open_bp_gift_dialog(option_value.ConFigID)
 end
 
+local function _use_bp_coupon(option_value, option)
+  theme_season_module:try_use_unlock_bp_item(option_value)
+  return false
+end
+
+local SELECT_GIFT_PACK_CLAIM_DIALOG_PATH = "UI/ConfirmView/CommonGiftClaimDialog"
+
+local function _open_select_gift_pack(option_value, option)
+  UIManagerInstance:open(SELECT_GIFT_PACK_CLAIM_DIALOG_PATH, {
+    item_data = option_value,
+    gift_item_id = option_value.ConFigID
+  })
+  return false
+end
+
+local function _preview_select_gift_pack(option_value, option)
+  item_module:open_n_choose_k_box_preview(option_value.ConFigID, option_value)
+  return false
+end
+
 item_module.item_option_function_type = {
   decorate = 1,
   put_down = 2,
@@ -592,7 +611,10 @@ item_module.item_option_function_type = {
   view_birthday_photo = 49,
   give_gift = 50,
   wrap_gift = 51,
-  gift_bp_coupon = 52
+  gift_bp_coupon = 52,
+  use_bp_coupon = 53,
+  open_select_gift_pack = 54,
+  preview_select_gift_pack = 55
 }
 local item_option_functions = {
   [item_module.item_option_function_type.decorate] = _decorate,
@@ -645,7 +667,10 @@ local item_option_functions = {
   [item_module.item_option_function_type.view_birthday_photo] = _view_birthday_photo,
   [item_module.item_option_function_type.give_gift] = _give_gift,
   [item_module.item_option_function_type.wrap_gift] = _wrap_gift,
-  [item_module.item_option_function_type.gift_bp_coupon] = _gift_bp_coupon
+  [item_module.item_option_function_type.gift_bp_coupon] = _gift_bp_coupon,
+  [item_module.item_option_function_type.use_bp_coupon] = _use_bp_coupon,
+  [item_module.item_option_function_type.open_select_gift_pack] = _open_select_gift_pack,
+  [item_module.item_option_function_type.preview_select_gift_pack] = _preview_select_gift_pack
 }
 
 function item_module:use_item_new(option_value, option)
@@ -711,7 +736,32 @@ function item_module:_show_drop_item_fail_tips(fail_result, drop_type)
   end
 end
 
+local LOBSTER_HOLD_ITEM_IDS = {
+  [90068] = true,
+  [90069] = true,
+  [90070] = true,
+  [90071] = true
+}
+
+local function _try_block_lobster_headwear_with_tip(cfg_id)
+  local hold_id = CsToolUtil.GetCurrentToolConfigId(player_module:get_player_guid()) or 0
+  if not LOBSTER_HOLD_ITEM_IDS[hold_id] then
+    return false
+  end
+  if not TagUtil.config_has_tag(cfg_id, EntityTagTags.Tags.clothing_headwear) then
+    return false
+  end
+  UIUtil.show_tips_by_text_id("Tip_LobsterBanCloth")
+  return true
+end
+
 function item_module:set_clothe_equip_state(is_put_on, cfg_id, make_guid, npc_id)
+  if (npc_id == nil or npc_id <= 0) and appearance_module:try_block_dress_up_with_tip() then
+    return
+  end
+  if (npc_id == nil or npc_id <= 0) and _try_block_lobster_headwear_with_tip(cfg_id) then
+    return
+  end
   local guid
   if npc_id == nil or npc_id <= 0 then
     guid = player_module:get_player_guid()

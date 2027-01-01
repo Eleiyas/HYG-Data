@@ -114,6 +114,7 @@ function M:register_events()
   self:add_evt_listener(EventID.OnUpdateConditionNotify, pack(self, M._on_update_condition_notify))
   self:add_evt_listener(EventID.OnActivityDataChanged, pack(self, M._on_activity_data_changed))
   self:add_evt_listener(EventID.OnActivityRemoved, pack(self, M._on_activity_removed))
+  self:add_evt_listener(EventID.LuaChangePacket, pack(self, M._on_bag_change))
 end
 
 function M:_on_activity_removed(activity_id)
@@ -130,7 +131,7 @@ function M:_show_activity_end_dialog()
   self._activity_end_dialog_shown = true
   local popup = UIUtil.get_confirm_popup()
   popup:set_style(ConfirmPopupStyle.ForcedPopup)
-  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, nil)
+  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, UIUtil.get_text_by_id("Activity_EndDialog_Title"))
   popup:set_callbacks(function()
     self:_on_click_close()
   end)
@@ -501,6 +502,10 @@ function M:_on_click_buy()
         if is_buy_submitted then
           return false
         end
+        if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseSpringCoinShop) then
+          CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+          return false
+        end
         if not self:_begin_buy_request() then
           return false
         end
@@ -704,24 +709,86 @@ function M:_refresh_right_info(goods)
       if cfg ~= nil then
         UIUtil.set_active(self._text_item_name, true)
         UIUtil.set_text(self._text_item_name, cfg.name)
+        if self._ui_state_group_quality ~= nil then
+          UIUtil.set_active(self._ui_state_group_quality, true)
+          self._ui_state_group_quality:SetState(cfg.rank)
+        end
       else
         UIUtil.set_active(self._text_item_name, false)
+        if self._ui_state_group_quality ~= nil then
+          UIUtil.set_active(self._ui_state_group_quality, false)
+        end
       end
     else
       UIUtil.set_active(self._text_item_name, false)
+      if self._ui_state_group_quality ~= nil then
+        UIUtil.set_active(self._ui_state_group_quality, false)
+      end
     end
   end
   if self._text_own ~= nil then
     UIUtil.set_active(self._text_own, has_valid_item)
-    local own_num = 0 < item_id and (CsPacketModuleUtil.GetItemNum(item_id) or 0) or 0
-    if self:_is_reaction_card_unlocked(item_id) then
-      own_num = 1
-    end
-    UIUtil.set_text_by_id(self._text_own, "SpringFestival_Shopping_Item_Own", tostring(own_num))
   end
+  self:_refresh_own_num(item_id)
   self._selected_goods_can_buy = self:_calc_goods_can_buy(goods)
   self:_refresh_lock_state(goods)
   self:_refresh_size_txt(item_id)
+end
+
+function M:_refresh_own_num(item_id)
+  if self._text_own == nil then
+    return
+  end
+  local own_num = 0 < item_id and (CsPacketModuleUtil.GetItemNum(item_id) or 0) or 0
+  if self:_is_reaction_card_unlocked(item_id) then
+    own_num = 1
+  end
+  UIUtil.set_text(self._text_own, tostring(own_num))
+end
+
+function M:_on_bag_change(change_data)
+  if self._is_close or change_data == nil then
+    return
+  end
+  local goods = self._selected_goods
+  local item_id = goods ~= nil and 0 < (goods.goods_id or 0) and (goods.item_id or 0) or 0
+  if item_id <= 0 then
+    return
+  end
+  if self:_is_bag_change_hit(change_data, item_id) then
+    self:_refresh_own_num(item_id)
+  end
+end
+
+function M:_is_bag_change_hit(change_data, item_id)
+  if item_module:check_tag(item_id, nil, EntityTagTags.Tags.specialitem_autoclaimgiftpack) then
+    return true
+  end
+  
+  local function is_hit(cfg_id)
+    if cfg_id == nil or cfg_id <= 0 then
+      return false
+    end
+    return cfg_id == item_id or item_module:check_tag(cfg_id, nil, EntityTagTags.Tags.specialitem_autoclaimgiftpack)
+  end
+  
+  for _, item in ipairs(list_to_table(change_data.addItems)) do
+    if is_hit(item.ConFigID) then
+      return true
+    end
+  end
+  for _, item in ipairs(list_to_table(change_data.delItems)) do
+    if is_hit(item.ConFigID) then
+      return true
+    end
+  end
+  for guid, _ in pairs(dic_to_table(change_data.changeItems)) do
+    local item = back_bag_module:get_item_by_guid(guid)
+    if item ~= nil and is_hit(item.ConFigID) then
+      return true
+    end
+  end
+  return false
 end
 
 function M:_refresh_lock_state(goods)

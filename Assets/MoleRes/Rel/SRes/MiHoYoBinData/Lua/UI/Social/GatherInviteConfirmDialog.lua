@@ -26,6 +26,7 @@ function M:on_enable()
     local world_info = CsPlayerVisitModuleUtil.GetWorldInfo()
     self._owner_name = world_info and world_info.OwnerName or ""
   end
+  UIUtil.set_player_avatar(self._img_head, owner_info and owner_info.CurAvatarId or 0, self:get_load_proxy())
   self._is_close = false
   self:_refresh_view()
 end

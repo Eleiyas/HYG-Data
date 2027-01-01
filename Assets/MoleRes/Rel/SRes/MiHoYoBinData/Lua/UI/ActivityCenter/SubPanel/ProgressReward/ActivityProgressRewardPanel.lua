@@ -121,7 +121,7 @@ function M:_on_reward_clicked(entry)
   end
   if not entry.CanClaim then
     if entry.PreviewItemId ~= 0 then
-      item_module:open_item_info_dialog(entry.PreviewItemId, entry.PreviewItemCount)
+      item_module:open_item_or_gift_info_dialog(entry.PreviewItemId, entry.PreviewItemCount)
     end
     return
   end

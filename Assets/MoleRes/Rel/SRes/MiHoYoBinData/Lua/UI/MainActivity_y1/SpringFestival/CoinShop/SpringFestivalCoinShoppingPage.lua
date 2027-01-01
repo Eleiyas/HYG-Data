@@ -102,7 +102,7 @@ function M:_show_activity_end_dialog()
   self._activity_end_dialog_shown = true
   local popup = UIUtil.get_confirm_popup()
   popup:set_style(ConfirmPopupStyle.ForcedPopup)
-  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, nil)
+  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, UIUtil.get_text_by_id("Activity_EndDialog_Title"))
   popup:set_callbacks(function()
     self:_on_click_close()
   end)
@@ -460,6 +460,10 @@ function M:_on_click_buy()
         if is_buy_submitted then
           return false
         end
+        if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseSpringCoinShop) then
+          CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
+          return false
+        end
         if not self:_begin_buy_request() then
           return false
         end
@@ -612,11 +616,21 @@ function M:_refresh_right_info(goods)
       if cfg ~= nil then
         UIUtil.set_active(self._text_item_name, true)
         UIUtil.set_text(self._text_item_name, cfg.name)
+        if self._ui_state_group_quality ~= nil then
+          UIUtil.set_active(self._ui_state_group_quality, true)
+          self._ui_state_group_quality:SetState(cfg.rank)
+        end
       else
         UIUtil.set_active(self._text_item_name, false)
+        if self._ui_state_group_quality ~= nil then
+          UIUtil.set_active(self._ui_state_group_quality, false)
+        end
       end
     else
       UIUtil.set_active(self._text_item_name, false)
+      if self._ui_state_group_quality ~= nil then
+        UIUtil.set_active(self._ui_state_group_quality, false)
+      end
     end
   end
   if self._text_own ~= nil then
@@ -625,7 +639,7 @@ function M:_refresh_right_info(goods)
     if self:_is_reaction_card_unlocked(item_id) then
       own_num = 1
     end
-    UIUtil.set_text_by_id(self._text_own, "SpringFestival_Shopping_Item_Own", tostring(own_num))
+    UIUtil.set_text(self._text_own, tostring(own_num))
   end
   self._selected_goods_can_buy = self:_calc_goods_can_buy(goods)
   self:_refresh_lock_state(goods)

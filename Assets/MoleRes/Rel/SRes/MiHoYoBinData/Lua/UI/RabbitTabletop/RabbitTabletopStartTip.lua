@@ -20,6 +20,14 @@ function M:on_open()
   UIUtil.set_text(self._txt_tips, extra and extra.tips or "")
 end
 
+function M:on_enable()
+  base.on_enable(self)
+  local extra = self:get_extra_data()
+  self._show_time = extra and extra.duration or 2
+  self._on_close_cb = extra and extra.on_close or nil
+  UIUtil.set_text(self._txt_tips, extra and extra.tips or "")
+end
+
 function M:on_close()
   base.on_close(self)
   if self._on_close_cb then

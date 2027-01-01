@@ -3,7 +3,7 @@ local base = G.HUDInfoBaseUI
 
 function M:init()
   base.init(self)
-  self.config.prefab_path = "UI/MainPage/HUDInfo/Tip_Common"
+  self.config.prefab_path = jelly_collision_module.prefab_path
   if tips_info_data == nil then
     require("UI/TipsInfo/TipsInfoData")
     tips_info_data:init()
@@ -39,8 +39,14 @@ end
 
 function M:_show_tips(data)
   self._close_when_collision = data.close_when_collision == true
+  if not_null(self._state_group) then
+    self._state_group:SetState(jelly_collision_module:get_cur_state())
+  end
   if string.is_valid(data.text_id) then
-    UIUtil.set_text_by_id(self._txt, data.text_id)
+    UIUtil.set_active(self._trans_tip, true)
+    UIUtil.set_text_by_id(self._txt_tip, data.text_id)
+  else
+    UIUtil.set_active(self._trans_tip, false)
   end
   local duration = tips_info_data:get_delay_time()
   self:start_close_timer(duration)

@@ -103,7 +103,7 @@ function le_mi_achievement_module:is_show_luca_reward(luca_num)
   local bottle_num = planet_tree_module:get_owned_upgrade_item_num()
   local cfg = ExcelDataUtil.get_value(typeof(BPlayerCfg), 212)
   local threshold = cfg and cfg.value or 0
-  if bottle_num >= threshold then
+  if 0 < threshold and bottle_num >= threshold then
     return false
   end
   return true
@@ -140,6 +140,18 @@ end
 
 function le_mi_achievement_module:get_unread_distance(type)
   return CsLeMiAchievementModuleUtil.GetUnreadDistance(type)
+end
+
+function le_mi_achievement_module:is_health_step_count_enabled()
+  return CsLeMiAchievementModuleUtil.IsHealthStepCountEnabled()
+end
+
+function le_mi_achievement_module:get_current_step_count()
+  return CsLeMiAchievementModuleUtil.GetCurrentStepCount() or 0
+end
+
+function le_mi_achievement_module:request_health_step_count_authorization()
+  CsLeMiAchievementModuleUtil.RequestHealthStepCountAuthorization()
 end
 
 function le_mi_achievement_module:get_foot_step_completed_rounds()
@@ -183,14 +195,14 @@ function le_mi_achievement_module:get_foot_step_reward_cfg_list()
   return list
 end
 
-function le_mi_achievement_module:get_foot_step_ring_reward_num()
+function le_mi_achievement_module:get_foot_step_ring_reward_list()
   local ring_dist = le_mi_achievement_module:get_foot_step_ring_dist()
   if ring_dist <= 0 then
-    return 0
+    return {}
   end
   local list = le_mi_achievement_module:get_foot_step_reward_cfg_list()
   if #list == 0 then
-    return 0
+    return {}
   end
   local next_dist = (le_mi_achievement_module:get_claimed_rounds() + 1) * ring_dist
   local target_cfg = list[#list]
@@ -200,11 +212,7 @@ function le_mi_achievement_module:get_foot_step_ring_reward_num()
       break
     end
   end
-  local pool_cfgs = list_to_table(ExcelDataUtil.get_value(typeof(BRandomPoolCfg), target_cfg.randompool))
-  if pool_cfgs and pool_cfgs[1] then
-    return pool_cfgs[1].num, pool_cfgs[1].configid
-  end
-  return 0, 0
+  return list_to_table(ExcelDataUtil.get_value(typeof(BRandomPoolCfg), target_cfg.randompool)) or {}
 end
 
 function le_mi_achievement_module:get_behavior_category_list()

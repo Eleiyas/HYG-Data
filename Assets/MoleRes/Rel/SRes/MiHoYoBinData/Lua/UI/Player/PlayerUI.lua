@@ -13,9 +13,8 @@ end
 
 function player_module:open_player_buff_dialog(buff_id, parent)
   buff_id = buff_id or 0
-  local buff = CsGameplayUtilitiesBuffUtil.GetPlayerActiveBuffById(buff_id)
-  if not_null(buff) then
-    UIManagerInstance:open("UI/Player/PlayerBuffInfoDialog", {buff = buff, parent = parent})
+  if 0 < buff_id then
+    UIManagerInstance:open("UI/Player/PlayerBuffInfoDialog", {buff_id = buff_id, parent = parent})
   end
 end
 

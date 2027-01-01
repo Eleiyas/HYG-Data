@@ -4,6 +4,8 @@ local title_container_cls = "UI/Social/PlayerTitleContainer"
 local lock_state = {locked = 0, unlocked = 1}
 local select_state = {unselected = 0, selected = 1}
 local equipped_state = {unequipped = 0, equipped = 1}
+local unequip_text_color = "#5A4632"
+local default_text_color = "#FFFAD9"
 
 function M:init()
   base.init(self)
@@ -45,9 +47,9 @@ function M:refresh(title_cfg, on_toggle_callback)
   self._on_toggle_callback = on_toggle_callback
   self._is_selected = false
   self:refresh_title()
-  local is_unlocked = social_module.unlock_title_ids[title_cfg.titleid] == true
+  local is_unlocked = title_cfg.is_unequip or social_module.unlock_title_ids[title_cfg.titleid] == true
   self._ui_state_group_is_lock:SetState(is_unlocked and lock_state.unlocked or lock_state.locked)
-  self._toggle.interactable = is_unlocked
+  self._toggle.interactable = true
   self:_refresh_red_point()
   self:_apply_selected_visual()
 end
@@ -58,6 +60,7 @@ function M:refresh_title()
   end
   local title_id = self._title_cfg.titleid
   local title = social_module:resolve_title_text(self._title_cfg.playertitlename, title_id)
+  self._title_item:set_text_color(self._title_cfg.is_unequip and unequip_text_color or default_text_color)
   self._title_item:refresh({title_id}, title)
 end
 
@@ -102,7 +105,7 @@ function M:clear_red_point()
 end
 
 function M:_refresh_red_point()
-  local red_point_type = red_point_module:is_recorded_with_id(red_point_module.red_point_type.player_title, self._title_cfg.titleid) and RedPointType.StrongRP or RedPointType.None
+  local red_point_type = not self._title_cfg.is_unequip and red_point_module:is_recorded_with_id(red_point_module.red_point_type.player_title, self._title_cfg.titleid) and RedPointType.StrongRP or RedPointType.None
   if not_null(self._red_point) then
     self._red_point:ShowRedPoint(red_point_type)
   end

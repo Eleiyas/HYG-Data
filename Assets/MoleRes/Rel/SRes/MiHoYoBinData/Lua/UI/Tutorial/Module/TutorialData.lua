@@ -1,7 +1,5 @@
 tutorial_module = tutorial_module or {}
 tutorial_module.tutorial_handbook_type = {life_guide = 1, pop_up = 2}
-local life_guide_reward_title_text_id = "Life_Guide_reward_title"
-local life_guide_reward_tip_text_id = "Life_Guide_reward_tip"
 local tutorial_group_reward_request_timeout_sec = 10
 
 function tutorial_module:gen_all_tutorial()
@@ -347,29 +345,6 @@ function tutorial_module:_notify_tutorial_group_red_point_change(module_id, grou
   self:_notify_mobile_tutorial_red_point_refresh()
 end
 
-function tutorial_module:_start_tutorial_group_reward_item_tip_cache()
-  if self._tutorial_group_reward_item_tip_cached then
-    return
-  end
-  self._tutorial_group_reward_item_tip_cached = true
-  CsPacketModuleUtil.StartCacheChangeItemTip()
-end
-
-function tutorial_module:_finish_tutorial_group_reward_item_tip_cache(show_tip)
-  if not self._tutorial_group_reward_item_tip_cached then
-    return
-  end
-  self._tutorial_group_reward_item_tip_cached = false
-  CsPacketModuleUtil.StopCacheChangeItemTip()
-  if not show_tip then
-    CsPacketModuleUtil.ClearChangeItemCache()
-    return
-  end
-  CsCoroutineManagerUtil.InvokeNextFrame(function()
-    CsPacketModuleUtil.ShowChangeItemCacheTip()
-  end)
-end
-
 function tutorial_module:_clear_tutorial_group_reward_pending(groups, session_id)
   local cleared = false
   for _, group in ipairs(groups or {}) do
@@ -392,9 +367,6 @@ function tutorial_module:_expire_tutorial_group_reward_request(request)
   request.expired = true
   request.timeout_co = nil
   self:_clear_tutorial_group_reward_pending(request.groups, request.session_id)
-  if self._tutorial_group_reward_deferred == nil then
-    self:_finish_tutorial_group_reward_item_tip_cache(false)
-  end
   return true
 end
 
@@ -450,70 +422,12 @@ function tutorial_module:cancel_tutorial_group_reward_session(clear_pending)
   self._tutorial_group_reward_session_active = false
   self._tutorial_group_reward_groups = {}
   if clear_pending then
-    self._tutorial_group_reward_deferred = nil
-    self:_finish_tutorial_group_reward_item_tip_cache(false)
     self:_cancel_tutorial_group_reward_requests()
     self._tutorial_group_reward_pending = {}
   else
     self._tutorial_group_reward_pending = self._tutorial_group_reward_pending or {}
     self:_clear_tutorial_group_reward_pending(groups, session_id)
-    if self._tutorial_group_reward_deferred == nil then
-      self:_finish_tutorial_group_reward_item_tip_cache(false)
-    end
   end
-end
-
-function tutorial_module:_request_flush_deferred_tutorial_group_reward()
-  if UIIdleDetectManagerIns ~= nil then
-    UIIdleDetectManagerIns:try_process_idle_transactions()
-    return
-  end
-  self:try_flush_deferred_tutorial_group_reward()
-end
-
-function tutorial_module:has_deferred_tutorial_group_reward()
-  return self._tutorial_group_reward_deferred ~= nil
-end
-
-function tutorial_module:try_flush_deferred_tutorial_group_reward()
-  if self._tutorial_group_reward_deferred == nil then
-    return false
-  end
-  if not UIManagerInstance:is_main_page_in_idle() then
-    return false
-  end
-  if UIIdleDetectManagerIns ~= nil and not UIIdleDetectManagerIns.main_idle then
-    return false
-  end
-  local deferred = self._tutorial_group_reward_deferred
-  self._tutorial_group_reward_deferred = nil
-  common_ui_module:show_reward_dialog_with_text_id(life_guide_reward_title_text_id, life_guide_reward_tip_text_id, nil, {
-    {
-      id = deferred.item_id,
-      num = deferred.reward_count
-    }
-  }, function()
-    self:_finish_tutorial_group_reward_item_tip_cache(true)
-  end)
-  return true
-end
-
-function tutorial_module:_show_tutorial_group_reward(success_count)
-  local item_id = CsTutorialModuleUtil.GetTutorialGroupRewardItemId()
-  local reward_count = success_count * CsTutorialModuleUtil.GetTutorialGroupRewardItemCount()
-  if item_id <= 0 or reward_count <= 0 then
-    if self._tutorial_group_reward_deferred == nil then
-      self:_finish_tutorial_group_reward_item_tip_cache(false)
-    end
-    return
-  end
-  local deferred = self._tutorial_group_reward_deferred
-  if deferred ~= nil then
-    deferred.reward_count = deferred.reward_count + reward_count
-  else
-    self._tutorial_group_reward_deferred = {item_id = item_id, reward_count = reward_count}
-  end
-  self:_request_flush_deferred_tutorial_group_reward()
 end
 
 function tutorial_module:settle_tutorial_group_reward_session()
@@ -534,8 +448,7 @@ function tutorial_module:settle_tutorial_group_reward_session()
     table.insert(group_ids, group.group_id)
   end
   local request = self:_track_tutorial_group_reward_request(groups, session_id)
-  self:_start_tutorial_group_reward_item_tip_cache()
-  local is_sent = CsTutorialModuleUtil.TakeTutorialGroupRewardsReq(module_ids, group_ids, function(retcode, success_count)
+  local is_sent = CsTutorialModuleUtil.TakeTutorialGroupRewardsReq(module_ids, group_ids, function(retcode)
     local is_current_request = self:_remove_tutorial_group_reward_request(request)
     local pending_cleared = self:_clear_tutorial_group_reward_pending(groups, session_id)
     if not is_current_request then
@@ -544,9 +457,6 @@ function tutorial_module:settle_tutorial_group_reward_session()
           self:_notify_tutorial_group_red_point_change(group.module_id, group.group_id)
         end
       end
-      if self._tutorial_group_reward_deferred == nil then
-        self:_finish_tutorial_group_reward_item_tip_cache(false)
-      end
       return
     end
     if retcode == 0 and not pending_cleared then
@@ -554,18 +464,10 @@ function tutorial_module:settle_tutorial_group_reward_session()
         self:_notify_tutorial_group_red_point_change(group.module_id, group.group_id)
       end
     end
-    if retcode == 0 and 0 < success_count then
-      self:_show_tutorial_group_reward(success_count)
-    elseif self._tutorial_group_reward_deferred == nil then
-      self:_finish_tutorial_group_reward_item_tip_cache(false)
-    end
   end)
   if not is_sent then
     self:_remove_tutorial_group_reward_request(request)
     self:_clear_tutorial_group_reward_pending(groups, session_id)
-    if self._tutorial_group_reward_deferred == nil then
-      self:_finish_tutorial_group_reward_item_tip_cache(false)
-    end
   end
 end
 

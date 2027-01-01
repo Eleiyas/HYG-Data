@@ -34,12 +34,9 @@ function M:refresh(item_data)
   end
   local pic = pkg_data.ItemCfg.setpic
   if is_cloth then
-    item_module:set_item_icon_sprite(self._img_pic_cloth, pic, self:get_load_proxy(), self._img_pic_prismatic)
+    UIUtil.set_image(self._img_pic_cloth, pic, self:get_load_proxy())
   else
     UIUtil.set_image(self._img_pic_furniture, pic, self:get_load_proxy())
-    if not_null(self._img_pic_prismatic) then
-      self._img_pic_prismatic.sprite = nil
-    end
   end
 end
 

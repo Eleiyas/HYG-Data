@@ -200,6 +200,13 @@ function M:_set_txt_panel(plan_str)
   end
 end
 
+function M:refresh_tracking_state()
+  if not self._is_select then
+    return
+  end
+  self:_refresh_select_ui_state()
+end
+
 function M:_refresh_select_ui_state()
   if not_null(self._ui_state_group_tracking) then
     local has_tracking_target = self.holder:has_tracking_target()
@@ -243,6 +250,14 @@ function M:_set_txt_des(plan, is_lock)
     plan = has_num_str
   end
   if not_null(self._ui_size_adapt_des) then
+    if string.is_valid(des) then
+      des = TextMapUtils.LayoutTextFilter(des)
+      des = TextMapTagUtil.HandleTextMapTag(des)
+      if not CsLocalizationManagerUtil.IsNull() then
+        des = TextMapUtils.ApplyGenderTag(des, CsLocalizationManagerUtil.GenderPreference)
+      end
+      des = TextMapUtils.RestoreCommaPlaceholder(des)
+    end
     des = self._txt_des:GetTextToFitSize(des, "... ", plan, self._ui_size_adapt_des:GetMaxSizeX(), self._ui_size_adapt_des:GetMaxSizeY())
   end
   if self._is_select and not_null(self._cur_jump_info) then

@@ -1,5 +1,6 @@
 local M = G.Class("SpringFestivalLanternSupportWishPage", G.UIWindow)
 local base = G.UIWindow
+local translate_util = require("Common/TranslateUtil")
 local RET_SUCC = 0
 local RET_WISH_ALREADY_BOOSTED = 49175
 local ACTIVITY_END_DIALOG_TEXT_ID = "Activity_EndDialog_Desc"
@@ -11,6 +12,10 @@ function M:init()
   self.config.prefab_path = "UI/MainActivity_y1/SpringFestival/SpringFestival_WishSupportDialog"
   self.config.type = EUIType.Page
   self._activity_end_dialog_shown = false
+  self._translated_wish_text = nil
+  self._is_showing_translation = false
+  self._is_translating = false
+  self._translation_request_version = 0
 end
 
 function M:on_create()
@@ -20,7 +25,13 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseLantern) then
+    CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip(EmergencySwitchType.EmergencySwitchCloseLantern)
+    self:close_self()
+    return
+  end
   self._activity_end_dialog_shown = false
+  self:_reset_translation_state()
   self:_refresh()
   self:_lock_wish_lantern()
   self:_preload_wish_support_info()
@@ -35,6 +46,8 @@ function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.LuaSpringFestivalLanternWishBoostRsp, pack(self, M._on_wish_boost_rsp))
   self:add_evt_listener(EventID.OnActivityRemoved, pack(self, M._on_activity_removed))
+  self:add_evt_listener(EventID.OnEmergencySwitchStateChanged, pack(self, M._on_emergency_switch_changed))
+  self:add_evt_listener(EventID.LuaLanternGroupDestroyed, pack(self, M._on_lantern_group_destroyed))
 end
 
 function M:_on_activity_removed(activity_id)
@@ -52,7 +65,7 @@ function M:_show_activity_end_dialog()
   self._activity_end_dialog_shown = true
   local popup = UIUtil.get_confirm_popup()
   popup:set_style(ConfirmPopupStyle.ForcedPopup)
-  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, nil)
+  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, UIUtil.get_text_by_id("Activity_EndDialog_Title"))
   popup:set_callbacks(function()
     self:_on_click_close()
   end)
@@ -75,6 +88,9 @@ function M:_bind_buttons()
   end
   if not is_null(self._btn_confirm) then
     self:bind_callback(self._btn_confirm, pack(self, M._on_click_confirm))
+  end
+  if not is_null(self._btn_transtion) then
+    self:bind_callback(self._btn_transtion, pack(self, M._on_click_translate))
   end
 end
 
@@ -104,10 +120,55 @@ function M:_refresh()
   if not is_null(self._text_maindesc) then
     UIUtil.set_text(self._text_maindesc, self._wish_text)
   end
+  self:_prepare_translation()
   if not is_null(self._text_vxsupported) then
     UIUtil.set_text_by_id(self._text_vxsupported, "FestiveLantern_SupportNum", tostring(self._support_count))
   end
   self:_refresh_confirm_interactable()
+end
+
+function M:_reset_translation_state()
+  self._translation_request_version = (self._translation_request_version or 0) + 1
+  self._translated_wish_text = nil
+  self._is_showing_translation = false
+  self._is_translating = false
+  if not is_null(self._btn_transtion) then
+    self._btn_transtion.interactable = false
+    UIUtil.set_active(self._btn_transtion, false)
+  end
+end
+
+function M:_prepare_translation()
+  if is_null(self._btn_transtion) or not string.is_valid(self._wish_text) then
+    return
+  end
+  if chat_module == nil or chat_module.is_translation_available == nil or not chat_module:is_translation_available() then
+    return
+  end
+  self._is_translating = true
+  local request_version = self._translation_request_version
+  local source_text = self._wish_text
+  translate_util.lite_translate_once(source_text, function(success, display_text)
+    if request_version ~= self._translation_request_version or self._wish_text ~= source_text or is_null(self.trans) then
+      return
+    end
+    self._is_translating = false
+    if not (success and string.is_valid(display_text)) or display_text == source_text then
+      return
+    end
+    self._translated_wish_text = display_text
+    self._btn_transtion.interactable = true
+    UIUtil.set_active(self._btn_transtion, true)
+  end, nil, false)
+end
+
+function M:_on_click_translate()
+  if self._translated_wish_text == nil or is_null(self._text_maindesc) then
+    return
+  end
+  self._is_showing_translation = not self._is_showing_translation
+  local display_text = self._is_showing_translation and self._translated_wish_text or self._wish_text
+  UIUtil.set_text(self._text_maindesc, display_text)
 end
 
 function M:_refresh_confirm_interactable()
@@ -136,6 +197,25 @@ function M:_on_wish_boost_rsp(retcode)
   else
     self._btn_confirm.interactable = true
   end
+end
+
+function M:_on_emergency_switch_changed()
+  if not CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseLantern) then
+    return
+  end
+  CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip(EmergencySwitchType.EmergencySwitchCloseLantern)
+  self:close_self()
+end
+
+function M:_on_lantern_group_destroyed(entity_guid)
+  if entity_guid == nil or entity_guid == 0 then
+    return
+  end
+  if entity_guid ~= self._entity_guid then
+    return
+  end
+  Logger.Log("[SpringFestivalLanternSupportWishPage] lantern group destroyed, closing page")
+  self:_on_click_close()
 end
 
 function M:_preload_wish_support_info()

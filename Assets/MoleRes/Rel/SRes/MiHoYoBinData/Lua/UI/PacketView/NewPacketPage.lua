@@ -34,6 +34,12 @@ function M:on_enable()
     self:_refresh_blueprint_floating_ui()
   else
     self:ui_stack_pop_show()
+    local extra_data = self:get_extra_data()
+    if not_null(extra_data) then
+      self:focus_item_by_cfg_id(extra_data.focus_cfg_id, extra_data.focus_select)
+      extra_data.focus_cfg_id = nil
+      extra_data.focus_select = nil
+    end
   end
   if self._need_reset_camera then
     self._need_reset_camera = false
@@ -42,6 +48,7 @@ function M:on_enable()
   self:_refresh_habitat_item()
   self:_refresh_player_planet_eco_value_panel()
   self:_refresh_bag_count_ui()
+  self:_refresh_main_track_panel()
 end
 
 function M:_refresh_player_planet_eco_value_panel()
@@ -50,6 +57,36 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+end
+
+function M:_on_tracking_data_changed()
+  self:_refresh_main_track_panel()
+end
+
+function M:_is_show_main_track_panel()
+  local check = not is_null(CsNpcGrowthModuleUtil) and CsNpcGrowthModuleUtil.IsFeastWorldEditorTracking or nil
+  if is_null(check) or not check() then
+    return false
+  end
+  return level_module:cur_level_is_player_house()
+end
+
+function M:_refresh_main_track_panel()
+  if is_null(self._trans_main_track_root) then
+    self._trans_main_track_root = self.trans:Find("content/main_track_root")
+    if is_null(self._trans_main_track_root) then
+      return
+    end
+  end
+  local is_show = self:_is_show_main_track_panel()
+  if is_null(self._main_track_panel) then
+    if not is_show then
+      return
+    end
+    self._main_track_panel = self:add_panel_async("UI/Tracking/TrackingMainPanel", nil, self._trans_main_track_root)
+    self._main_track_panel:set_hide_tog(true)
+  end
+  self._main_track_panel:change_state(is_show and EUIState.Show or EUIState.Hide)
 end
 
 function M:update(deltaTime)
@@ -64,6 +101,8 @@ end
 
 function M:register_events()
   base.register_events(self)
+  self:add_evt_listener(EventID.LuaTrackingChange, pack(self, M._on_tracking_data_changed))
+  self:add_evt_listener(EventID.UpdateTrackingInfo, pack(self, M._on_tracking_data_changed))
   self:add_lua_listener(lua_event_module.event_type.hide_packet_page, function()
     self:_on_btn_close_click()
   end)
@@ -74,11 +113,13 @@ function M:register_events()
     end
   end)
   self:add_lua_listener(lua_event_module.event_type.close_item_num_dialog, function(is_close)
+    self._is_item_num_dialog_open = false
     if not is_close then
       self.item_option_panel:show_item_option(self._cur_select_item.server_data)
     end
   end)
   self:add_lua_listener(lua_event_module.event_type.open_item_num_dialog, function()
+    self._is_item_num_dialog_open = true
     self.item_option_panel:hide()
   end)
   self:add_lua_listener(lua_event_module.event_type.bag_select_next_item, function()
@@ -114,12 +155,12 @@ function M:register_events()
   self:add_evt_listener(EventID.LuaRefreshBlueprintFloatingUI, pack(self, M._refresh_blueprint_floating_ui))
   self:add_lua_listener(lua_event_module.event_type.hide_cook_quick_eat_panel, function()
     self:_hide_cook_quick_eat_panel()
-    self.common_bag_panel:on_sort_select(self._last_filter_index)
+    self.common_bag_panel:on_filter_select(self._last_filter_index)
   end)
   self:add_lua_listener(lua_event_module.event_type.bag_tab_change, function()
     if self._is_show_cook_quick_eat_panel then
       self:_hide_cook_quick_eat_panel()
-      self.common_bag_panel:on_sort_select(self._last_filter_index)
+      self.common_bag_panel:on_filter_select(self._last_filter_index)
     end
   end)
   self:add_lua_listener(lua_event_module.event_type.set_backpack_camera_reset, function()
@@ -149,10 +190,6 @@ function M:_on_btn_close_click()
   if self._is_close or self._mask_show_time > 0 then
     return
   end
-  self._is_close = true
-  self:_set_mask_state(false)
-  CsGameplayUtilitiesCameraUtil.PopState("UIBackpack")
-  self:_hide_cook_quick_eat_panel()
   self:close_self()
 end
 
@@ -166,6 +203,14 @@ end
 
 function M:_on_btn_open_clothe_bag_click()
   back_bag_module:open_clothe_bag_dialog()
+end
+
+function M:on_before_close()
+  base.on_before_close(self)
+  self._is_close = true
+  self:_set_mask_state(false)
+  CsGameplayUtilitiesCameraUtil.PopState("UIBackpack")
+  self:_hide_cook_quick_eat_panel()
 end
 
 function M:_on_btn_enter_move_module_click()
@@ -262,11 +307,14 @@ function M:refresh_option_panel(select_item_data)
   if self.item_option_panel == nil then
     return
   end
-  if not is_null(select_item_data) then
+  if not_null(select_item_data) and not_null(select_item_data.server_data) then
     if self.is_move or self._is_show_cook_quick_eat_panel then
       return
     end
     self._cur_select_item = select_item_data
+    if self._is_item_num_dialog_open then
+      return
+    end
     self.item_option_panel:show_item_option(select_item_data.server_data)
   else
     self._cur_select_item = nil
@@ -334,7 +382,9 @@ function M:_set_mask_state(is_show, time)
     self._mask_show_time = time or 0.1
   else
     self._mask_show_time = 0
-    base.select_next_item(self)
+    if not self._is_close then
+      base.select_next_item(self)
+    end
   end
 end
 
@@ -358,11 +408,11 @@ function M:_open_cook_quick_eat_dialog()
   UIUtil.set_active(self._btn_show_cook_quick_eat, false)
   self.cur_item_select_type = back_bag_module.packet_item_select_type.multi_selected
   self.common_bag_panel:set_cur_item_select_type(self.cur_item_select_type)
-  self._last_filter_index = self.common_bag_panel:get_selected_sort_info().select_index
-  local all_sort_info = self.common_bag_panel:get_selected_sort_info() or {}
-  for index, info in ipairs(all_sort_info.filter_datas) do
+  self._last_filter_index = self.common_bag_panel:get_selected_filter_info().select_index
+  local all_filter_info = self.common_bag_panel:get_selected_filter_info() or {}
+  for index, info in ipairs(all_filter_info.filter_datas) do
     if info:HasTag(EntityTagTags.Tags.food) then
-      self.common_bag_panel:on_sort_select(index)
+      self.common_bag_panel:on_filter_select(index)
       break
     end
   end

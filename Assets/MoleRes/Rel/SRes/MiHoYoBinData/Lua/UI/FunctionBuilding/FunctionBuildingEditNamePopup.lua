@@ -1,5 +1,6 @@
 local M = G.Class("FunctionBuildingEditNamePopup", G.UIWindow)
 local base = G.UIWindow
+local max_name_length = 12
 
 function M:init()
   base.init(self)
@@ -9,29 +10,20 @@ end
 
 function M:on_create()
   base.on_create(self)
+  self._inputfield_name.maxCharacters = max_name_length
+  self._pure_digit_listener = UIUtil.bind_pure_digit_limit(self._inputfield_name)
+  UIUtil.set_active(self._txt_wordcount, false)
   self:bind_callbacks()
-end
-
-function M:on_enable()
-  base.on_enable(self)
-  self:update_word_count()
 end
 
 function M:bind_callbacks()
   self:bind_callback(self._btn_cancel, pack(self, M.close_self))
   self:bind_callback(self._btn_confirm, pack(self, M.on_confirm_clicked))
-  self.binder:AddValueChangedCallback(self._inputfield_name, pack(self, M.update_word_count))
-end
-
-function M:update_word_count()
-  local current_length = utf8.len(self._inputfield_name.text)
-  UIUtil.set_text(self._txt_wordcount, string.format("%d/8", current_length))
 end
 
 function M:on_confirm_clicked()
   local name = self._inputfield_name.text
-  if utf8.len(name) > 8 then
-    Logger.LogWarning("The name exceeds the maximum length of 8 characters.")
+  if not UIUtil.check_name_rule(name, max_name_length) then
     return
   end
   self:apply_name_change(name)
@@ -40,6 +32,12 @@ end
 
 function M:apply_name_change(name)
   CsConstructionSiteManagerUtil.SendRenameFunctionAreaReq(self:get_extra_data().site_id, name)
+end
+
+function M:on_destroy()
+  UIUtil.unbind_pure_digit_limit(self._inputfield_name, self._pure_digit_listener)
+  self._pure_digit_listener = nil
+  base.on_destroy(self)
 end
 
 return M

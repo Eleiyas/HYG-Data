@@ -94,6 +94,9 @@ function M:on_create()
     self._chat_input_field_panel:set_on_send_success_callback(function()
       self:_set_chat_state(false)
     end)
+    self._chat_input_field_panel:set_on_open_history_callback(function()
+      self:_set_chat_state(false)
+    end)
   end
   self._wheel_star_tide = self:add_panel("UI/RabbitTabletop/RabbitTabletopStarTideWheel", self._trans_wheel_star_tide)
   self._wheel_change_color = self:add_panel("UI/RabbitTabletop/RabbitTabletopChangeColorWheel", self._trans_wheel_change_color)
@@ -207,7 +210,10 @@ function M:update(deltaTime)
       if winner_uid ~= 0 and self:_is_player_left(winner_uid) then
         winner_uid = 0
       end
-      EventCenter.Broadcast(EventID.TabletopEndGame, winner_uid)
+      local end_game_args = CS.System.Collections.Generic.List(CS.System.Object)()
+      end_game_args:Add(self._tabletop_guid)
+      end_game_args:Add(winner_uid)
+      EventCenter.Broadcast(EventID.TabletopEndGame, end_game_args)
       self:_switch_stage(Stage.settling)
     end
   end
@@ -235,7 +241,7 @@ function M:on_close()
   self._last_order_state = nil
   self:_reset_screen_effect()
   EventCenter.Broadcast(EventID.LuaSetOverheadHintShowState, true)
-  EventCenter.Broadcast(EventID.LuaTabletopMainPageClosed)
+  EventCenter.Broadcast(EventID.LuaTabletopMainPageClosed, self._tabletop_guid)
   Logger.Log("[RabbitTabletopMainPage] on_close")
 end
 
@@ -258,17 +264,18 @@ end
 function M:bind_input_action()
   base.bind_input_action(self)
   self:bind_input_and_btn(ActionType.Act.Esc, self._btn_close_online)
-  self:bind_input_and_fun(ActionType.Act.Enter, function()
+  self:bind_input_and_fun(ActionType.Act.OpenChat, function()
     if not self._is_chat_open then
       if is_null(self._btn_open_input) or not self._btn_open_input.gameObject.activeSelf then
         return
       end
       self:_set_chat_state(true)
     elseif self._chat_input_field_panel then
-      local text = self._chat_input_field_panel:get_input_text()
-      if string.is_valid(text) then
-        self._chat_input_field_panel:on_enter_click()
+      if self._chat_input_field_panel:is_voicing() then
+        self._chat_input_field_panel:_stop_voicing(true)
+        return
       end
+      self._chat_input_field_panel:on_enter_click()
     end
   end)
 end
@@ -415,12 +422,14 @@ function M:_dispatch_step(step, ctx, is_my_turn)
     if step.AllowClientInput then
       self._wait_rotate_wheel = true
       self:_set_game_state(is_my_turn and GameState.wheel_star or GameState.wheel_star_guest)
+      self._btn_wheel_star_tide.interactable = is_my_turn
       self:_banner_push_overlay(BannerState.into_judge, {
         operator = self:_make_player_brief(ctx.starTideOwnerUid),
         face_kind = TutuCardFaceKind.Wild,
         sub_kind = TutuCardWildKind.StarTide
       })
     else
+      self._btn_wheel_star_tide.interactable = false
       self._cur_step_payload = step.Payload
       self:trigger_star_tide_spin()
     end
@@ -428,6 +437,7 @@ function M:_dispatch_step(step, ctx, is_my_turn)
     if step.AllowClientInput then
       self._wait_rotate_wheel = true
       self:_set_game_state(is_my_turn and GameState.wheel_add or GameState.wheel_add_guest)
+      self._btn_wheel_draw.interactable = is_my_turn
       local previous_turn = (self._cur_turn + (ctx.isClockwise and 1 or -1)) % #self._players
       self:_banner_push_overlay(BannerState.into_judge, {
         operator = self:_make_player_brief(self._players[previous_turn + 1].uid),
@@ -435,6 +445,7 @@ function M:_dispatch_step(step, ctx, is_my_turn)
         sub_kind = TutuCardWildKind.PenaltyWheel
       })
     else
+      self._btn_wheel_draw.interactable = false
       self._cur_step_payload = step.Payload
       self:trigger_draw_wheel_spin()
     end
@@ -536,7 +547,7 @@ function M:_check_last_card_tip(uid)
 end
 
 function M:_on_tabletop_settle_game(settle_notify)
-  if not settle_notify then
+  if not settle_notify or settle_notify.TableGuid ~= self._tabletop_guid then
     return
   end
   if self._confirm_popup_guid then
@@ -1540,7 +1551,7 @@ function M:_refresh_emoji_list()
   local is_winner = self._winner_uid == player_module:get_player_uid()
   local emoji_list = is_winner and self._emoji_list or {}
   rabbit_tabletop_module:generate_and_refresh_items(self, self._emoji_pool, emoji_list, self._obj_emoji_tab, self._trans_emoji_parent, self._emoji_cls, function(item, data)
-    item:refresh(data)
+    item:refresh(data, self._tabletop_guid)
   end)
   if not is_winner then
     local reaction_id = self._uno_constant_cfg.otherreact
@@ -1549,7 +1560,10 @@ function M:_refresh_emoji_list()
       local atl_tag = reaction_data.hostatltagname
       if string.is_valid(atl_tag) then
         Logger.Log("[RabbitTabletopMainPage] broadcast settle animation, atl_tag=" .. atl_tag)
-        EventCenter.Broadcast(EventID.TabletopSettleAnimation, atl_tag)
+        local settle_anim_args = CS.System.Collections.Generic.List(CS.System.Object)()
+        settle_anim_args:Add(self._tabletop_guid)
+        settle_anim_args:Add(atl_tag)
+        EventCenter.Broadcast(EventID.TabletopSettleAnimation, settle_anim_args)
       end
     end
     UIUtil.set_active(self._obj_bottom_settlement, false)
@@ -1557,7 +1571,7 @@ function M:_refresh_emoji_list()
 end
 
 function M:_open_settlement()
-  EventCenter.Broadcast(EventID.TabletopSettleAnimationEnd)
+  EventCenter.Broadcast(EventID.TabletopSettleAnimationEnd, self._tabletop_guid)
   UIManagerInstance:open("UI/RabbitTabletop/RabbitTabletopSettlementDialog", self._settle_data)
 end
 
@@ -1655,6 +1669,9 @@ function M:_on_chat_notify(chat_data)
     return
   end
   if not chat_module:chat_is_emoji(chat_data) and not string.is_valid(chat_data.content) then
+    return
+  end
+  if self:_is_player_left(chat_data.from_uid) then
     return
   end
   local seat_idx = self:_get_seat_by_uid(chat_data.from_uid)

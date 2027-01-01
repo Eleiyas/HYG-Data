@@ -57,7 +57,7 @@ end
 function M:_refresh()
   self._raw_data = recipe_module:get_recipe_data_by_id(self.recipe_id)
   local recipe_cfg = recipe_module:get_recipe_cfg_by_id(self.recipe_id)
-  local group_cfg = recipe_cfg.DiyGroupCfg
+  local group_cfg = recipe_module:get_group_cfg_by_recipe_cfg(recipe_cfg)
   if self._raw_data ~= nil then
     local item_id = recipe_cfg.itemid
     local item_cfg = item_module:get_cfg_by_id(item_id)

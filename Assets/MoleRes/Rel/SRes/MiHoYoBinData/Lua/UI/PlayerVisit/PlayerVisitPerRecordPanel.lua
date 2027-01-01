@@ -130,6 +130,11 @@ function M:_refresh_tab(state)
 end
 
 function M:_refresh_npc()
+  local is_public = level_module:is_cur_public_scene()
+  UIUtil.set_active(self._trans_npc, not is_public)
+  if is_public then
+    return
+  end
   local is_upgrade_station = player_visit_module:is_upgrade_station()
   self._state_unlock_npc:SetState(is_upgrade_station and 0 or 1)
   if not is_upgrade_station then

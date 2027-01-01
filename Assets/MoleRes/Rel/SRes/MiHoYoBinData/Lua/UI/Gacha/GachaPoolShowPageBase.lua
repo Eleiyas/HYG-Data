@@ -28,6 +28,7 @@ end
 function M:on_enable()
   base.on_enable(self)
   self._is_first_show_suit = true
+  self:_init_camera()
   self:_init_panel_info()
   self:_refresh_coin()
   self:_refresh_tab_groups()
@@ -60,6 +61,26 @@ function M:_bind_callbacks()
   self.binder:BindViewCallback(self._trans_3d_cloth_touch_rect, EventTriggerType.PointerDown, pack(self, M._on_pointer_down))
   self.binder:BindViewCallback(self._trans_3d_cloth_touch_rect, EventTriggerType.PointerUp, pack(self, M._on_pointer_up))
   self.binder:BindViewCallback(self._trans_3d_cloth_touch_rect, EventTriggerType.Drag, pack(self, M._on_drag))
+end
+
+function M:_init_camera()
+  if self._scene_camera_wrapper ~= nil then
+    return
+  end
+  if not_null(self.ui_scene_obj) then
+    self._scene_camera_wrapper = UIUtil.find_cmpt(self.ui_scene_obj, GachaConst.draw_scene_camera_path, typeof(CS.MonoHYGCameraWrapper))
+  end
+end
+
+function M:_change_camera_state(exchange_item_cfg)
+  if is_null(self._scene_camera_wrapper) then
+    return
+  end
+  local state = GachaConst.cloth_shop_camera_mode_name.normal
+  if exchange_item_cfg and string.is_valid(exchange_item_cfg.camera) then
+    state = exchange_item_cfg.camera
+  end
+  self._scene_camera_wrapper:ChangeState(state)
 end
 
 function M:_init_panel_info()
@@ -110,6 +131,8 @@ function M:_init_custom_data()
   self._drawn_map = nil
   self._exchanged_map = nil
   self._is_cloth_pool = false
+  self._scene_camera_wrapper = nil
+  self._is_in_idle_pose = false
 end
 
 function M:_get_tab_groups(gachapoolid)
@@ -268,25 +291,31 @@ function M:_refresh_model_preview()
     return
   end
   UIUtil.set_active(self._trans_3d_cloth_touch_rect, self._is_cloth_pool)
-  if self._is_cloth_pool then
+  local item_id = self._cur_select_cfg.itemid
+  local face_style = item_module:is_hair(item_id) or item_module:is_eyebrow(item_id) or item_module:is_eyes(item_id)
+  local unlock_appearance_card = item_module:is_unlock_appearance_card(item_id)
+  local is_wearable = item_module:is_clothing(item_id) or face_style or unlock_appearance_card or item_module:is_skin(item_id) or item_module:is_tool_skin(item_id)
+  if self._is_cloth_pool and is_wearable then
+    self:_set_suit_preview_visible(true)
+    self:_hide_other_model_preview()
     self:_refresh_suit_preview()
   else
-    self:_hide_suit_preview()
+    self:_set_suit_preview_visible(false)
     UIUtil.set_active(self._obj_common_model_group, true)
     self:_refresh_other_model_preview()
   end
+  self:_change_camera_state(self._cur_select_cfg)
 end
 
 function M:_refresh_suit_preview()
+  local tool_cfg_id = CsToolSkinModuleUtil.GetToolCfgIdBySkinCfgId(self._cur_select_cfg.itemid)
+  if tool_cfg_id and 0 < tool_cfg_id then
+    self._is_show_all_suit = false
+    self:_show_tool_and_skin(tool_cfg_id, self._cur_select_cfg.itemid)
+    return
+  end
   local is_all_suit = self._is_show_all_suit == true
   self._is_show_all_suit = false
-  if not is_all_suit then
-    local tool_cfg_id = CsToolSkinModuleUtil.GetToolCfgIdBySkinCfgId(self._cur_select_cfg.itemid)
-    if tool_cfg_id and 0 < tool_cfg_id then
-      self:_show_tool_and_skin(tool_cfg_id, self._cur_select_cfg.itemid)
-      return
-    end
-  end
   local suit_info = gacha_module:get_model_suit_info(gacha_module:get_cur_gacha_id(), self._cur_select_cfg.itemid, is_all_suit)
   self:_show_suit_preview(suit_info, is_all_suit)
 end
@@ -312,40 +341,71 @@ function M:_hide_other_model_preview()
   end
 end
 
+function M:_ensure_suit_preview()
+  if self._suit_preview then
+    return self._suit_preview
+  end
+  local scene_obj = self.ui_scene_obj
+  if is_null(scene_obj) then
+    return nil
+  end
+  local player_root = UIUtil.find_trans(scene_obj, "Art/ModelPos/pos")
+  if is_null(player_root) then
+    return nil
+  end
+  self._suit_preview = G.New(require("ModelPreview/SuitPreviewController"), player_root)
+  return self._suit_preview
+end
+
 function M:_show_suit_preview(split, is_all_suit)
   if not split then
     return
   end
-  if not self._suit_preview then
-    local scene_obj = self.ui_scene_obj
-    if is_null(scene_obj) then
-      return
-    end
-    local player_root = UIUtil.find_trans(scene_obj, "Art/ModelPos/pos")
-    if is_null(player_root) then
-      return
-    end
-    self._suit_preview = G.New(require("ModelPreview/SuitPreviewController"), player_root)
+  if not self:_ensure_suit_preview() then
+    return
   end
-  self._suit_preview:show_by_cloth_ids(split.cloth_ids, split.style_color_list, is_all_suit, is_all_suit)
+  self._suit_preview:show_by_cloth_ids(split.cloth_ids, split.style_color_list, is_all_suit, is_all_suit, true)
   UIUtil.set_active(self._obj_common_model_group, false)
   if self._is_first_show_suit then
     self._is_first_show_suit = false
-    local gacha_id = gacha_module:get_cur_gacha_id()
-    local activity_cfg = gacha_module:get_activity_cfg(gacha_id)
-    if activity_cfg == nil then
-      return
-    end
-    local suit_id = gacha_module:get_first_suit_exchange_id(activity_cfg.gachapoolid)
-    if suit_id and 0 < suit_id then
+    self:_play_suit_pose(false)
+  elseif self._cur_select_cfg and self._cur_select_cfg.shoptag ~= GachaConst.shop_category.suit then
+    self:_play_suit_pose(true)
+  end
+end
+
+function M:_play_suit_pose(only_idle)
+  local gacha_id = gacha_module:get_cur_gacha_id()
+  local activity_cfg = gacha_module:get_activity_cfg(gacha_id)
+  if activity_cfg == nil then
+    return
+  end
+  local suit_id = gacha_module:get_first_suit_exchange_id(activity_cfg.gachapoolid)
+  if suit_id and 0 < suit_id then
+    if only_idle then
+      if self._is_in_idle_pose then
+        return
+      end
+      self._is_in_idle_pose = true
+      self._suit_preview:play_idle_pose_by_suit_id(suit_id)
+    else
       self._suit_preview:play_pose_by_suit_id(suit_id)
+      self._is_in_idle_pose = false
     end
   end
 end
 
 function M:_show_tool_and_skin(tool_cfg_id, skin_cfg_id)
+  local suit_preview = self:_ensure_suit_preview()
+  if suit_preview then
+    suit_preview:show_by_tool_and_skin(tool_cfg_id, skin_cfg_id)
+    self:_play_suit_pose(true)
+  end
+end
+
+function M:_set_suit_preview_visible(visible)
   if self._suit_preview then
-    self._suit_preview:show_by_tool_and_skin(tool_cfg_id, skin_cfg_id)
+    self._suit_preview:set_avatar_visible(visible)
   end
 end
 

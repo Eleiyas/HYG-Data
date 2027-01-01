@@ -105,6 +105,7 @@ function M:_refresh_ui(text)
     UIUtil.set_active(self._obj_share_or_demand, is_share or is_demand)
     UIUtil.set_active(self._img_share_tag, is_share)
     UIUtil.set_active(self._img_demand_tag, is_demand)
+    UIUtil.set_active(self._txt_root, true)
     if is_txt then
       UIUtil.set_text(self._txt, text)
     else
@@ -148,8 +149,9 @@ function M:update_time(deltaTime)
       self._show_time = 0
       return false
     else
-      if self._on_finish ~= nil then
-        self._on_finish()
+      local on_finish = self:take_finish_callback()
+      if on_finish ~= nil then
+        on_finish()
       end
       return true
     end

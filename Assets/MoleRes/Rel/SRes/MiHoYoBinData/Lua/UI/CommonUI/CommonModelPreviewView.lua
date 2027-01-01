@@ -5,7 +5,7 @@ local LUCA_GROUP_ANIM_OUT = "anim_npcImpressionhallpanel_luca_group_out"
 local s_current_owner
 local ItemIconStyle = {
   Normal = 0,
-  Recipe = 1,
+  Recipe = 4,
   Cookbook = 2,
   AppearanceCard = 3
 }
@@ -21,6 +21,9 @@ function M:init()
   self._on_model_loaded = nil
   self._load_proxy = nil
   self._avatar_dirty = true
+  self._preview_view_name = nil
+  self._skip_dressup_holdable = false
+  self._force_icon_item_ids = nil
   self._video_path = nil
   self._video_loop = true
   self._on_video_start = nil
@@ -29,6 +32,7 @@ function M:init()
   self._video_task = nil
   self._luca_group_shown = false
   self._trans_3d_model = nil
+  self._trans_role_model = nil
   self._img_3d_model = nil
   self._trans_3d_cloth_model = nil
   self._trans_3d_model_touch_rect = nil
@@ -42,6 +46,7 @@ function M:init()
   self._icon_luca = nil
   self._txt_luca_desc = nil
   self._anim_helper_luca_group = nil
+  self._state_group_quality = nil
 end
 
 function M:on_create()
@@ -99,6 +104,10 @@ function M:set_data(data)
   self:_refresh_preview()
 end
 
+function M:set_force_icon_item_ids(item_ids)
+  self._force_icon_item_ids = item_ids
+end
+
 function M:show_item(item_id, load_proxy)
   if not item_id or item_id <= 0 then
     return
@@ -112,9 +121,9 @@ function M:show_item(item_id, load_proxy)
   self:_refresh_preview()
 end
 
-function M:hide_preview()
+function M:hide_preview(instant)
   self:_play_luca_group_anim(false)
-  self:_hide_all_areas()
+  self:_hide_all_areas(instant)
   UIUtil.set_active(self._btn_gacha_detail, false)
   self._is_showing = false
   if s_current_owner == self then
@@ -130,6 +139,19 @@ end
 
 function M:is_showing()
   return self._is_showing
+end
+
+function M:update()
+  local item_id = self._cur_item_id
+  local holder = self.holder
+  if holder == nil then
+    return
+  end
+  if not (holder._is_play_anim and self._is_showing) or item_id <= 0 or string.is_valid(self._video_path) or item_module:is_luca_hold(item_id) or item_module:is_reaction_card(item_id) or not self:_can_show_model(item_id) then
+    return
+  end
+  local target = item_module:is_clothing(item_id) and self._trans_3d_cloth_model or self._trans_3d_model
+  ModelPreviewManagerIns:sync_model_position_to_rect(target)
 end
 
 function M:set_touch_enabled(enabled)
@@ -209,9 +231,9 @@ function M:_hide_local_areas()
   end
 end
 
-function M:_hide_all_areas()
+function M:_hide_all_areas(instant)
   if s_current_owner == nil or s_current_owner == self then
-    ModelPreviewManagerIns:hide()
+    ModelPreviewManagerIns:hide(nil, instant)
   end
   self:_hide_local_areas()
 end
@@ -259,21 +281,59 @@ function M:_refresh_preview()
 end
 
 function M:_can_show_model(item_id)
-  local model_path = CsUIUtil.GetPreviewAssetPath(item_id)
+  if self._force_icon_item_ids ~= nil and self._force_icon_item_ids[item_id] then
+    return false
+  end
+  local model_path = EntityUtil.get_display_preview_asset_path(item_id)
   if not string.is_valid(model_path) then
     return false
   end
-  return not item_module:is_eyes(item_id) and not item_module:is_hair(item_id) and not item_module:item_is_recipe(item_id)
+  return not item_module:item_is_recipe(item_id)
 end
 
 function M:_show_3d_model(item_id)
   ModelPreviewManagerIns.mode_auto_rotate = self._enable_auto_rotate
   local target = item_module:is_clothing(item_id) and self._trans_3d_cloth_model or self._trans_3d_model
-  ModelPreviewManagerIns:show_item_by_id(target, item_id, self._on_model_loaded)
+  ModelPreviewManagerIns:show_item_by_id(target, item_id, self._on_model_loaded, {
+    view_name = self:get_preview_view_name()
+  })
+end
+
+function M:get_preview_view_name()
+  if string.is_valid(self._preview_view_name) then
+    return self._preview_view_name
+  end
+  local owner = self
+  local window_owner
+  local guard = 0
+  while owner.holder ~= nil and guard < 16 do
+    owner = owner.holder
+    if owner.config ~= nil and owner.config.type ~= nil then
+      window_owner = owner
+    end
+    guard = guard + 1
+  end
+  if window_owner ~= nil and string.is_valid(window_owner.__cname) then
+    return window_owner.__cname
+  end
+  return self.__cname
+end
+
+function M:set_preview_view_name(name)
+  self._preview_view_name = name
+end
+
+function M:set_skip_dressup_holdable(skip)
+  self._skip_dressup_holdable = skip == true
 end
 
 function M:_show_reaction_card(item_id)
-  ModelPreviewManagerIns:show_react_item_by_id(self._trans_3d_model, self._avatar_dirty, item_id)
+  local role_model = self._trans_role_model
+  if not is_null(role_model) then
+    ModelPreviewManagerIns:show_react_item_by_id_with_depth(role_model, self._avatar_dirty, item_id, role_model.localPosition.z, self._skip_dressup_holdable)
+  else
+    ModelPreviewManagerIns:show_react_item_by_id(self._trans_3d_model, self._avatar_dirty, item_id, self._skip_dressup_holdable)
+  end
   self._avatar_dirty = false
 end
 
@@ -313,7 +373,9 @@ function M:_show_2d_icon(item_id)
   local icon_style = ItemIconStyle.Normal
   if item_module:item_is_recipe(item_id) then
     icon_style = ItemIconStyle.Recipe
-    item_module:set_recipe_card(self._img_bg, item_id, load_proxy)
+    if not_null(self._state_group_quality) then
+      self._state_group_quality:SetState(item_module:get_item_quality_by_id(item_id))
+    end
   elseif item_module:item_is_cooking_recipe(item_id) then
     icon_style = ItemIconStyle.Cookbook
     item_module:set_cooking_recipe_card(self._img_bg, item_id, load_proxy)

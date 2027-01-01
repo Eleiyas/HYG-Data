@@ -8,6 +8,9 @@ function M:__ctor()
   self._item_id_to_data_tbl = nil
   self._item_id_to_seq_tbl = nil
   self._item_seq_to_id_tbl = nil
+  self._package_data_list = nil
+  self._sub_type_cfg = nil
+  self._is_food_sub_type = nil
   self._group_counts = nil
   self._topic_levels = 0
   self._sort_mode = codex_module.CreatureSortMode.Default
@@ -27,16 +30,23 @@ end
 
 function M:__delete()
   self._item_id_to_data_tbl = {}
+  self._package_data_list = nil
 end
 
 function M:update_sub_type_data()
   self:_init_sub_type_data()
   self._sort_cache = {}
+  self:invalidate_counts()
   if self:_init_data_sequence() then
     self:_rebuild_sorted_sequence()
   else
     self:_init_group_counts()
   end
+end
+
+function M:invalidate_counts()
+  self._unlocked_item_count = -1
+  self._sort_cache[codex_module.CreatureSortMode.CollectTime] = nil
 end
 
 function M:get_topic_levels()
@@ -60,8 +70,12 @@ function M:is_topic_sub_type()
 end
 
 function M:get_unlocked_item_count()
+  if self._unlocked_item_count ~= -1 then
+    return self._unlocked_item_count
+  end
   local count = 0
   local is_pkg_sub_type = codex_module:is_package_sub_type(self.sub_type)
+  local is_food = self:_is_food_sub_type_cached()
   for _, data in pairs(self._item_id_to_data_tbl) do
     if is_pkg_sub_type then
       local suite = data.ServerData and data.ServerData.Suite or nil
@@ -69,9 +83,11 @@ function M:get_unlocked_item_count()
         count = count + 1
       end
     elseif not data.IsPackage then
-      local is_collected = data.IsUnlocked
-      if data.Type == CodexDataType.Food then
+      local is_collected
+      if is_food then
         is_collected = data.IsCooked
+      else
+        is_collected = data.IsUnlocked
       end
       if is_collected then
         count = count + 1
@@ -80,6 +96,13 @@ function M:get_unlocked_item_count()
   end
   self._unlocked_item_count = count
   return self._unlocked_item_count
+end
+
+function M:_is_food_sub_type_cached()
+  if self._is_food_sub_type == nil then
+    self._is_food_sub_type = codex_module:get_type_by_sub_type(self.sub_type) == CodexDataType.Food
+  end
+  return self._is_food_sub_type
 end
 
 function M:get_item_count()
@@ -354,8 +377,13 @@ function M:_init_data_sequence()
     local count = 0
     local need_reindex = false
     local is_pkg_sub_type = codex_module:is_package_sub_type(self.sub_type)
+    local package_list = {}
     for id, data in pairs(self._item_id_to_data_tbl) do
-      if is_pkg_sub_type or not data.IsPackage then
+      local is_package = data.IsPackage
+      if is_package then
+        table.insert(package_list, data)
+      end
+      if is_pkg_sub_type or not is_package then
         local seq = data.Sequence
         if seq <= 0 or self._item_seq_to_id_tbl[seq] ~= nil then
           need_reindex = true
@@ -379,6 +407,7 @@ function M:_init_data_sequence()
       end
     end
     self._item_count = count
+    self._package_data_list = package_list
     return true
   end
   return false
@@ -431,7 +460,8 @@ end
 function M:set_sort_params(mode, order, force_rebuild)
   local mode_changed = mode ~= nil and mode ~= self._sort_mode
   local order_changed = order ~= nil and order ~= self._sort_order
-  if not mode_changed and not order_changed and not force_rebuild then
+  local sort_cache_missing = self._sort_cache[mode or self._sort_mode] == nil
+  if not mode_changed and not order_changed and not force_rebuild and not sort_cache_missing then
     return
   end
   if mode ~= nil then
@@ -457,11 +487,6 @@ function M:_rebuild_sorted_sequence()
     local SortMode = codex_module.CreatureSortMode
     if sort_mode == SortMode.Quality then
       table.sort(items, function(a, b)
-        local sea_a = codex_module:is_seasonal(a.data)
-        local sea_b = codex_module:is_seasonal(b.data)
-        if sea_a ~= sea_b then
-          return sea_a
-        end
         local rank_a = a.data.ItemCfg and a.data.ItemCfg.rank or 0
         local rank_b = b.data.ItemCfg and b.data.ItemCfg.rank or 0
         if rank_a ~= rank_b then
@@ -471,11 +496,6 @@ function M:_rebuild_sorted_sequence()
       end)
     elseif sort_mode == SortMode.CollectTime then
       table.sort(items, function(a, b)
-        local sea_a = codex_module:is_seasonal(a.data)
-        local sea_b = codex_module:is_seasonal(b.data)
-        if sea_a ~= sea_b then
-          return sea_a
-        end
         local time_a = a.data.ServerData.UnlockTime or 0
         local time_b = b.data.ServerData.UnlockTime or 0
         local collected_a = 0 < time_a
@@ -505,10 +525,27 @@ function M:_rebuild_sorted_sequence()
   self._item_seq_to_id_tbl = {}
   self._item_id_to_seq_tbl = {}
   if self._sort_order == codex_module.CreatureSortOrder.Descending then
-    for i = #items, 1, -1 do
-      local seq = #items - i + 1
-      self._item_seq_to_id_tbl[seq] = items[i].id
-      self._item_id_to_seq_tbl[items[i].id] = seq
+    local function append_reversed(first, last)
+      for i = last, first, -1 do
+        local seq = #self._item_seq_to_id_tbl + 1
+        
+        self._item_seq_to_id_tbl[seq] = items[i].id
+        self._item_id_to_seq_tbl[items[i].id] = seq
+      end
+    end
+    
+    if sort_mode == codex_module.CreatureSortMode.CollectTime then
+      local unlocked_count = 0
+      for _, entry in ipairs(items) do
+        if 0 >= (entry.data.ServerData.UnlockTime or 0) then
+          break
+        end
+        unlocked_count = unlocked_count + 1
+      end
+      append_reversed(1, unlocked_count)
+      append_reversed(unlocked_count + 1, #items)
+    else
+      append_reversed(1, #items)
     end
   else
     for seq, entry in ipairs(items) do
@@ -521,8 +558,12 @@ function M:_rebuild_sorted_sequence()
 end
 
 function M:_has_package_reward()
-  for _, data in pairs(self._item_id_to_data_tbl) do
-    local suite_data = data.ServerData.Suite
+  local package_list = self._package_data_list
+  if package_list == nil then
+    return false
+  end
+  for i = 1, #package_list do
+    local suite_data = package_list[i].ServerData.Suite
     if not_null(suite_data) and suite_data.CompleteTime > 0 and not suite_data.IsCompleteRewardTaken then
       return true
     end
@@ -543,10 +584,13 @@ function M:_has_progress_reward()
   if sub_type_id == nil then
     return false
   end
+  local unlocked_count = self:get_unlocked_item_count()
   for _, cfg in ipairs(unlock_cfgs) do
-    local reward_data = CsCodexModuleUtil.GetSubTypeLevelRewardData(sub_type_id, cfg.level)
-    if self:get_unlocked_item_count() >= cfg.num and not_null(reward_data) and not reward_data.IsRewardsTaken then
-      return true
+    if unlocked_count >= cfg.num then
+      local reward_data = CsCodexModuleUtil.GetSubTypeLevelRewardData(sub_type_id, cfg.level)
+      if not_null(reward_data) and not reward_data.IsRewardsTaken then
+        return true
+      end
     end
   end
   return false
@@ -581,7 +625,10 @@ function M:_has_tag_num_reward()
 end
 
 function M:get_sub_type_cfg()
-  return codex_module:get_sub_type_cfg(self.sub_type)
+  if self._sub_type_cfg == nil then
+    self._sub_type_cfg = codex_module:get_sub_type_cfg(self.sub_type) or false
+  end
+  return self._sub_type_cfg or nil
 end
 
 return M

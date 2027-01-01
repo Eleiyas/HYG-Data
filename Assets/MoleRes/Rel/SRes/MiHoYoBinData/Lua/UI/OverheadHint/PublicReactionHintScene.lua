@@ -102,6 +102,14 @@ function M:_on_reaction_data_added(data)
     return
   end
   local guid = entity.Guid
+  if data.ResponderUid ~= 0 then
+    local cls = guid ~= nil and self._tbl_cur_show_reaction_hints[guid] or nil
+    if cls ~= nil and cls.uid == uid and cls.action_id == data.ActionId then
+      cls:hide_item()
+      self:_remove_reaction_hint(guid)
+    end
+    return
+  end
   if not EntityUtil.is_valid(guid) then
     return
   end
@@ -117,12 +125,7 @@ function M:_on_reaction_data_added(data)
       self._tbl_cur_show_reaction_hints[entity.Guid] = cls
       overhead_hint_module:add_overhand_hint_reaction(entity, overhead_hint_module.overhead_hint_order.reaction, cls:get_trans(), action_ui_max_distance, 0)
     end
-    if cls.uid == uid and cls.action_id == data.ActionId and data.ResponderUid ~= 0 then
-      cls:hide_item()
-      self:_remove_reaction_hint(entity.Guid)
-    else
-      cls:add_reaction(data, uid, self._reaction_cfgs[data.ActionId].iconpath, entity.Guid)
-    end
+    cls:add_reaction(data, uid, self._reaction_cfgs[data.ActionId].iconpath, entity.Guid)
   end
 end
 

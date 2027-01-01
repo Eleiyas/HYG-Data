@@ -2,9 +2,30 @@ local M = G.Class("UIManager")
 local UISceneLayerConfig = require("Gen/UISceneLayerConfig")
 local main_page_cls = "UI/MainPage/MainPage"
 local quick_plant_page_cls = "UI/QuickPlant/QuickPlantPage"
+local best_friend_boating_entrance_page_cls = "UI/Friend/EntrancePage"
+local profile_update = ApplicationUtil.IsEnableGM()
+
+local function window_update_sample(window)
+  local sample = window._update_sample
+  if sample == nil then
+    sample = "Lua.Update.UIManager." .. window.full_class_name
+    window._update_sample = sample
+  end
+  return sample
+end
+
+local function state_machine_update_sample(state_machine)
+  local sample = state_machine._update_sample
+  if sample == nil then
+    sample = "Lua.Update.UIManager.StateMachine." .. (state_machine._panel_class_name or "Unknown")
+    state_machine._update_sample = sample
+  end
+  return sample
+end
 
 function M:__ctor()
   self._ui_root_prefab_path = "Launch/UI/UIRoot"
+  self._init_bg_mask_prefab_path = "Launch/UI/InitBGMask"
   self._ui_root = nil
   self.canvas = nil
   self.canvas_rect = nil
@@ -55,6 +76,8 @@ function M:__ctor()
   self._singleton_windows = {}
   self._windows = {}
   self._cur_show_windows = {}
+  self._show_window_guids_snapshot = {}
+  self._show_window_guids_snapshot_count = 0
   self._running_state_machines = {}
   self._running_state_machines_count = 0
   self._running_state_machines_by_guid = {}
@@ -64,14 +87,11 @@ function M:__ctor()
     [LayoutVersion.PS] = {width = 2208, height = 1242}
   }
   self._layout_version = nil
-  self._ui_lock_countdown = 0
-  self._input_lock_state_machines = {}
-  self._input_lock_state_machines_count = 0
-  self._input_lock_state_machines_by_guid = {}
   self.main_page_guid = 0
   self.quick_plant_page_guid = 0
   self._window_wait_relations = {}
   self._ui_scene_owner_guid = nil
+  self._deferred_open_queue = G.New("UIFramework/UIDeferredOpenQueue", self)
 end
 
 function M:init_ui(callback)
@@ -90,7 +110,7 @@ function M:init_ui(callback)
   for _, v in pairs(self._layers) do
     v.trans = UIUtil.find_trans(self._ui_root, v.path)
   end
-  self._init_bg_mask = UIUtil.find_image(self._layers[EUIType.Scene].trans, "InitBGMask/img")
+  self._init_bg_mask_root = UIUtil.find_trans(self._layers[EUIType.Scene].trans, "InitBGMaskRoot")
   self._order_trans_temp = UIUtil.find_trans(self._layers[EUIType.Scene].trans, "order_trans_temp")
   self._ui_scene_root = UIUtil.find_trans(self._ui_root, "UISceneRoot")
   local focused_hide_root = UIUtil.find_trans(self._ui_root, "FocusedUIHideRoot")
@@ -109,48 +129,6 @@ function M:init_ui(callback)
   self._mask_texture_min_holder = 0
   if callback then
     callback()
-  end
-end
-
-function M:register_input_lock(guid, state_machine)
-  if self._input_lock_state_machines_by_guid[guid] ~= nil then
-    return
-  end
-  table.insert(self._input_lock_state_machines, state_machine)
-  self._input_lock_state_machines_by_guid[guid] = state_machine
-  self._input_lock_state_machines_count = self._input_lock_state_machines_count + 1
-  if self._windows[guid] then
-    Logger.Log("register_input_lock " .. tostring(self._windows[guid].full_class_name))
-  elseif self._input_lock_state_machines_by_guid[guid] then
-    Logger.Log("register_input_lock by panel" .. tostring(self._input_lock_state_machines_by_guid[guid]._panel_class_name))
-  else
-    Logger.Log("register_input_lock by guid" .. tostring(guid))
-  end
-end
-
-function M:unregister_input_lock(guid)
-  if self._input_lock_state_machines_by_guid[guid] == nil then
-    return
-  end
-  if self._windows[guid] then
-    Logger.Log("unregister_input_lock " .. tostring(self._windows[guid].full_class_name))
-  elseif self._input_lock_state_machines_by_guid[guid] then
-    Logger.Log("unregister_input_lock by panel" .. tostring(self._input_lock_state_machines_by_guid[guid]._panel_class_name))
-  else
-    Logger.Log("unregister_input_lock by guid" .. tostring(guid))
-  end
-  for i = self._input_lock_state_machines_count, 1, -1 do
-    if self._input_lock_state_machines[i]._guid == guid then
-      table.remove(self._input_lock_state_machines, i)
-      break
-    end
-  end
-  self._input_lock_state_machines_by_guid[guid] = nil
-  self._input_lock_state_machines_count = self._input_lock_state_machines_count - 1
-  if self._input_lock_state_machines_count <= 0 then
-    self._input_lock_state_machines_count = 0
-    self._ui_lock_countdown = 0
-    InputManagerIns:unlock_input(input_lock_from.UIOpenAndClose)
   end
 end
 
@@ -190,31 +168,76 @@ function M:unregister_state_machine(guid)
 end
 
 function M:update(deltaTime)
-  for _, window in pairs(self._cur_show_windows) do
-    if window.is_active then
+  if profile_update then
+    lua_begin_sample("Lua.Update.UIManager.Windows")
+  end
+  local guids, count = self:_collect_show_window_guids()
+  for i = 1, count do
+    local window = self:_get_active_show_window(guids[i])
+    if window then
+      if profile_update then
+        lua_begin_sample(window_update_sample(window))
+      end
       window:update(deltaTime)
+      if profile_update then
+        lua_end_sample(window_update_sample(window))
+      end
     end
+  end
+  if profile_update then
+    lua_end_sample("Lua.Update.UIManager.Windows")
   end
   if self._running_state_machines_count > 0 then
+    if profile_update then
+      lua_begin_sample("Lua.Update.UIManager.StateMachine")
+    end
     for i = self._running_state_machines_count, 1, -1 do
-      self._running_state_machines[i]:update(deltaTime)
+      local state_machine = self._running_state_machines[i]
+      if profile_update then
+        lua_begin_sample(state_machine_update_sample(state_machine))
+      end
+      state_machine:update(deltaTime)
+      if profile_update then
+        lua_end_sample(state_machine_update_sample(state_machine))
+      end
+    end
+    if profile_update then
+      lua_end_sample("Lua.Update.UIManager.StateMachine")
     end
   end
-  if 0 < self._ui_lock_countdown then
-    self._ui_lock_countdown = self._ui_lock_countdown - deltaTime
-    if 0 >= self._ui_lock_countdown then
-      Logger.LogWarning("UI锁定超时")
-      InputManagerIns:unlock_input(input_lock_from.UIOpenAndClose)
+  self._deferred_open_queue:update()
+end
+
+function M:late_update(deltaTime)
+  local guids, count = self:_collect_show_window_guids()
+  for i = 1, count do
+    local window = self:_get_active_show_window(guids[i])
+    if window then
+      window:late_update(deltaTime)
     end
   end
 end
 
-function M:late_update(deltaTime)
-  for _, window in pairs(self._cur_show_windows) do
-    if window.is_active then
-      window:late_update(deltaTime)
-    end
+function M:_collect_show_window_guids()
+  local list = self._show_window_guids_snapshot
+  local count = 0
+  for guid in pairs(self._cur_show_windows) do
+    count = count + 1
+    list[count] = guid
   end
+  for i = count + 1, self._show_window_guids_snapshot_count do
+    list[i] = nil
+  end
+  self._show_window_guids_snapshot_count = count
+  return list, count
+end
+
+function M:_get_active_show_window(guid)
+  local window = self._cur_show_windows[guid]
+  if window and window.is_active then
+    return window
+  end
+  return nil
 end
 
 function M:_register_window_wait(old_window, new_window, target_state, wait_ready)
@@ -360,12 +383,14 @@ function M:open(class_name, extra_data)
   if not self:_safe_check(class_name) then
     return nil, nil
   end
+  if self._deferred_open_queue:try_intercept(class_name, extra_data) then
+    return nil, nil
+  end
   if self._is_clearing_windows then
     Logger.LogWarning("[UIManager] open called during clearing windows: " .. class_name)
   end
   Logger.Log("UIManager open " .. class_name)
   local target = self:_create_window_if_need(class_name, extra_data)
-  self._ui_lock_countdown = 3
   self:_reset_mask_texture_holder()
   self:_check_ui_stack(target)
   self:_set_window_active(target, true)
@@ -439,8 +464,18 @@ function M:_try_get_order_trans(config)
   return order_trans
 end
 
-function M:_can_hold_open_close_lock(target)
-  return self:need_in_input_action_stack(target.config) and self._input_lock_state_machines_by_guid[target.guid] ~= nil
+function M:_lock_input_on_switch(target, active)
+  if not self:need_in_input_action_stack(target.config) then
+    return
+  end
+  if not target:check_active_lock(active) then
+    return
+  end
+  local state_machine = target._state_machine
+  if state_machine == nil or state_machine._target_state == nil then
+    return
+  end
+  InputManagerIns:lock_input_frames(input_lock_from.UIOpenAndClose, Config.ui_open_close_lock_frames, ui_open_close_lock_whitelist, target.config.mask_type)
 end
 
 function M:_set_window_active(target, active, trigger_by_stack)
@@ -450,9 +485,8 @@ function M:_set_window_active(target, active, trigger_by_stack)
     Logger.Log(target.full_class_name .. "_set_window_active true")
     self._cur_show_windows[target.guid] = target
     target:change_state(EUIState.Show)
-    if self:_can_hold_open_close_lock(target) and target:check_active_lock(true) then
-      InputManagerIns:lock_input(input_lock_from.UIOpenAndClose, target.config.mask_type)
-    end
+    target:refresh_ui_state()
+    self:_lock_input_on_switch(target, true)
     self:_check_3c_lock(target)
   else
     Logger.Log(target.full_class_name .. "_set_window_active false | " .. tostring(self._cur_show_windows[target.guid]))
@@ -463,10 +497,10 @@ function M:_set_window_active(target, active, trigger_by_stack)
       target:change_state(EUIState.Hide)
     else
       target:change_state(EUIState.Close, false, true)
+      self:_check_3c_unlock(target)
     end
-    if self:_can_hold_open_close_lock(target) and target:check_active_lock(false) then
-      InputManagerIns:lock_input(input_lock_from.UIOpenAndClose, target.config.mask_type)
-    end
+    target:refresh_ui_state()
+    self:_lock_input_on_switch(target, false)
   end
 end
 
@@ -654,12 +688,10 @@ function M:_check_3c_lock(target)
   return true
 end
 
-function M:can_start_window_ability(class_name)
-  local target = self:_create_window_if_need(class_name)
-  if target then
-    return target:can_start_ability()
+function M:_check_3c_unlock(target)
+  if target.config.input_lock_type ~= input_lock_type.none then
+    InputManagerIns:unlock_3C(target)
   end
-  return false
 end
 
 function M:_reset_mask_texture_holder()
@@ -674,12 +706,18 @@ function M:close(guid, dont_pop_stack)
     return
   end
   Logger.Log("UIManager close:" .. target.full_class_name)
+  Profiler.BeginSample("LuaUI.Close.SetInactive")
   self:_set_window_active(target, false)
+  Profiler.EndSample()
+  Profiler.BeginSample("LuaUI.Close.InputStack")
   if self:need_in_input_action_stack(target.config) and #self._window_input_action_stack[target.config.input_stack_level] > 0 then
     self:_remove_input_stack(target)
   end
+  Profiler.EndSample()
+  Profiler.BeginSample("LuaUI.Close.StackAndShowTop")
   if self:_need_in_stack(target.config.type) then
     if 0 >= #self._window_stack then
+      Profiler.EndSample()
       return
     end
     if target.config.type == EUIType.Page then
@@ -713,18 +751,22 @@ function M:close(guid, dont_pop_stack)
   else
     self._window_not_in_stack[target.guid] = nil
   end
+  Profiler.EndSample()
+  Profiler.BeginSample("LuaUI.Close.DestroyWindow")
   if (not target.config.is_singleton or not GlobalVars.AlwaysCacheUI) and not target.config.is_always_cache then
     self:_inner_destroy_window(target)
   end
+  Profiler.EndSample()
 end
 
 function M:close_all_stack_window_without_main_page()
   local window_stack_copy = {}
   table.merge(window_stack_copy, self._window_stack)
   for i = #window_stack_copy, 1, -1 do
-    if window_stack_copy[i].guid ~= self.main_page_guid then
-      window_stack_copy[i]:on_before_close()
-      self:close(window_stack_copy[i].guid, true)
+    local win = window_stack_copy[i]
+    if win.guid ~= self.main_page_guid and win.full_class_name ~= best_friend_boating_entrance_page_cls then
+      win:on_before_close()
+      self:close(win.guid, true)
     end
   end
   self:_show_top_page()
@@ -756,9 +798,7 @@ function M:destroy_window(guid)
 end
 
 function M:_inner_destroy_window(target)
-  if target.config.input_lock_type ~= input_lock_type.none then
-    InputManagerIns:unlock_3C(target)
-  end
+  self:_check_3c_unlock(target)
   local index = -1
   for i, v in ipairs(self._window_stack) do
     if v.guid == target.guid then
@@ -772,6 +812,7 @@ function M:_inner_destroy_window(target)
   self:_remove_input_stack(target)
   self._window_not_in_stack[target.guid] = nil
   self._cur_show_windows[target.guid] = nil
+  target:refresh_ui_state()
   self:_inner_delete(target)
 end
 
@@ -842,7 +883,26 @@ function M:get_window_by_class(class_name)
 end
 
 function M:is_singleton_window_busy(class_name)
-  local window = self:get_window_by_class(class_name)
+  return self:_is_window_busy(self:get_window_by_class(class_name))
+end
+
+function M:set_deferred_open_gate(gate)
+  self._deferred_open_queue:set_gate(gate)
+end
+
+function M:clear_deferred_opens()
+  self._deferred_open_queue:clear()
+end
+
+function M:get_deferred_open_count()
+  return self._deferred_open_queue:get_count()
+end
+
+function M:is_window_busy_by_guid(guid)
+  return self:_is_window_busy(self:get_windows_by_guid(guid))
+end
+
+function M:_is_window_busy(window)
   if window == nil then
     return false
   end
@@ -987,6 +1047,7 @@ end
 
 function M:destroy_all(callback)
   self._is_clearing_windows = true
+  self._deferred_open_queue:clear()
   self._destroy_all_pending_guids = {}
   local destroy_windows = {}
   for _, v in pairs(self._windows) do
@@ -1020,6 +1081,7 @@ end
 
 function M:clear_on_relogin(callback)
   self._is_clearing_windows = true
+  self._deferred_open_queue:clear()
   self._relogin_pending_guids = {}
   local windows_to_destroy = {}
   for _, window in pairs(self._windows) do
@@ -1049,6 +1111,7 @@ end
 
 function M:clear_on_back_home(callback)
   self._is_clearing_windows = true
+  self._deferred_open_queue:clear()
   self._back_home_pending_guids = {}
   local windows_to_destroy = {}
   for _, v in pairs(self._windows) do
@@ -1099,6 +1162,7 @@ function M:on_level_destroy()
 end
 
 function M:check_adaptive()
+  self:init_indent()
   for _, window in pairs(self._windows) do
     if not is_null(window.game_obj) then
       window:check_adaptive()
@@ -1107,21 +1171,30 @@ function M:check_adaptive()
 end
 
 function M:set_init_bg_mask(active)
-  UIUtil.set_active(self._init_bg_mask.transform.parent, active)
+  if is_null(self._init_bg_mask_root) then
+    return
+  end
+  UIUtil.set_active(self._init_bg_mask_root, active)
   if active then
-    local sprite, handle = ResourcesUtil.LoadAsset(typeof(Sprite), "UISprite/Load/BigPic/Bg_loading_001.png", nil)
-    CsUIUtil.InitBgMaskHandle = handle
-    self._init_bg_mask.sprite = sprite
-    self._init_bg_mask.color = ColorUtil.get_color(ColorUtil.C.white)
+    if CsUIUtil.InitBgMaskHandle == 0 then
+      local _, handle = CsUIUtil.LoadPrefab(self._init_bg_mask_prefab_path, self._init_bg_mask_root, 0)
+      CsUIUtil.InitBgMaskHandle = handle or 0
+    end
   elseif CsUIUtil.InitBgMaskHandle ~= 0 then
+    for i = self._init_bg_mask_root.childCount - 1, 0, -1 do
+      UIUtil.destroy_go(self._init_bg_mask_root:GetChild(i).gameObject)
+    end
     ResourcesUtil.DismissResource(CsUIUtil.InitBgMaskHandle)
     CsUIUtil.InitBgMaskHandle = 0
-    self._init_bg_mask.sprite = nil
   end
 end
 
 function M:destroy(callback)
   self:set_init_bg_mask(true)
+  self._clear_on_back_home_callback = nil
+  self._back_home_pending_guids = nil
+  self._clear_on_relogin_callback = nil
+  self._relogin_pending_guids = nil
   self:destroy_all(function()
     self._is_init = false
     if not_null(self._culling_quad_fitter) then
@@ -1178,17 +1251,21 @@ end
 
 function M:init_indent()
   local indent = self:get_indent()
-  if indent == 0 then
+  if indent == 0 or UIAdaptiveUtils.indentScreenWidth ~= Screen.width then
     if Screen.safeArea and Screen.safeArea.width then
       indent = math.max(0, (Screen.width - Screen.safeArea.width) / 2)
     else
       indent = 0
     end
+    UIAdaptiveUtils.indentScreenWidth = Screen.width
   end
   self:set_indent(math.floor(indent))
 end
 
 function M:set_indent(indent)
+  if is_null(self.canvas) then
+    return
+  end
   UIAdaptiveUtils.indent = indent
   self.canvas:RefreshIndent()
 end

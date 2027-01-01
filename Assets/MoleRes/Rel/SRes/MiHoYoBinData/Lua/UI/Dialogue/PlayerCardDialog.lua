@@ -67,6 +67,11 @@ function M:is_filtered_by_companion()
 end
 
 function M:_on_btn_invitealong_click()
+  local is_friend = CsSocialModuleUtil.IsFirend(self._player_data.PlayerUid)
+  if not is_friend then
+    UIUtil.show_tips_by_text_id("FRIEND_COMPANION_UNLOCK_CONDITION")
+    return
+  end
   if not self:is_filtered_by_companion() then
     CsGameplayUtilitiesReactionUtil.StartMutualBenefitTrain(self._player_data.PlayerGuid)
   end
@@ -116,7 +121,8 @@ end
 
 function M:_refresh_view()
   UIUtil.set_text(self._txt_name, self._player_data.Nickname)
-  local avatar_id = self._player_data.AvatarInfo.AvatarId
+  local avatar_info = self._player_data.AvatarInfo
+  local avatar_id = avatar_info and avatar_info.AvatarId or 1
   local avatar_cfg = ExcelDataUtil.get_value(typeof(BPlayerHeadCfg), avatar_id)
   if not_null(avatar_cfg) then
     UIUtil.set_image(self._img_head, avatar_cfg.respath, self:get_load_proxy())
@@ -129,7 +135,6 @@ function M:_refresh_view()
   elseif not is_friend then
     UIUtil.set_text_by_id(self._txt_friend, "Action_Button_Text1")
   end
-  self._btn_invitealong.interactable = is_friend
 end
 
 return M

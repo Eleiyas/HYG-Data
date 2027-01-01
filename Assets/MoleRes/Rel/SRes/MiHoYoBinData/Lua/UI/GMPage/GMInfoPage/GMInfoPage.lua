@@ -50,6 +50,7 @@ function M:on_enable()
   self:_add_item("UI界面栈", internal_pack(self, M._get_ui_stack), false)
   self:_add_item("UI状态机", internal_pack(self, M._get_running_state_machines), false)
   self:_add_item("界面输入栈", internal_pack(self, M._get_input_action_stack_page), false)
+  self:_add_item("UI状态Tag持有界面(按enter先后)", internal_pack(self, M._get_ui_state_holders), true)
   self:_add_item("当前输入锁", internal_pack(self, M._get_input_lock), false)
   self:_add_item("当前UI输入模式", internal_pack(self, M._get_cur_ui_mode), false)
   self:_add_item("当前操控模式", internal_pack(self, M._get_cur_ctrl_mode), false)
@@ -259,6 +260,19 @@ function M:_get_input_action_stack_page()
   return str
 end
 
+function M:_get_ui_state_holders()
+  local list = Lua3CUtil.get_ui_state_holder_list()
+  if #list == 0 then
+    return "无"
+  end
+  local lines = {}
+  for i, holder in ipairs(list) do
+    local count_str = holder.count > 1 and string.format(" x%d", holder.count) or ""
+    table.insert(lines, string.format("%d. %s -> %s%s", i, holder.window_name, holder.tag_name, count_str))
+  end
+  return table.concat(lines, "\n")
+end
+
 local input_lock_name = {
   "Common",
   "UIOpenAndClose",
@@ -282,30 +296,11 @@ function M:_get_input_lock()
   return str
 end
 
-local _ui_mode_name_cache
-
-local function _get_ui_mode_name(enum_val)
-  if not _ui_mode_name_cache then
-    _ui_mode_name_cache = {}
-    local names = Enum.GetNames(typeof(PlayerCtrlUIMode))
-    for i = 0, names.Length - 1 do
-      local name = names:GetValue(i)
-      local val = PlayerCtrlUIMode[name]
-      if val ~= nil then
-        _ui_mode_name_cache[val] = name
-      end
-    end
-  end
-  return _ui_mode_name_cache[enum_val] or tostring(enum_val)
-end
-
 function M:_get_cur_ui_mode()
-  local str = ""
-  if player_controller_module then
-    str = "上一个：" .. _get_ui_mode_name(player_controller_module._last_ui_ctrl_mode) .. "\n"
-    str = str .. "当前：" .. _get_ui_mode_name(player_controller_module._cur_ui_ctrl_mode)
+  if PlayerControlConfig and PlayerControlConfig.GetUIModeLayerDump then
+    return PlayerControlConfig.GetUIModeLayerDump()
   end
-  return str
+  return ""
 end
 
 function M:_get_cur_ctrl_mode()

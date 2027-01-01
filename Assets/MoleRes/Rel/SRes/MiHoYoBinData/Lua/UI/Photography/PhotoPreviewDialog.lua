@@ -51,6 +51,16 @@ end
 
 function M:register_events()
   base.register_events(self)
+  self:add_evt_listener(EventID.LuaPhotoClientLocalDeleteByPhotoId, function(photo_id)
+    if self._preview_panel and self._preview_panel:has_deleted_photo_by_photo_id(photo_id) then
+      self:close_self()
+    end
+  end)
+  self:add_evt_listener(EventID.LuaPhotoClientLocalDeleteByFileKeys, function(file_key_list)
+    if self._preview_panel and self._preview_panel:has_deleted_photo_by_file_keys(file_key_list) then
+      self:close_self()
+    end
+  end)
 end
 
 function M:bind_input_action()

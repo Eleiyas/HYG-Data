@@ -87,17 +87,11 @@ end
 function galactic_bazaar_module:get_dancing_action_list()
   local ids_str = ExcelDataUtil.get_value(typeof(BPlayerCfg), 76).value
   ids_str = "1,2,3"
-  local action_icons = {
-    [1] = "UISprite/Load/StarMarket/Icon_Dancing_HandLeft",
-    [2] = "UISprite/Load/StarMarket/Icon_Dancing_HandUp",
-    [3] = "UISprite/Load/StarMarket/Icon_Dancing_HandRight"
-  }
   local ids = self:custom_string_split(ids_str, ",", true)
   local action_list = {}
   for _, id in ipairs(ids) do
     local action_cfg = {
       id = tonumber(id),
-      iconpath = action_icons[tonumber(id)],
       uistate = id - 1
     }
     if action_cfg then
@@ -261,6 +255,26 @@ function galactic_bazaar_module:get_dance_music_name(music_id)
   for _, entry in ipairs(list) do
     if entry.id == music_id then
       return entry.name or ""
+    end
+  end
+  return ""
+end
+
+function galactic_bazaar_module:get_dance_music_preview_music(music_id)
+  if not music_id then
+    return ""
+  end
+  if not self._dance_music_diffi_map then
+    self:_build_dance_music_cache()
+  end
+  local by_level = self._dance_music_diffi_map[music_id]
+  if not by_level then
+    return ""
+  end
+  for level = 0, 2 do
+    local row = by_level[level]
+    if row and string.is_valid(row.previewmusic) then
+      return row.previewmusic
     end
   end
   return ""
@@ -544,8 +558,69 @@ function galactic_bazaar_module:has_startup_point_reward_can_take()
   return false
 end
 
+function galactic_bazaar_module:has_daily_task_reward_can_take()
+  local daily_tasks = list_to_table(CsSceneActivityModuleUtil.GetBazzarDailyTaskList())
+  for _, task in ipairs(daily_tasks) do
+    if task.IsCompleted and task.TakeRewardTime == 0 then
+      return true
+    end
+  end
+  return false
+end
+
+local SCHEDULE_PREPARE, SCHEDULE_RUNNING = 3, 4
 galactic_bazaar_module._ai_helper_no_used_time = -1
 galactic_bazaar_module._ai_helper_countdown_time = 0
+
+function galactic_bazaar_module:is_ai_helper_blocked()
+  return self._ai_helper_blocked == true
+end
+
+function galactic_bazaar_module:_set_ai_helper_blocked(blocked)
+  if self:is_ai_helper_blocked() == blocked then
+    return
+  end
+  self._ai_helper_blocked = blocked
+  self._ai_helper_reply_valid = false
+  lua_event_module:send_event(lua_event_module.event_type.on_appraisal_ai_help_block_changed)
+  if blocked then
+    UIUtil.show_tips_by_text_id("Appraisal_ActionButtonBlocked")
+  end
+end
+
+function galactic_bazaar_module:_reset_ai_helper_round()
+  self._ai_helper_countdown_time = 0
+  self._ai_helper_no_used_time = -1
+  self._ai_helper_reply_valid = false
+  self:_set_ai_helper_blocked(false)
+end
+
+function galactic_bazaar_module:sync_ai_helper_round()
+  local status = CsSceneActivityModuleUtil.GetActivityScheduleStatus(APPRAISAL_ACTIVITY_ID)
+  if status ~= SCHEDULE_PREPARE and status ~= SCHEDULE_RUNNING then
+    return
+  end
+  local started = CsSceneActivityModuleUtil.GetStatusStartTime(status)
+  if started <= 0 or self._ai_helper_schedule == status and self._ai_helper_round_start == started then
+    return
+  end
+  local same_round = status == SCHEDULE_RUNNING and self._ai_helper_schedule == SCHEDULE_PREPARE and self._ai_helper_prepare_start ~= nil and CsSceneActivityModuleUtil.GetStatusStartTime(SCHEDULE_PREPARE) == self._ai_helper_prepare_start
+  if not same_round then
+    self:_reset_ai_helper_round()
+  end
+  self._ai_helper_schedule = status
+  self._ai_helper_round_start = started
+  self._ai_helper_prepare_start = status == SCHEDULE_PREPARE and started or nil
+end
+
+function galactic_bazaar_module:_on_appraisal_ai_help_enabled(enabled)
+  local status = CsSceneActivityModuleUtil.GetActivityScheduleStatus(APPRAISAL_ACTIVITY_ID)
+  if status ~= SCHEDULE_PREPARE and status ~= SCHEDULE_RUNNING or not CsSceneActivityModuleUtil.IsInActivityPlayerList(APPRAISAL_ACTIVITY_ID) then
+    return
+  end
+  self:sync_ai_helper_round()
+  self:_set_ai_helper_blocked(not enabled)
+end
 
 function galactic_bazaar_module:get_ai_helper_no_used_time()
   return self._ai_helper_no_used_time
@@ -564,8 +639,13 @@ function galactic_bazaar_module:set_ai_helper_countdown_time(time)
 end
 
 function galactic_bazaar_module:on_ai_helper_option_req()
+  self._ai_helper_reply_valid = true
   self._ai_helper_countdown_time = self:get_appraisal_time_const().ai_help_cd
   self._ai_helper_no_used_time = -1
+end
+
+function galactic_bazaar_module:can_show_ai_helper_reply()
+  return self._ai_helper_reply_valid and not self:is_ai_helper_blocked()
 end
 
 function galactic_bazaar_module:get_ai_helper_state()
@@ -580,6 +660,7 @@ function galactic_bazaar_module:get_ai_helper_state()
 end
 
 function galactic_bazaar_module:sync_ai_helper_to_panel(panel)
+  self:sync_ai_helper_round()
   local state = self:get_ai_helper_state()
   panel:set_ai_help_state(state)
   if state == 2 then

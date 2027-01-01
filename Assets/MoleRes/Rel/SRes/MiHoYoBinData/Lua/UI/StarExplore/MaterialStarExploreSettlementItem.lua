@@ -1,5 +1,10 @@
 local M = G.Class("MaterialStarExploreSettlementItem", G.UIPanel)
 local base = G.UIPanel
+local process_state = {
+  uncollected = 0,
+  partial = 1,
+  full = 2
+}
 
 function M:init()
   base.init(self)
@@ -69,9 +74,20 @@ function M:set_data(data, type)
   self._data = data
   self._type = type
   if type == 0 then
-    UIUtil.set_text(self._txt_num, data.progress.Current)
-    UIUtil.set_text(self._txt_total, "/" .. data.progress.Goal)
+    local current = data.progress.Current
+    local goal = data.progress.Goal
+    UIUtil.set_text(self._txt_num, current)
+    UIUtil.set_text(self._txt_total, "/" .. goal)
     UIUtil.set_image(self._img_icon, data.icon, self:get_load_proxy())
+    local state = process_state.uncollected
+    if current <= 0 then
+      state = process_state.uncollected
+    elseif current < goal then
+      state = process_state.partial
+    else
+      state = process_state.full
+    end
+    self._state_group_process:SetState(state)
   elseif type == 1 then
     local item_cfg = get_item_cfg_or_log(data.ConfigId)
     self:_set_item_icon(data.ConfigId, item_cfg)

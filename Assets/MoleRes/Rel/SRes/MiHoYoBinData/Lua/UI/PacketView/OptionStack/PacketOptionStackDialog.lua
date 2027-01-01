@@ -160,6 +160,7 @@ function M:_get_item_by_index(index)
   end
   local item_data = self._all_item_data[guid]
   item_data.is_lock = not is_null(self._locked_guids[item_data.guid])
+  item_data.is_new_tag_visible = not_null(item_data.server_data) and CsPacketModuleUtil.IsNewTagVisible(item_data.server_data.ConFigID)
   return item_data
 end
 

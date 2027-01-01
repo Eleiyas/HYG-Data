@@ -47,13 +47,37 @@ function npc_favour_module:get_relation_establish_text(npc_id, level)
   if not favour_cfg then
     return nil
   end
-  local title_desc = self:_get_favor_title_desc(favour_cfg)
+  local range_start_cfg = self:get_npc_favour_range_start_cfg(favour_cfg.favorlevelrange, npc_id) or favour_cfg
+  local title_desc = self:_get_favor_title_desc(range_start_cfg)
   if not string.is_valid(title_desc) then
     return nil
   end
   local npc_cfg = npc_module:get_npc_cfg(npc_id)
   local npc_name = npc_cfg and npc_cfg.name or ""
-  return self:_format_relation_establish_text(title_desc, npc_name, favour_cfg.favortitle)
+  return self:_format_relation_establish_text(title_desc, npc_name, range_start_cfg.favortitle)
+end
+
+function npc_favour_module:get_npc_favour_range_start_cfg(favorlevelrange, npc_id)
+  if not self._favour_level_cfgs then
+    self:_load_favour_level_cfgs()
+  end
+  local favor_type = 1
+  if npc_id then
+    local npc_cfg = npc_module:get_npc_cfg(npc_id)
+    if npc_cfg then
+      favor_type = npc_cfg.favortype
+    end
+  end
+  local sub_data = self._favour_level_cfgs[favor_type]
+  if not sub_data then
+    return nil
+  end
+  for _, cfg in ipairs(sub_data) do
+    if cfg.favorlevelrange == favorlevelrange then
+      return cfg
+    end
+  end
+  return nil
 end
 
 function npc_favour_module:_get_favor_title_desc(favour_cfg)
@@ -367,6 +391,33 @@ function npc_favour_module:get_can_memojump(npc_id, lv)
     end
   end
   return false
+end
+
+local MEMO_GROUPING_TYPE_NPC_FAVOR = 4
+
+function npc_favour_module:get_favor_task_id_from_memo(npc_id)
+  local category = CsMemoModuleUtil.GetMemoCategoryData(memo_module.tab_type.npc, npc_id)
+  if is_null(category) then
+    return 0
+  end
+  local groupings = {}
+  for _, group in ipairs(list_to_table(category.groups)) do
+    if group.groupingType == MEMO_GROUPING_TYPE_NPC_FAVOR then
+      table.insert(groupings, 1, group)
+    else
+      table.insert(groupings, group)
+    end
+  end
+  table.insert(groupings, category.topGroup)
+  table.insert(groupings, category.bottomGroup)
+  for _, group in ipairs(groupings) do
+    for _, node in ipairs(list_to_table(group.nodes)) do
+      if node.sourceType == tracking_module.track_type.memo then
+        return tonumber(node.sourceId)
+      end
+    end
+  end
+  return 0
 end
 
 function npc_favour_module:get_should_show_task(npc_id, lv, is_favor_lock)

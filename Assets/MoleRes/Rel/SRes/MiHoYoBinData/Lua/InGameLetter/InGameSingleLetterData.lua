@@ -35,8 +35,8 @@ end
 function M:update_with_server_data(server_letter)
   self._cfg_initialized = false
   self._cfg = nil
-  self._cached_from_str = nil
-  self._cached_to_str = nil
+  self._icon_cfg = nil
+  self.has_loaded_icon_cfg = false
   self.Guid = server_letter.Guid
   self.ConfigId = server_letter.ConfigId
   self.IsRewardTaken = server_letter.IsRewardTaken
@@ -46,6 +46,7 @@ function M:update_with_server_data(server_letter)
   self.LetterType = server_letter.LetterType
   self.IsBuffered = server_letter.IsBuffered
   self.NpcFavorLevel = server_letter.NpcFavorLevel
+  self.ExpiryTime = server_letter.ExpiryTime
   self.FromName = {
     NicknameId = server_letter.FromName.NicknameId,
     CustomizedName = server_letter.FromName.CustomizedName,
@@ -143,9 +144,6 @@ function M:get_letter_to_color()
 end
 
 function M:get_letter_from_str()
-  if self._cached_from_str then
-    return self._cached_from_str
-  end
   self:_init_cfg()
   local ret_str = ""
   if is_null(self._cfg) then
@@ -153,14 +151,18 @@ function M:get_letter_from_str()
   end
   local from_type_str = string.lower(self._cfg.fromtype:gsub("_", ""))
   if from_type_str == _get_from_customized_str() then
-    ret_str = string.format(self._cfg.fromformatstr, self._cfg.fromparamstr)
+    local param_str = self._cfg.fromparamstr
+    ret_str = self._cfg.fromformatstr:gsub("%%s", function()
+      return param_str
+    end)
   end
   if from_type_str == _get_from_npc_str() then
     local npc_name = self:get_npc_nick_name(self.FromName)
-    ret_str = string.format(self._cfg.fromformatstr, npc_name)
+    ret_str = self._cfg.fromformatstr:gsub("%%s", function()
+      return npc_name
+    end)
   end
   ret_str = self:_pre_process_content_effect(ret_str)
-  self._cached_from_str = ret_str
   return ret_str
 end
 
@@ -170,9 +172,6 @@ function M:get_letter_to_color()
 end
 
 function M:get_letter_to_str()
-  if self._cached_to_str then
-    return self._cached_to_str
-  end
   self:_init_cfg()
   local ret_str = ""
   if is_null(self._cfg) then
@@ -181,14 +180,17 @@ function M:get_letter_to_str()
   local to_type_str = string.lower(self._cfg.totype:gsub("_", ""))
   if to_type_str == _get_to_player_str() then
     local player_name = player_module:get_player_name()
-    ret_str = string.format(self._cfg.toformatstr, player_name)
+    ret_str = self._cfg.toformatstr:gsub("%%s", function()
+      return player_name
+    end)
   end
   if to_type_str == _get_to_npc_favor_str() then
     local player_nick_name = self:get_player_nick_name(self.ToName.NicknameId, self.ToName.CustomizedName)
-    ret_str = string.format(self._cfg.toformatstr, player_nick_name)
+    ret_str = self._cfg.toformatstr:gsub("%%s", function()
+      return player_nick_name
+    end)
   end
   ret_str = self:_pre_process_content_effect(ret_str)
-  self._cached_to_str = ret_str
   return ret_str
 end
 
@@ -227,6 +229,57 @@ function M:get_npc_nick_name(lettername)
   return ""
 end
 
+function M:get_npc_icon()
+  self:_init_cfg()
+  if self:is_from_npc() and not is_null(self.NpcId) and self.NpcId > 0 then
+    local npc_cfg = ExcelDataUtil.get_value(typeof(BNpcCfg), self.NpcId)
+    if not is_null(npc_cfg) and string.is_valid(npc_cfg.iconnamesmall) then
+      return npc_cfg.iconnamesmall
+    end
+  end
+  return nil
+end
+
+function M:get_icon()
+  self:_init_cfg()
+  if self._icon_cfg then
+    return self._icon_cfg.iconpath
+  end
+  return nil
+end
+
+function M:get_icon_background()
+  self:_init_cfg()
+  if self._icon_cfg then
+    return self._icon_cfg.backgroundpath
+  end
+  return nil
+end
+
+function M:get_icon_background_opened()
+  self:_init_cfg()
+  if self._icon_cfg then
+    return self._icon_cfg.openbackgroundpath
+  end
+  return nil
+end
+
+function M:has_icon_cfg()
+  self:_init_cfg()
+  return self._icon_cfg ~= nil
+end
+
+function M:get_letter_name()
+  self:_init_cfg()
+  if is_null(self._cfg) then
+    return ""
+  end
+  if string.is_valid(self._cfg.lettername) then
+    return self._cfg.lettername
+  end
+  return ""
+end
+
 function M:get_relation()
   local favor_type = 1
   local favor_level = self.NpcFavorLevel
@@ -245,6 +298,9 @@ end
 
 function M:get_letter_bg_img()
   self:_init_cfg()
+  if is_null(self._cfg) then
+    return nil
+  end
   return self._cfg.formatpath
 end
 
@@ -271,6 +327,14 @@ function M:need_show_rewards()
     return false
   end
   return self._cfg.rewardshowtype == 1
+end
+
+function M:get_expire_time_seconds()
+  self:_init_cfg()
+  if is_null(self._cfg) then
+    return 0
+  end
+  return self._cfg.expiretimeseconds or 0
 end
 
 function M:should_show_delete_btn()
@@ -313,12 +377,51 @@ function M:_format_content(content, args)
   return ret_str
 end
 
+local _npc_to_icon_id_map
+
+local function _build_npc_to_icon_id_map()
+  local map = {}
+  local cfg_table = ExcelDataUtil.get_table(typeof(BLetterProfilePictureCfg)) or {}
+  for id, row in pairs(cfg_table) do
+    local npc_id = row.npcid
+    if not is_null(npc_id) and 0 < npc_id and (map[npc_id] == nil or id > map[npc_id]) then
+      map[npc_id] = id
+    end
+  end
+  return map
+end
+
+function M.get_npc_to_icon_id(npc_id)
+  if _npc_to_icon_id_map == nil then
+    _npc_to_icon_id_map = _build_npc_to_icon_id_map()
+  end
+  return _npc_to_icon_id_map[npc_id]
+end
+
 function M:_init_cfg()
   if self._cfg_initialized then
     return
   end
   if is_null(self._cfg) then
     self._cfg = ExcelDataUtil.get_value(typeof(BLetterCfg), self.ConfigId)
+    if is_null(self._cfg) then
+      self._cfg_initialized = true
+      self.has_loaded_icon_cfg = true
+      return
+    end
+  end
+  if self.has_loaded_icon_cfg ~= true then
+    local icon_cfg_id = 0
+    local from_type_str = string.lower(self._cfg.fromtype:gsub("_", ""))
+    if from_type_str == _get_from_npc_str() and not is_null(self.NpcId) and 0 < self.NpcId then
+      icon_cfg_id = M.get_npc_to_icon_id(self.NpcId)
+    elseif self._cfg.profilepictureid and 0 < self._cfg.profilepictureid then
+      icon_cfg_id = self._cfg.profilepictureid
+    end
+    if icon_cfg_id and 0 < icon_cfg_id then
+      self._icon_cfg = ExcelDataUtil.get_value(typeof(BLetterProfilePictureCfg), icon_cfg_id)
+    end
+    self.has_loaded_icon_cfg = true
   end
   local photoId = 0
   for _, reward in pairs(self.Rewards) do

@@ -19,9 +19,10 @@ function M:refresh(issue_id, view_level)
     return
   end
   self:set_active(true)
-  local progress = crop_growth_module:get_issue_progress(self._issue_cfg)
-  local goal = self._issue_cfg.usetrackergoal == 1 and progress.goal or self._issue_cfg.issuegoal or 0
-  local is_done = view_level < crop_growth_module:get_cur_level()
+  local is_locked = view_level > crop_growth_module:get_cur_level()
+  local progress = is_locked and {trigger = 0, goal = 0} or crop_growth_module:get_issue_progress(self._issue_cfg)
+  local goal = is_locked and (self._issue_cfg.issuegoal or 0) or self._issue_cfg.usetrackergoal == 1 and progress.goal or self._issue_cfg.issuegoal or 0
+  local is_done = not is_locked and view_level < crop_growth_module:get_cur_level()
   is_done = is_done or 0 < goal and goal <= progress.trigger
   local trigger = is_done and goal or progress.trigger
   UIUtil.set_text_by_id(self._txt, self._issue_cfg.issuetext, self._issue_cfg.issuegoal, trigger, goal)

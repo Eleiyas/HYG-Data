@@ -41,10 +41,12 @@ end
 function M:refresh(npc_id, data, pos_scale, offsetX, offsetY)
   local is_completed = CsCompanionStarModuleUtil.IsNodeComplete(npc_id, data.id)
   local need_play_vx = self:_need_play_complete_vx(npc_id, data.id, is_completed)
-  if need_play_vx then
+  if need_play_vx and not_null(self._obj_burst) then
     UIUtil.set_active(self._obj_burst, true)
     CsCoroutineManagerUtil.Invoke(2.0, function()
-      UIUtil.set_active(self._obj_burst, false)
+      if not_null(self._obj_burst) then
+        UIUtil.set_active(self._obj_burst, false)
+      end
     end)
   end
   self.npc_id = npc_id
@@ -70,6 +72,7 @@ function M:refresh(npc_id, data, pos_scale, offsetX, offsetY)
     UIUtil.set_image(self._img_icon1, self.node_data.icon, self:get_load_proxy())
     UIUtil.set_image(self._img_icon2, self.node_data.icon, self:get_load_proxy())
     UIUtil.set_image(self._img_icon3, self.node_data.icon, self:get_load_proxy())
+    self:_refresh_burst_icon_scal(self.node_data.icon)
   else
     UIUtil.set_active(self._img_icon1, false)
     UIUtil.set_active(self._img_icon2, false)
@@ -80,6 +83,13 @@ end
 
 function M:set_select(is_select)
   self._btn:SetSelect(is_select)
+end
+
+function M:_refresh_burst_icon_scal(icon_path)
+  if is_null(self._img_icon_scal) then
+    return
+  end
+  UIUtil.set_image(self._img_icon_scal, icon_path, self:get_load_proxy())
 end
 
 function M:_need_play_complete_vx(npc_id, node_id, is_completed)

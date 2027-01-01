@@ -22,51 +22,76 @@ function in_game_letter_module:un_register_cmd_handler()
 end
 
 function in_game_letter_module:req_read_letter(guid)
-  self:_req_letter_action(guid, LetterActionType.LetterActionRead)
+  self:_req_letter_action({guid}, LetterActionType.LetterActionRead)
 end
 
 function in_game_letter_module:req_take_letter_reward(guid)
-  self:_req_letter_action(guid, LetterActionType.LetterActionTakeRewards)
+  self:_req_letter_action({guid}, LetterActionType.LetterActionTakeRewards)
 end
 
 function in_game_letter_module:req_delete_letter(guid)
-  self:_req_letter_action(guid, LetterActionType.LetterActionRemove)
+  self:_req_letter_action({guid}, LetterActionType.LetterActionRemove)
 end
 
 function in_game_letter_module:req_get_letter_from_buffer()
   for _, letter in pairs(self._letter_data_dict) do
     if not is_null(letter) and letter.IsBuffered then
-      self:_req_letter_action(letter.Guid, LetterActionType.LetterActionGetFromBuffer)
+      self:_req_letter_action({
+        letter.Guid
+      }, LetterActionType.LetterActionGetFromBuffer)
     end
   end
 end
 
-function in_game_letter_module:_req_letter_action(guid, actionType)
-  local data = {Guid = guid, Action = actionType}
-  print("[InGameLetterNet] _req_letter_action" .. tostring(guid) .. " " .. tostring(actionType))
-  NetHandlerIns:send_data(LetterActionReq, data)
+function in_game_letter_module:req_take_letter_rewards_batch(guid_list)
+  self:_req_letter_action(guid_list, LetterActionType.LetterActionTakeRewards)
+end
+
+function in_game_letter_module:req_delete_letters_batch(guid_list)
+  self:_req_letter_action(guid_list, LetterActionType.LetterActionRemove)
+end
+
+function in_game_letter_module:req_read_letters_batch(guid_list)
+  self:_req_letter_action(guid_list, LetterActionType.LetterActionRead)
+end
+
+function in_game_letter_module:_req_letter_action(guid_list, actionType)
+  local req = NetHandlerIns:create_cmd(LetterActionReq)
+  for _, guid in ipairs(guid_list) do
+    req.GuidList:Add(guid)
+  end
+  req.Action = actionType
+  NetHandlerIns:send_msg(req, nil)
 end
 
 function in_game_letter_module:_handle_letter_action_rsp(server_data)
   if is_null(server_data) then
     return
   end
-  print("======================[InGameLetterNet] _handle_letter_action_rsp" .. tostring(server_data))
   if server_data.Retcode > 0 then
-    local ret_str = CsUIUtil.GetEnumStr(typeof(RetCode), server_data.Retcode)
-    UIUtil.show_tips_by_text_id(ret_str)
     return
   end
-  if server_data.Req.Action == LetterActionType.LetterActionTakeRewards then
-    self:mark_letter_reward_taken(server_data.Req.Guid)
+  local guid_list = array_to_table(server_data.Req.GuidList)
+  local action = server_data.Req.Action
+  if action == LetterActionType.LetterActionTakeRewards then
+    for _, guid in ipairs(guid_list) do
+      self:mark_letter_reward_taken(guid, true)
+    end
+    lua_event_module:send_event(lua_event_module.event_type.letter_update)
     return
   end
-  if server_data.Req.Action == LetterActionType.LetterActionRead then
-    self:mark_letter_read(server_data.Req.Guid)
+  if action == LetterActionType.LetterActionRead then
+    for _, guid in ipairs(guid_list) do
+      self:mark_letter_read(guid, true)
+    end
+    lua_event_module:send_event(lua_event_module.event_type.letter_update)
     return
   end
-  if server_data.Req.Action == LetterActionType.LetterActionRemove then
-    self:delete_letter(server_data.Req.Guid)
+  if action == LetterActionType.LetterActionRemove then
+    for _, guid in ipairs(guid_list) do
+      self:delete_letter(guid, true)
+    end
+    lua_event_module:send_event(lua_event_module.event_type.letter_update)
     return
   end
 end
@@ -75,18 +100,17 @@ function in_game_letter_module:_handle_all_letter_notify(server_data)
   if is_null(server_data) then
     return
   end
-  print("======================[InGameLetterNet] _handle_all_letter_notify" .. tostring(server_data))
   if not is_null(server_data.NormalLetterList) then
     for _, server_letter in ipairs(array_to_table(server_data.NormalLetterList)) do
-      self:update_server_letter(server_letter)
+      self:update_server_letter(server_letter, true)
     end
   end
   if not is_null(server_data.ItemLetterList) then
     for _, server_letter in ipairs(array_to_table(server_data.ItemLetterList)) do
-      self:update_server_letter(server_letter)
+      self:update_server_letter(server_letter, true)
     end
   end
-  self:check_unread_letter()
+  lua_event_module:send_event(lua_event_module.event_type.letter_update)
 end
 
 function in_game_letter_module:_handle_letter_notify(server_data)
@@ -97,16 +121,13 @@ function in_game_letter_module:_handle_letter_notify(server_data)
     self:delete_letter(server_data.Letter.Guid)
     return
   end
-  print("======================[InGameLetterNet] _handle_letter_notify" .. tostring(server_data))
   self:update_server_letter(server_data.Letter)
-  self:check_unread_letter()
 end
 
 function in_game_letter_module:_handle_letter_config_notify(server_data)
   if is_null(server_data) then
     return
   end
-  print("====================[InGameLetterNet] _handle_letter_config_notify" .. tostring(server_data))
   self:update_config_data(server_data.WarnLetterNum, server_data.MaxLetterNum, server_data.MaxBufferLetterNum)
 end
 

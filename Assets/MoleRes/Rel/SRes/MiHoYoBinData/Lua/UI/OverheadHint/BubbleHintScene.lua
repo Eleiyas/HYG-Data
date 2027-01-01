@@ -77,9 +77,15 @@ function M:_add_bubble_hint_item(bubble_data)
   local cls
   local guid = bubble_data.guid
   if not EntityUtil.is_valid(guid) then
+    if bubble_data.onFinish then
+      bubble_data.onFinish()
+    end
     return
   end
   if not self:_is_entity_ready_for_bubble(guid) then
+    if bubble_data.onFinish then
+      bubble_data.onFinish()
+    end
     return
   end
   local max_distance = self._ui_max_distance
@@ -87,16 +93,11 @@ function M:_add_bubble_hint_item(bubble_data)
     max_distance = bubble_data.distance
   end
   cls = self._tbl_cur_show_bubble_hint_item[guid]
-  if cls == nil then
+  local is_new_item = cls == nil
+  if is_new_item then
     cls = self:_get_bubble_hint_item()
     self._tbl_cur_show_bubble_hint_item[guid] = cls
-    overhead_hint_module:add_overhand_hint_by_guid(guid, self._hint_order, cls:get_trans(), max_distance)
   end
-  local tracking_type = TargetTrackingType.TargetFollowing
-  if bubble_data.isImportant == 1 then
-    tracking_type = TargetTrackingType.OffScreenTracking
-  end
-  CsOverheadHintManagerUtil.SetHintTrackingType(guid, self._hint_order, tracking_type)
   local is_important = bubble_data.isImportant == 1
   if is_important then
     local npc_cfg = npc_module:get_npc_cfg(EntityUtil.get_entity_cfg_id(guid))
@@ -111,6 +112,14 @@ function M:_add_bubble_hint_item(bubble_data)
     cls:set_text_changed_callback(nil)
   end
   cls:refresh_data(bubble_data)
+  if is_new_item then
+    overhead_hint_module:add_overhand_hint_by_guid(guid, self._hint_order, cls:get_trans(), max_distance)
+  end
+  local tracking_type = TargetTrackingType.TargetFollowing
+  if is_important then
+    tracking_type = TargetTrackingType.OffScreenTracking
+  end
+  CsOverheadHintManagerUtil.SetHintTrackingType(guid, self._hint_order, tracking_type)
 end
 
 function M:_is_entity_ready_for_bubble(guid)
@@ -123,8 +132,13 @@ function M:_remove_bubble_hint_item(guid)
   if cls == nil then
     return
   end
+  local on_finish = cls:take_finish_callback()
   cls:set_text_changed_callback(nil)
+  cls.is_active = false
   overhead_hint_module:remove_overhand_hint(guid, self._hint_order)
+  if on_finish then
+    on_finish()
+  end
   if #self._tbl_bubble_hint_cache < MAX_BUBBLE_CACHE then
     table.insert(self._tbl_bubble_hint_cache, cls)
   else
@@ -142,23 +156,20 @@ function M:_finish_bubble_hint_item(guid)
     bubble_tip_data:remove_bubble(guid)
     return
   end
-  local on_finish = cls:take_finish_callback()
   self:_remove_bubble_hint_item(guid)
   self._tbl_cur_show_bubble_hint_item[guid] = nil
-  if on_finish then
-    on_finish()
-  end
 end
 
 function M:_get_bubble_hint_item()
   if #self._tbl_bubble_hint_cache <= 0 then
     local obj = UIUtil.load_prefab_set_parent(self._item_bubble_item, self._trans_bubble_parent, nil, true)
-    UIUtil.set_active(obj, false)
     local cls = self:add_panel(bubble_item_cls_name, obj.transform)
+    cls:set_active(false)
     return cls
   end
   local cls = self._tbl_bubble_hint_cache[1]
   table.remove(self._tbl_bubble_hint_cache, 1)
+  cls:set_active(false)
   return cls
 end
 

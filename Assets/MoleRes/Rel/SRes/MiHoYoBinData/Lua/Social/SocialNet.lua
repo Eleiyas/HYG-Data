@@ -4,7 +4,6 @@ social_module._cname = "social_module"
 function social_module:register_cmd_handler()
   social_module:un_register_cmd_handler()
   self._tbl_rep = {}
-  self._tbl_rep[AddFriendRsp] = pack(self, social_module._handle_add_friend_rsp)
   self._tbl_rep[FriendListNotify] = pack(self, social_module._handle_friend_list_notify)
   self._tbl_rep[FriendChangeNotify] = pack(self, social_module._handle_friend_change_notify)
   self._tbl_rep[FriendRequestOpRsp] = pack(self, social_module._handle_friend_request_op_rsp)
@@ -30,32 +29,63 @@ function social_module:un_register_cmd_handler()
 end
 
 function social_module:add_friend_req(uid, source_type, add_type, letter_text)
+  if self:try_block_friend_request_with_tip() then
+    return false
+  end
   CsSocialModuleUtil.AddFriendReq(uid, source_type, add_type, letter_text)
+  return true
 end
 
 function social_module:del_friend_req(uid)
+  if self:try_block_friend_system_with_tip() then
+    return
+  end
   local data = {TargetUid = uid}
   NetHandlerIns:send_data(DelFriendReq, data)
   print("[social_net]del_friend_req uid:" .. tostring(uid))
 end
 
 function social_module:friend_request_op_req(uid, friend_request_op)
+  if self:try_block_friend_request_with_tip() then
+    return
+  end
   local data = {TargetUid = uid, Op = friend_request_op}
   print("[social_net]friend_request_op_req uid:" .. tostring(uid) .. " op:" .. tostring(friend_request_op) .. "opvalue:" .. tostring(friend_request_op))
   NetHandlerIns:send_data(FriendRequestOpReq, data)
 end
 
 function social_module:find_player_req(uid)
+  if self:try_block_friend_system_with_tip() then
+    return
+  end
   CsSocialModuleUtil.FindPlayerReq(uid)
 end
 
-function social_module:friend_relation_change_req(uid, relation)
+function social_module:_send_friend_relation_change_req(uid, relation)
   local data = {TargetUid = uid, RelationChange = relation}
   print("[social_net]friend_relation_change_req uid:" .. tostring(uid) .. " RelationChange:" .. tostring(relation))
   NetHandlerIns:send_data(FriendOperateReq, data)
+  return true
+end
+
+function social_module:friend_relation_change_req(uid, relation)
+  if self:try_block_friend_system_with_tip() then
+    return false
+  end
+  return self:_send_friend_relation_change_req(uid, relation)
+end
+
+function social_module:bestie_relation_change_req(uid, relation)
+  if self:try_block_bestie_with_tip() then
+    return false
+  end
+  return self:_send_friend_relation_change_req(uid, relation)
 end
 
 function social_module:friend_remark_name_change_req(uid, nick_name)
+  if self:try_block_friend_system_with_tip() then
+    return
+  end
   local data = {TargetUid = uid, RemarkName = nick_name}
   print("[social_net]friend_remark_name_change_req uid:" .. tostring(uid) .. " nick_name:" .. tostring(nick_name))
   NetHandlerIns:send_data(FriendOperateReq, data)
@@ -112,23 +142,26 @@ function social_module:friend_bestie_all_moment_req(uid)
   end)
 end
 
-function social_module:_handle_add_friend_rsp(data)
+function social_module:_handle_lua_on_add_friend_rsp(data)
   if data == nil then
     return
   end
-  if data.Retcode == 0 then
-    if data.Req.SourceType ~= AddFriendSourceType.Scene then
-      UIUtil.show_tips_by_text_id("PASSER_FRIEND_ADD_APPLY")
+  if data.Retcode ~= 0 then
+    if data.Retcode == 7001 then
+      UIUtil.show_tips_by_text_id("Friend_Full_Text")
+    elseif data.Retcode == 7007 then
+      UIUtil.show_tips_by_text_id("Friend_Full_Text_otherside")
+    elseif data.Retcode == 7064 then
+      UIUtil.show_tips_by_text_id("WeiChengNianHeGui_HaoYou_2")
+    elseif data.Retcode == 7065 then
+      UIUtil.show_tips_by_text_id("WeiChengNianHeGui_HaoYou_3")
     end
-  elseif data.Retcode == 7001 then
-    UIUtil.show_tips_by_text_id("Friend_Full_Text")
-    return
-  elseif data.Retcode == 7007 then
-    UIUtil.show_tips_by_text_id("Friend_Full_Text_otherside")
     return
   end
+  if data.Req ~= nil and data.Req.SourceType ~= AddFriendSourceType.Scene then
+    UIUtil.show_tips_by_text_id("PASSER_FRIEND_ADD_APPLY")
+  end
   lua_event_module:send_event(lua_event_module.event_type.on_send_add_friend_succ)
-  Logger.Log("[social_net]_handle_add_friend_rsp:" .. table.serialize(data))
 end
 
 function social_module:_handle_friend_request_op_rsp(data)
@@ -154,7 +187,6 @@ function social_module:_handle_friend_list_notify(server_data)
   end
   self._friend_info_update = true
   lua_event_module:send_event(lua_event_module.event_type.on_friend_infos_update)
-  print("[social_net]_handle_friend_list_notify:" .. table.serialize(self._friend_info_tbl))
 end
 
 function social_module:_handle_friend_change_notify(server_data)
@@ -189,7 +221,8 @@ function social_module:_handle_friend_change_notify(server_data)
         break
       end
     end
-    if star_friend_social_module.cur_friend_uid == data.uid then
+    lua_event_module:send_event(lua_event_module.event_type.refresh_chat_red_state)
+    if star_friend_social_module.cur_friend_uid == data.uid and not star_friend_social_module.is_chat_panel_open then
       star_friend_social_module:re_enter()
     end
   elseif data.change_type == social_module.FriendChangeType.FriendChangeUpdate then
@@ -203,7 +236,6 @@ function social_module:_handle_friend_change_notify(server_data)
   end
   self._friend_info_update = true
   lua_event_module:send_event(lua_event_module.event_type.on_friend_infos_update)
-  print("[social_net]_handle_friend_change_notify:" .. table.serialize(data) .. " changetype:" .. table.serialize(data.change_type))
   if 0 < add_uid then
     lua_event_module:send_event(lua_event_module.event_type.on_friend_connect, add_uid)
   end
@@ -269,25 +301,33 @@ function social_module:_handle_friend_request_change_notify(server_data)
     end
   end
   lua_event_module:send_event(lua_event_module.event_type.on_friend_request_infos_update, data)
-  print("[social_net]_handle_friend_request_change_notify:" .. table.serialize(data))
 end
 
 function social_module:_handle_del_friend_rsp(data)
 end
 
 function social_module:_handle_find_player_rsp(server_data)
-  if server_data.Retcode == 7002 then
+  if server_data == nil then
     UIUtil.show_tips_by_text_id("SOCIAL_CAN_NOT_FOUND_PLAYER")
     return
   end
-  if server_data == nil or server_data.PlayerInfo == nil then
+  if server_data.Retcode ~= 0 then
+    if server_data.Retcode == 7002 then
+      UIUtil.show_tips_by_text_id("SOCIAL_CAN_NOT_FOUND_PLAYER")
+    elseif server_data.Retcode == 7064 then
+      UIUtil.show_tips_by_text_id("WeiChengNianHeGui_HaoYou_2")
+    elseif server_data.Retcode == 7065 then
+      UIUtil.show_tips_by_text_id("WeiChengNianHeGui_HaoYou_3")
+    end
+    return
+  end
+  if server_data.PlayerInfo == nil then
     UIUtil.show_tips_by_text_id("SOCIAL_CAN_NOT_FOUND_PLAYER")
     return
   end
   self._find_player_info = self:get_player_info(server_data.PlayerInfo)
   Logger.Log("socialNet Test Server FindPlayerInfo.Uid" .. tostring(server_data.PlayerInfo.Uid) .. " self._find_player_info.uid:" .. tostring(self._find_player_info.uid))
   lua_event_module:send_event(lua_event_module.event_type.on_find_player_rsp)
-  print("[social_net]_handle_find_player_rsp:" .. table.serialize(self._find_player_info))
   if is_null(self._find_player_info) then
     UIUtil.show_tips_by_text_id("SOCIAL_CAN_NOT_FOUND_PLAYER")
   end
@@ -300,12 +340,10 @@ function social_module:_handle_friend_recommend_rsp(server_data)
     return
   end
   self:_refresh_recommend_friends(server_data.PlayerList)
-  Logger.Log("[SocialNet] RecommendFriend" .. tostring(table.serialize(self._recommend_friend_tbl)))
   lua_event_module:send_event(lua_event_module.event_type.on_friend_recommend_infos_update)
 end
 
 function social_module:_handle_friend_visit_notify(server_data)
-  Logger.Log("[SocialNet HandleFriendVisitNotify:" .. tostring(table.serialize(server_data)))
   if server_data.Apply then
     lua_event_module:send_event(lua_event_module.event_type.social_apply_visite, server_data.FromUid, server_data.AvatarId, server_data.IsStartMultiWorld)
   end
@@ -315,7 +353,6 @@ function social_module:_handle_friend_visit_notify(server_data)
 end
 
 function social_module:_handle_player_visit_notify(server_data)
-  Logger.Log("[SocialNet HandleFriendVisitNotify:" .. tostring(table.serialize(server_data)))
   lua_event_module:send_event(lua_event_module.event_type.social_player_visite, server_data.FromUid, server_data.FromPlayerName, server_data.AvatarId)
 end
 
@@ -376,7 +413,7 @@ function social_module:_handle_friend_operate_rsp(server_data)
       return
     elseif relation_change == FriendRelationChangeType.FriendRelationBestAccept then
       UIUtil.show_tips_by_text_id("BEST_FRIEND_RITUAL_JOIN_BLOCKED")
-      social_module:friend_relation_change_req(target_uid, FriendRelationChangeType.FriendRelationBestRejectByBusy)
+      social_module:_send_friend_relation_change_req(target_uid, FriendRelationChangeType.FriendRelationBestRejectByBusy)
       return
     end
   end
@@ -453,16 +490,6 @@ function social_module:handle_friend_forward_notify(notify)
   local req = notify.Req
   local req_type = req.RelationChange
   if req_type == FriendRelationChangeType.FriendRelationBestApply then
-    local bestie_friend_count = self:get_best_friend_count()
-    local bf_limit = ExcelDataUtil.get_value(typeof(BPlayerCfg), 145).value
-    if bestie_friend_count >= bf_limit then
-      social_module:friend_relation_change_req(from_uid, FriendRelationChangeType.FriendRelationBestRejectByFull)
-      return
-    end
-    if RuntimeWorldEditor.Current.IsInEditMode or CsStarSeaUtil.IsCurrentSceneMaterialStar() or CsStarSeaUtil.IsCurrentSceneStarSea() or GameplayUtilities_Avatar.IsLocalPlayerInBestFriendBoating() or CsSceneActivityModuleUtil.PlayerIsInActivity(player_module:get_player_uid()) then
-      social_module:friend_relation_change_req(from_uid, FriendRelationChangeType.FriendRelationBestRejectByBusy)
-      return
-    end
     hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.bestie_request_tip, {uid = from_uid})
   elseif req_type == FriendRelationChangeType.FriendRelationBestCancel then
     lua_event_module:send_event(lua_event_module.event_type.bestie_relation_apply_cancel, {uid = from_uid})
@@ -482,10 +509,9 @@ function social_module:handle_friend_forward_notify(notify)
 end
 
 function social_module:friend_add_friendship_notify(notify)
-  local use_max_tips = activity_center_module:get_activity_time_phase(80036) == activity_center_module.activity_time_phase.running
   hud_info_module:show_hud_info_ui(hud_info_module.hud_ui_type.friendship_increase_tip, {
     uid = notify.OtherUid,
-    use_max_tips = use_max_tips
+    use_max_tips = self:is_starring_friend_activity_running()
   })
   lua_event_module:send_event(lua_event_module.event_type.friend_ship_add, {
     uid = notify.OtherUid
@@ -505,7 +531,7 @@ function social_module:friend_moment_comment_change(args)
   if is_null(friend_data) then
     return
   end
-  friend_data:update_moment_comment(args.MomentGuid, args.CommentId, args.Comment, args.ReviewStatus)
+  friend_data:update_moment_comment(args.MomentGuid, args.CommentId, args.Comment, args.ReviewStatus, args.CommentUid, args.Reason)
 end
 
 return social_module or {}

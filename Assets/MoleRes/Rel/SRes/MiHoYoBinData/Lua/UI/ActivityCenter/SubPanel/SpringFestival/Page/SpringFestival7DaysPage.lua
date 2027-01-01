@@ -1,6 +1,7 @@
 local M = G.Class("SpringFestival7DaysPage", "UI/ActivityCenter/SubPanel/SpringFestival/Page/SpringFestivalPageBase")
 local base = G.SpringFestivalPageBase
 local TOGGLE_PANEL_CLASS = "UI/ActivityCenter/SubPanel/SpringFestival/Page/SpringFestival7DaysTogglePanel"
+local TURN_PAGE_TRIGGER = "turnpage"
 
 function M:init()
   base.init(self)
@@ -8,11 +9,16 @@ function M:init()
   self._page_key = spring_festival_activity_module.page_key.seven_days
   self._toggle_panels = {}
   self._selected_day = 0
+  self._animator = nil
+  self._in_default_select = false
 end
 
 function M:on_create()
   base.on_create(self)
   self:_create_toggles()
+  if not_null(self.game_obj) then
+    self._animator = self.game_obj:GetComponent(typeof(CS.UnityEngine.Animator))
+  end
   if not is_null(self._btn_activity_introduction) then
     self:bind_callback(self._btn_activity_introduction, pack(self, M._on_btn_activity_introduction_click))
   end
@@ -64,6 +70,9 @@ function M:_on_toggle_selected(day)
     return
   end
   self._selected_day = day
+  if not self._in_default_select then
+    self:_try_play_turn_page_anim()
+  end
   local module = spring_festival_activity_module
   if module:is_seven_days_day_unlocked(day) then
     module:set_seven_days_day_viewed(day)
@@ -73,6 +82,13 @@ function M:_on_toggle_selected(day)
     end
   end
   self:_refresh_day_content(day)
+end
+
+function M:_try_play_turn_page_anim()
+  if is_null(self._animator) then
+    return
+  end
+  self._animator:SetTrigger(TURN_PAGE_TRIGGER)
 end
 
 function M:_refresh_day_content(day)
@@ -106,14 +122,16 @@ function M:_refresh_day_content(day)
 end
 
 function M:_refresh_unlock_time(day)
-  if is_null(self._txt_unlocktime) then
+  if is_null(self._txt_unlocktime) or is_null(self._trans_timeremain) then
     return
   end
   local module = spring_festival_activity_module
   if module:is_seven_days_day_unlocked(day) then
     UIUtil.set_text(self._txt_unlocktime, "")
+    UIUtil.set_active(self._trans_timeremain, true)
     return
   end
+  UIUtil.set_active(self._trans_timeremain, false)
   local remain = module:get_seven_days_day_unlock_remain(day)
   if 0 < remain then
     UIUtil.set_text_by_id(self._txt_unlocktime, "SpringFestival_Activity7Day_TimeLeft", UIUtil.format_left_time(remain))
@@ -160,12 +178,14 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self._in_default_select = true
   local default_day = spring_festival_activity_module:get_seven_days_default_selected_day()
   local panel = self._toggle_panels[default_day]
   if panel ~= nil then
     panel:set_toggle_on(true)
     self:_on_toggle_selected(default_day)
   end
+  self._in_default_select = false
 end
 
 return M

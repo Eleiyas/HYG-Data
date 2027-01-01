@@ -25,6 +25,7 @@ function M:on_create()
   self._mail_detail = nil
   self._select_mail = nil
   self:set_ui_culling(self._rect_culling, 0.95)
+  self._scroll_view_mail_list:SetFrameLoadingSettings(true, 5)
 end
 
 function M:bind_input_action()
@@ -55,49 +56,57 @@ function M:exit_anim_call_back()
 end
 
 function M:_on_btn_rule()
+  if mails_module:try_block_mail_with_tip() then
+    return
+  end
   UIManagerInstance:open("UI/Mail/MailIntroductionDialog")
 end
 
 function M:_on_btn_delete_read()
-  local id_list = {}
-  for _, mail_data in pairs(mails_module._mail_datas) do
-    local mail_has_reward_not_taken = mails_module:mail_has_reward_not_taken(mail_data)
-    local mail_is_read = mail_data.is_read
-    if mail_is_read and not mail_has_reward_not_taken then
-      table.insert(id_list, mail_data.mail_id)
+  if mails_module:try_block_mail_with_tip() then
+    return
+  end
+  local vms = {}
+  for _, vm in ipairs(mail_full_module:get_mail_vms()) do
+    local mail_has_reward_not_taken = mail_full_module:vm_has_reward_not_taken(vm)
+    if vm.is_read and not mail_has_reward_not_taken then
+      table.insert(vms, vm)
     end
   end
-  if #id_list <= 0 then
+  if #vms <= 0 then
     UIUtil.show_tips_by_text_id("NoMailCanDelete")
     return
   end
   local popup = UIUtil.get_confirm_popup()
   popup:set_texts(UIUtil.get_text_by_id("CONFIRM_DELETE_READ_MAIL"), UIUtil.get_text_by_id("Common_Yes"), UIUtil.get_text_by_id("Common_No"))
   popup:set_callbacks(function()
-    if 0 < #id_list then
-      mails_module:del_mail_req(id_list)
+    if 0 < #vms then
+      mail_full_module:delete(vms)
     end
   end)
   popup:show()
 end
 
 function M:_on_btn_batch_get_reward()
-  local id_list = {}
-  local read_id_list = {}
-  for _, mail_data in pairs(mails_module._mail_datas) do
-    local mail_has_reward_not_taken = mails_module:mail_has_reward_not_taken(mail_data)
+  if mails_module:try_block_mail_with_tip() then
+    return
+  end
+  local reward_vms = {}
+  local unread_vms = {}
+  for _, vm in ipairs(mail_full_module:get_mail_vms()) do
+    local mail_has_reward_not_taken = mail_full_module:vm_has_reward_not_taken(vm)
     if mail_has_reward_not_taken then
-      table.insert(id_list, mail_data.mail_id)
+      table.insert(reward_vms, vm)
     end
-    if not mail_data.is_read then
-      table.insert(read_id_list, mail_data.mail_id)
+    if not vm.is_read then
+      table.insert(unread_vms, vm)
     end
   end
-  if 0 < #read_id_list then
-    mails_module:read_mail_req(read_id_list)
+  if 0 < #unread_vms then
+    mail_full_module:mark_read(unread_vms)
   end
-  if 0 < #id_list then
-    mails_module:take_mail_attachment_req(id_list)
+  if 0 < #reward_vms then
+    mail_full_module:take_reward(reward_vms)
   else
     UIUtil.show_tips_by_text_id("Mail_Taken_Reward_No_Reward")
   end
@@ -119,11 +128,10 @@ function M:_refresh_view()
   if mails_module == nil then
     return
   end
-  self._show_mails = {}
+  self._show_mails = mail_full_module:get_mail_vms()
   local select_mail_exit = false
-  for _, mail_data in pairs(mails_module._mail_datas) do
-    table.insert(self._show_mails, mail_data)
-    if self._select_mail ~= nil and self._select_mail.mail_id == mail_data.mail_id then
+  for _, vm in ipairs(self._show_mails) do
+    if self._select_mail ~= nil and self._select_mail.key == vm.key then
       select_mail_exit = true
     end
   end
@@ -131,10 +139,10 @@ function M:_refresh_view()
     self._select_mail = nil
   end
   table.sort(self._show_mails, function(a, b)
-    if a.send_time == b.send_time then
-      return a.mail_id > b.mail_id
+    if a.recv_time == b.recv_time then
+      return a.key > b.key
     end
-    return a.send_time > b.send_time
+    return a.recv_time > b.recv_time
   end)
   if not self._have_init_mail_lst then
     self._scroll_view_mail_list:Init(pack(self, M._refresh_mail_item), #self._show_mails)
@@ -153,8 +161,8 @@ function M:_refresh_mail_item(trans, index)
   local instance_id = trans:GetInstanceID()
   local mail_item = self._mail_items[instance_id]
   index = index + 1
-  local mail_data = self._show_mails[index]
-  if mail_data == nil then
+  local mail_vm = self._show_mails[index]
+  if mail_vm == nil then
     return
   end
   UIUtil.set_active(trans, true)
@@ -162,8 +170,8 @@ function M:_refresh_mail_item(trans, index)
     mail_item = self:add_panel(mail_item_cls_name, trans)
     self._mail_items[instance_id] = mail_item
   end
-  local is_select = not is_null(self._select_mail) and self._select_mail.mail_id == mail_data.mail_id
-  mail_item:refresh_item(mail_data, is_select, pack(self, M._on_mail_item_select))
+  local is_select = not is_null(self._select_mail) and self._select_mail.key == mail_vm.key
+  mail_item:refresh_item(mail_vm, is_select, pack(self, M._on_mail_item_select))
 end
 
 function M:_refresh_select_mail_detail()
@@ -177,8 +185,8 @@ function M:_refresh_select_mail_detail()
   self._mail_detail:refresh_view(self._select_mail)
 end
 
-function M:_on_mail_item_select(mail_data)
-  self._select_mail = mail_data
+function M:_on_mail_item_select(mail_vm)
+  self._select_mail = mail_vm
   self:_refresh_select_mail_detail()
 end
 

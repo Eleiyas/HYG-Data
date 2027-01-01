@@ -48,6 +48,14 @@ function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.OnRiddleActivityInfoChange, pack(self, M._on_riddle_activity_info_change))
   self:add_evt_listener(EventID.OnActivityRemoved, pack(self, M._on_activity_removed))
+  self:add_evt_listener(EventID.RemoteSaveDataAllUpdate, pack(self, M._on_remote_save_all_update))
+end
+
+function M:_on_remote_save_all_update()
+  if not self:is_in_show_state() then
+    return
+  end
+  self:_refresh_remain_lantern()
 end
 
 function M:bind_input_action()
@@ -90,7 +98,7 @@ function M:_show_activity_end_dialog()
   self._activity_end_dialog_shown = true
   local popup = UIUtil.get_confirm_popup()
   popup:set_style(ConfirmPopupStyle.ForcedPopup)
-  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, nil)
+  popup:set_texts(UIUtil.get_text_by_id(ACTIVITY_END_DIALOG_TEXT_ID), UIUtil.get_text_by_id("Common_Accept"), nil, UIUtil.get_text_by_id("Activity_EndDialog_Title"))
   popup:set_callbacks(function()
     self:_on_click_close()
   end)
@@ -126,17 +134,27 @@ end
 
 function M:_refresh_view()
   self:_refresh_progress_text()
+  self:_refresh_remain_lantern()
   self:_refresh_reward_list()
 end
 
+function M:_refresh_remain_lantern()
+  local remain = riddle_module:sync_and_get_remain_lantern_count()
+  if remain == nil then
+    UIUtil.set_text(self._text_remain_lantern, "")
+    return
+  end
+  UIUtil.set_text_by_id(self._text_remain_lantern, "SpringFestival_LanternRiddles_Left", tostring(remain))
+end
+
 function M:_refresh_progress_text()
-  local max_active = self._max_active
   local cur_active = self._current_active
-  if 0 < max_active and max_active < cur_active then
+  local max_active = self._max_active
+  if 0 < max_active and cur_active > max_active then
     cur_active = max_active
   end
   if not is_null(self._text_progress) then
-    UIUtil.set_text(self._text_progress, string.format("%d/%d", cur_active, max_active))
+    UIUtil.set_text_by_id(self._text_progress, spring_festival_activity_module.lantern_active_value_text_id, tostring(cur_active))
   end
 end
 
@@ -232,9 +250,7 @@ function M:_try_show_claim_reward_dialog()
   if pending.items == nil or #pending.items <= 0 then
     return
   end
-  UIManagerInstance:open("UI/CommonUI/CommonRewardDialog", {
-    items = pending.items
-  })
+  common_ui_module:show_reward_dialog(nil, nil, pending.items)
 end
 
 function M:_resolve_reward_state(data)

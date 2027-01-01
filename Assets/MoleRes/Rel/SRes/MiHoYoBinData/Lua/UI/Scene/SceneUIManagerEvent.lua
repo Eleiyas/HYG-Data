@@ -301,8 +301,6 @@ function scene_ui_manager:register_global_events()
   EventCenter.LuaAddListener(EventID.LuaMessageBoardLikeChange, self._on_message_board_like_change)
   EventCenter.LuaAddListener(EventID.LuaShowSharePhotoHint, self._on_show_share_photo_hint)
   EventCenter.LuaAddListener(EventID.LuaHideSharePhotoHint, self._on_hide_share_photo_hint)
-  EventCenter.LuaAddListener(EventID.LuaShowBattlePassHint, self._on_show_battle_pass_hint)
-  EventCenter.LuaAddListener(EventID.LuaHideBattlePassHint, self._on_hide_battle_pass_hint)
   self._events_registered = true
   self:load_on_enable_scene()
   Logger.Log("[scene_ui_manager] register_global_events - 全局事件注册完成")
@@ -398,6 +396,12 @@ function scene_ui_manager._on_lua_open_bubble_page(data)
   local scene_type = scene_ui_manager.SceneType.BubbleHint
   if bubble_data ~= nil and bubble_data.bubbleSceneType == scene_ui_manager.BubbleSceneType.Performance then
     scene_type = scene_ui_manager.SceneType.PerformanceBubbleHint
+  end
+  if scene_type == scene_ui_manager.SceneType.BubbleHint and (not (not overhead_hint_module._is_loading and CsNetManagerUtil.IsConnect()) or CsNetManagerUtil.isReLogin or CsNetManagerUtil.isGoBackHome) then
+    if bubble_data ~= nil and bubble_data.onFinish then
+      bubble_data.onFinish()
+    end
+    return
   end
   if bubble_data ~= nil and bubble_data.guid then
     for _, other_scene_type in ipairs(bubble_hint_scene_types) do
@@ -686,6 +690,11 @@ function scene_ui_manager._on_set_loading_state(is_loading)
         scene:_create_hints_from_reaction_datas()
       end
     end)
+  end
+  if is_loading then
+    for _, scene_type in ipairs(bubble_hint_scene_types) do
+      remove_bubble_from_scene_type(scene_type, nil)
+    end
   end
 end
 
@@ -1105,22 +1114,6 @@ end
 
 function scene_ui_manager._on_hide_share_photo_hint(params)
   ensure_scene_and_call(scene_ui_manager.SceneType.PhotoShare, function(scene)
-    if scene._remove_hint then
-      scene:_remove_hint(params)
-    end
-  end)
-end
-
-function scene_ui_manager._on_show_battle_pass_hint(params)
-  ensure_scene_and_call(scene_ui_manager.SceneType.BattlePassBubble, function(scene)
-    if scene._add_hint then
-      scene:_add_hint(params)
-    end
-  end)
-end
-
-function scene_ui_manager._on_hide_battle_pass_hint(params)
-  ensure_scene_and_call(scene_ui_manager.SceneType.BattlePassBubble, function(scene)
     if scene._remove_hint then
       scene:_remove_hint(params)
     end

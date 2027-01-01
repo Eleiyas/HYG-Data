@@ -11,6 +11,9 @@ end
 
 function M:on_before_close()
   base.on_before_close(self)
+  if new_blueprint_module:is_entering_shared_place() then
+    return
+  end
   if not CsNewBlueprintModuleUtil.IsNull() then
     CsNewBlueprintModuleUtil.ClearSharedPreview()
   end
@@ -27,6 +30,20 @@ function M:_type_state()
     already_copied = already_copied or false
   end
   return already_copied and state.copied_detail or state.shared_import
+end
+
+function M:_timestamp_of(entry)
+  if entry == nil then
+    return 0
+  end
+  if self:_type_state() ~= new_blueprint_module.INFO_TYPE_STATE.copied_detail then
+    return entry.CreateTimestamp or 0
+  end
+  if 0 < entry.CopyTimestamp then
+    return entry.CopyTimestamp
+  end
+  local copied = new_blueprint_module:find_copied_data_by_share_code(entry.BpShareCode)
+  return copied and copied.CopyTimestamp or 0
 end
 
 function M:_domain()
@@ -66,8 +83,7 @@ function M:_refresh_title_and_extra()
     return
   end
   UIUtil.set_text(self._txt_name, entry.Name or "")
-  UIUtil.set_text(self._txt_like_num, TextMapFormatUtil.FormatAbbreviation(entry.LikeCount or 0))
-  UIUtil.set_text(self._txt_paste_num, TextMapFormatUtil.FormatAbbreviation(entry.CopyCount or 0))
+  self:_refresh_social_counts(entry)
 end
 
 function M:_bind_extra_callbacks()
@@ -89,6 +105,7 @@ end
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.WorldEdit.LuaUI.CopyBlueprintResult, pack(self, M._on_copy_result))
+  self:add_evt_listener(EventID.WorldEdit.LuaUI.CopiedBlueprintDataChanged, pack(self, M._on_copied_data_changed))
 end
 
 function M:_on_copy_result(arg)
@@ -96,6 +113,11 @@ function M:_on_copy_result(arg)
     return
   end
   self:_refresh_view()
+end
+
+function M:_on_copied_data_changed()
+  self:_refresh_title_and_extra()
+  self:_refresh_time_and_code()
 end
 
 function M:_on_btn_import_click()

@@ -27,11 +27,6 @@ function M:_add_ui_listener()
 end
 
 function M:_on_btn_content()
-  red_point_module:record_with_id(codex_module.red_point_type_type_tog, self.type)
-  if self._red_point_type == RedPointType.NewRp then
-    self._red_point_type = RedPointType.None
-    self._red_point:ShowRedPoint(RedPointType.None)
-  end
   if codex_module:is_type_unlocked(self.type) then
     local strategy = codex_module:get_type_view_strategy(self.type)
     UIManagerInstance:open(strategy:get_type_page_class(), {
@@ -99,7 +94,7 @@ function M:_refresh_red_point()
   self._red_point_type = RedPointType.None
   if self._type_ctrl:has_reward_items() then
     self._red_point_type = RedPointType.GiftRP
-  elseif self._type_ctrl:has_new_items_since_last_time() then
+  elseif self._type_ctrl:has_new_items() then
     self._red_point_type = RedPointType.NewRp
   end
   self._red_point:ShowRedPoint(self._red_point_type)

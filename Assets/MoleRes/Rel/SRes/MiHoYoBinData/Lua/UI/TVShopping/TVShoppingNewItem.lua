@@ -98,6 +98,9 @@ function M:_is_item_locked()
 end
 
 function M:_on_click_btn_like()
+  if tvshop_module:try_block_tv_shop_with_tip() then
+    return
+  end
   if self._raw_data then
     local add = not self._raw_data.IsFavorite
     CsShopModuleUtil.shopData:MarkTVShopGoodsFavoriteLocal(self._raw_data.GoodsId, add)

@@ -166,14 +166,14 @@ function M:_refresh_select_item(server_data)
         break
       end
     end
-  elseif self._remove_gift_idx and self._gift_data[self._remove_gift_idx].stack_guid == self._remove_gift_guid then
+  elseif self._remove_gift_idx and self._gift_data[self._remove_gift_idx].state == 1 and self._gift_data[self._remove_gift_idx].stack_guid == self._remove_gift_guid then
     self._gift_data[self._remove_gift_idx].cfg_id = 0
     self._gift_data[self._remove_gift_idx].state = 0
     self._gift_data[self._remove_gift_idx].guid = 0
     self._gift_data[self._remove_gift_idx].stack_guid = 0
   else
     for i = self._max_num, 1, -1 do
-      if self._gift_data[i].cfg_id == server_data.firstItem.cfg.id then
+      if self._gift_data[i].state == 1 and self._gift_data[i].cfg_id == server_data.firstItem.cfg.id then
         self._gift_data[i].cfg_id = 0
         self._gift_data[i].state = 0
         self._gift_data[i].guid = 0

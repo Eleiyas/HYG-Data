@@ -14,11 +14,6 @@ function M:init()
       camera = true,
       ability = false,
       right_ctrl = true
-    },
-    ui_cfg = {
-      player_ctrl = false,
-      ability = false,
-      tip = false
     }
   }
 end
@@ -59,6 +54,14 @@ function M:_set_road_name()
   end
 end
 
+function M:on_close()
+  base.on_close(self)
+  if not CsMap3DManagerUtil.IsMapOpen then
+    return
+  end
+  CsMap3DManagerUtil.OnMapUIClosed()
+end
+
 function M:_on_btn_return_click()
   self:close_self()
 end
@@ -72,9 +75,25 @@ function M:_on_toggle_enable_load_click(is_on)
 end
 
 function M:close_self()
-  base.close_self(self)
-  CsMap3DManagerUtil.OnMapUIClosed()
-  EventCenter.Broadcast(EventID.Performance.OnMapClose, 1)
+  if self._is_closing then
+    return
+  end
+  if CsBlackScreenManagerUtil.IsShowing() then
+    base.close_self(self)
+    CsMap3DManagerUtil.OnMapUIClosed()
+    EventCenter.Broadcast(EventID.Performance.OnMapClose, 1)
+    return
+  end
+  self._is_closing = true
+  CsBlackScreenManagerUtil.ShowBlackScreen(0.15, Color.black, function()
+    self._is_closing = false
+    base.close_self(self)
+    CsMap3DManagerUtil.OnMapUIClosed()
+    EventCenter.Broadcast(EventID.Performance.OnMapClose, 1)
+    CsCoroutineManagerUtil.InvokeAfterFrames(5, function()
+      CsBlackScreenManagerUtil.HideBlackScreen(0.15)
+    end)
+  end)
 end
 
 function M:clear_on_relogin()

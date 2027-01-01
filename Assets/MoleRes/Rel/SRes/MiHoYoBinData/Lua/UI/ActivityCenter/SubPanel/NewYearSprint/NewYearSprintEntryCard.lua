@@ -138,6 +138,13 @@ function M:_on_card_click()
   new_year_sprint_activity_module:on_card_click(self._entry)
 end
 
+function M:set_interactable(interactable)
+  if is_null(self._btn_card) then
+    return
+  end
+  self._btn_card.interactable = interactable
+end
+
 function M:get_activity_id()
   return new_year_sprint_activity_module:get_card_activity_id(self._entry)
 end

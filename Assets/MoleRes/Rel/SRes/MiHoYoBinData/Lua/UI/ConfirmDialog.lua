@@ -4,7 +4,10 @@ local PopupStyle = ConfirmPopupStyle
 local coin_item_view_cls = common_ui_module.common_coin_item_view_cls
 local _active_instances = setmetatable({}, {__mode = "k"})
 
-local function get_state_index(style, has_yes_cb, has_no_cb)
+local function get_state_index(style, only_cancel, has_yes_cb, has_no_cb)
+  if only_cancel then
+    return 2
+  end
   if style == PopupStyle.ForcedPopup then
     return 1
   elseif style == PopupStyle.NormalWithClose then
@@ -171,9 +174,9 @@ function M:on_enable()
     UIUtil.set_active(self._trans_item_num_panel, false)
   end
   local has_title = not_null(cont.title_txt) and string.is_valid(cont.title_txt)
+  self:_set_text(self._title_text, cont.title_txt, UIUtil.get_text_by_id("Common_Information_Tip"))
   if has_title then
     self:_set_text(self._info2_text, cont.info_txt, "")
-    self:_set_text(self._title_text, cont.title_txt, "")
   else
     self:_set_text(self._info_text, cont.info_txt, "")
   end
@@ -185,9 +188,8 @@ function M:on_enable()
   self:_set_text(self._no_text, cont.no_txt, "No")
   UIUtil.set_active(self._info_text, not has_title)
   UIUtil.set_active(self._info2_text, has_title and cont.style ~= PopupStyle.ItemNumberPopUp)
-  UIUtil.set_active(self._title_text, has_title)
   if not_null(self._state_group) then
-    local idx = get_state_index(cont.style, cont.yes_callback ~= nil, cont.no_callback ~= nil)
+    local idx = get_state_index(cont.style, cont.only_cancel, cont.yes_callback ~= nil, cont.no_callback ~= nil)
     self._state_group:SetState(idx)
   end
   self:_set_callback(cont.yes_callback, cont.no_callback, cont.close_callback, cont.countdown_callback)
@@ -200,6 +202,10 @@ function M:on_enable()
   self._countdown_active = self._countdown_time ~= nil and 0 < self._countdown_time
   if self._countdown_active and self._countdown_text_func then
     self:_refresh_countdown_text(self._countdown_time)
+  end
+  if self._shortcutinfo then
+    self._shortcutinfo.joyPadKeyTip = self._force_confirm and JoyPadKeyTip.Button2 or JoyPadKeyTip.Button3
+    self._shortcutinfo:RefreshShortCut()
   end
 end
 
@@ -245,6 +251,9 @@ function M:bind_input_action()
   base.bind_input_action(self)
   self:bind_input_and_fun(ActionType.Act.Back, function()
     if self._force_confirm then
+      if InputManagerIns:is_joystick() and self._no_button.gameObject.activeInHierarchy then
+        self._no_button.onClick:Invoke()
+      end
       return
     end
     local cont = self._extra_data
@@ -255,6 +264,12 @@ function M:bind_input_action()
         self:_press_btn(self._no_callback)
       end
     end
+  end)
+  self:bind_input_and_fun(ActionType.Act.ButtonWest, function()
+    if self._force_confirm or not self._no_button.gameObject.activeInHierarchy then
+      return
+    end
+    self._no_button.onClick:Invoke()
   end)
 end
 

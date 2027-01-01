@@ -7,6 +7,21 @@ function M:on_create()
   self._txt_name = UIUtil.find_text(self.trans, "Name")
   self._txt_num_r = UIUtil.find_text(self.trans, "Num_R")
   self._txt_num_l = UIUtil.find_text(self.trans, "Num_R/Num_L")
+  self._btn_item = UIUtil.find_button_ex(self.trans)
+  if not_null(self._btn_item) then
+    self:bind_callback(self._btn_item, pack(self, M._on_btn_item_click))
+  end
+end
+
+function M:_on_btn_item_click()
+  if self._data == nil or self._data.is_tag then
+    return
+  end
+  local item_id = self._data.item_id
+  if item_id == nil or item_id <= 0 then
+    return
+  end
+  item_module:open_item_info_dialog(item_id, self._data.has_num)
 end
 
 function M:set_load_proxy(load_proxy)

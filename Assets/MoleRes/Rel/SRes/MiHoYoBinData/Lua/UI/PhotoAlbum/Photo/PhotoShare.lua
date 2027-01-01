@@ -35,7 +35,7 @@ function photo_module:share_photo_multiple(share_photo_list, uid)
     CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.try_share_photo, "try_share_photo", params)
   end
   UIManagerInstance:close_all_stack_window_without_main_page()
-  EntityUtil.stop_ui_ability("TakePhoto")
+  EventCenter.Broadcast(EventID.CameraControl.ClosePhotographCamera, 0)
   if uid == nil then
     CsGameplayUtilitiesReactionUtil.StartSharePhoto(share_photo_list)
   else
@@ -54,7 +54,7 @@ function photo_module:share_photo_single(share_photo)
   params.trans_no = share_photo.photoId
   CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.try_share_photo, "try_share_photo", params)
   UIManagerInstance:close_all_stack_window_without_main_page()
-  EntityUtil.stop_ui_ability("TakePhoto")
+  EventCenter.Broadcast(EventID.CameraControl.ClosePhotographCamera, 0)
   CsGameplayUtilitiesReactionUtil.StartSharePhoto({share_photo})
 end
 

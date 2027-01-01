@@ -4,6 +4,7 @@ local open_anim_event_end_name = "OpenAnimEnd"
 local hide_other_anim_event_name = "HideOther"
 local download_trigger_name = "Download"
 local normal_trigger_name = "Normal"
+local update_trigger_name = "Update"
 
 function M:on_create()
   base.on_create(self)
@@ -15,6 +16,7 @@ end
 function M:on_enable()
   base.on_enable(self)
   self._b_lock = false
+  self:_refresh_codex_red_point()
 end
 
 function M:set_lock_state(b_lock)
@@ -34,12 +36,12 @@ function M:register_events()
   end)
   self:add_evt_listener(EventID.GachaDataAllUpdate, function()
     if self._func_cfg and self._func_cfg.openStateType == OpenStateType.OpenStateCurioGacha then
-      self:_refresh_gacha_red_point()
+      self:_refresh_red_dot()
     end
   end)
   self:add_evt_listener(EventID.LuaRefreshCurioEmporiumRedPoint, function()
     if self._func_cfg and self._func_cfg.openStateType == OpenStateType.OpenStateCurioShop then
-      self:_refresh_curio_shop_red_point()
+      self:_refresh_red_dot()
     end
   end)
   self:add_lua_listener(lua_event_module.event_type.on_friend_request_infos_update, pack(self, M._refresh_red_dot))
@@ -63,28 +65,58 @@ function M:register_events()
   self:add_lua_listener(lua_event_module.event_type.on_get_codex_topic_reward, pack(self, M._refresh_codex_red_point))
   self:add_lua_listener(lua_event_module.event_type.on_theme_season_data_changed, function()
     if self._func_cfg and self._func_cfg.openStateType == OpenStateType.OpenStateThemeSeason then
-      self:_refresh_theme_season_red_point()
+      self:_refresh_red_dot()
     end
   end)
   self:add_lua_listener(lua_event_module.event_type.on_npc_goods_exchanged, function()
     if self._func_cfg and self._func_cfg.openStateType == OpenStateType.OpenStateThemeSeason then
-      self:_refresh_theme_season_red_point()
+      self:_refresh_red_dot()
     end
   end)
   self:add_evt_listener(EventID.OnCodexSeasonNumRewardUpdate, function()
     if self._func_cfg and self._func_cfg.openStateType == OpenStateType.OpenStateThemeSeason then
-      self:_refresh_theme_season_red_point()
+      self:_refresh_red_dot()
+    end
+  end)
+  self:add_lua_listener(lua_event_module.event_type.on_little_corner_reward_notify_reddot_state_event, function()
+    if self._func_cfg and self._func_cfg.openStateType == OpenStateType.OpenStateXhs then
+      self:_refresh_red_dot()
     end
   end)
 end
 
+function M:unregister_events()
+  if self._codex_red_point_merge_ctrl then
+    self._codex_red_point_merge_ctrl:dispose()
+    self._codex_red_point_merge_ctrl = nil
+    self._refresh_codex_red_point_merged = nil
+  end
+  base.unregister_events(self)
+end
+
 function M:_refresh_codex_red_point()
+  if not self._func_cfg or self._func_cfg.openStateType ~= OpenStateType.OpenStateBiologyHandbook then
+    return
+  end
+  if not self._refresh_codex_red_point_merged then
+    self._refresh_codex_red_point_merged, self._codex_red_point_merge_ctrl = FuncMergeUtil.new(pack(self, M._apply_codex_red_point), {leading = false, scene_independent = true})
+  end
+  self._refresh_codex_red_point_merged()
+end
+
+function M:_apply_codex_red_point()
+  if not (not is_null(self.game_obj) and self.is_active) or not self.game_obj.activeInHierarchy then
+    return
+  end
   if self._func_cfg and self._func_cfg.openStateType == OpenStateType.OpenStateBiologyHandbook then
     self:_refresh_wanxiang_handbook_red_point()
   end
 end
 
 function M:set_data(func_cfg, page_id)
+  if self.holder and self.holder.get_extra_data then
+    self:set_extra_data(self.holder:get_extra_data())
+  end
   self._func_cfg = func_cfg
   self.page_id = page_id
   UIUtil.set_text(self._txt, self._func_cfg.buttonName)
@@ -96,6 +128,7 @@ function M:set_data(func_cfg, page_id)
     self._tutorial_marker:ActiveDynamicTutorialKey(self._func_cfg.tutorialKey)
   end
   self:_refresh_red_dot()
+  self:set_lock_state(false)
   local open_state_type = self._func_cfg.openStateType
   if open_state_type == OpenStateType.OpenStateTaskBoard then
     self:set_lock_state(false)
@@ -112,7 +145,7 @@ function M:set_data(func_cfg, page_id)
       self:set_lock_state(true)
     end
   elseif open_state_type == OpenStateType.OpenStateStarExpress then
-    if CsStarSeaUtil.IsCurrentSceneMaterialStar() or CsBattlePassUtil.IsInBPScene() then
+    if CsStarSeaUtil.IsCurrentSceneMaterialStar() then
       self:set_lock_state(true)
     else
       self:set_lock_state(false)
@@ -178,7 +211,7 @@ function M:check_unlock_anim()
     if not_null(self._animator_helper) then
       self._animator_helper:SetTriggerWithCallback(normal_trigger_name)
       InputManagerIns:lock_input_while(2)
-      self._animator_helper:SetTriggerWithCallback(download_trigger_name)
+      self._animator_helper:SetTriggerWithCallback(update_trigger_name)
     end
     self:_clear_anim_state()
   end
@@ -251,8 +284,40 @@ function M:on_click()
     elseif open_state_type == OpenStateType.OpenStateSceneOverheadEdit then
       UIUtil.show_tips_by_text_id("NoPermission_Island_Edit")
     elseif open_state_type == OpenStateType.OpenStateThemeSeason then
-      UIUtil.show_tips_by_text_id("ThemeSeason_UI_012")
+      if self._func_cfg.IsLock then
+        UIUtil.show_tips_by_text_id("ThemeSeason_UI_093")
+      else
+        UIUtil.show_tips_by_text_id("ThemeSeason_UI_012")
+      end
+    else
+      UIUtil.show_tips_by_text_id("Mobile_app_LockPrompt1", self._func_cfg.buttonName:ToStringExplicit())
     end
+    return
+  end
+  if open_state_type == OpenStateType.OpenStateCamera then
+    if not photo_module:check_can_enter_camera_with_tip() then
+      return
+    end
+  elseif not Lua3CUtil.can_enter_function_entrance(self._func_cfg.entranceId, true) then
+    UIUtil.show_tips_by_text_id("Common_Page_Lock_Tip")
+    return
+  end
+  if open_state_type == OpenStateType.OpenStateHabitat and blueprint_habitat_module:try_block_habitat_with_tip() then
+    return
+  end
+  if open_state_type == OpenStateType.OpenStateActivityCenter and activity_center_module:try_block_activity_center_with_tip() then
+    return
+  end
+  if open_state_type == OpenStateType.OpenStateThemeSeason and theme_season_module:try_block_theme_season_with_tip() then
+    return
+  end
+  if open_state_type == OpenStateType.OpenStateCurioGacha and gacha_module:try_block_gacha_with_tip() then
+    return
+  end
+  if open_state_type == OpenStateType.OpenStateAppearanceApp and appearance_module:try_block_dress_up_with_tip() then
+    return
+  end
+  if open_state_type == OpenStateType.OpenStateStarExpress and star_express_module:try_block_star_express_entrance_with_tip() then
     return
   end
   red_point_module:record_with_id(red_point_module.red_point_type.moblie_phone_new_app, self._func_cfg.openStateType)
@@ -327,7 +392,7 @@ function M:on_click()
   end
   if open_state_type == OpenStateType.OpenStateDiyHandbook then
     recipe_module:set_is_tool_table_state(false)
-    UIManagerInstance:open("UI/Recipe/DIYHandbookPage")
+    recipe_module:open_diy_handbook_new_page()
     return
   end
   if open_state_type == OpenStateType.OpenStateEscape then
@@ -354,10 +419,6 @@ function M:on_click()
   end
   if open_state_type == OpenStateType.OpenStateStarExpress then
     star_express_module:notify_award_red_point_dirty()
-    if CsGameplayUtilitiesEmergencySwitchUtil.IsSwitchOnByType(EmergencySwitchType.EmergencySwitchCloseStarExpress) then
-      CsGameplayUtilitiesEmergencySwitchUtil.ShowEmergencySwitchTip()
-      return
-    end
     self.holder.holder:close()
     star_express_module:open_main_page()
     return
@@ -383,10 +444,6 @@ function M:on_click()
   end
   if open_state_type == OpenStateType.OpenStateXhs then
     little_corner_module:open_little_corner_page(1)
-    return
-  end
-  if open_state_type == OpenStateType.OpenStateBattlePass then
-    UIManagerInstance:open("UI/BattlePass/BattlePassMallPage")
     return
   end
   if open_state_type == OpenStateType.OpenStateThemeSeason then
@@ -473,29 +530,30 @@ function M:_refresh_red_dot(need_reset_tutorial_data)
   if not self._func_cfg then
     return
   end
-  local has_recorded_red_point = red_point_module:is_recorded_with_id(red_point_module.red_point_type.moblie_phone_new_app, self._func_cfg.openStateType)
-  if not has_recorded_red_point then
-    if self._func_cfg.openStateType == OpenStateType.OpenStateStarExpress then
-      self:_refresh_star_express_red_point()
-      return
-    end
-    self:_show_red_point(RedPointType.NewRp)
-    return
-  end
-  if self:_need_play_download_animation() then
-    return
-  end
   local ost = self._func_cfg.openStateType
+  if ost == OpenStateType.OpenStateStarExpress then
+    self:_refresh_star_express_red_point()
+    return
+  end
+  if ost == OpenStateType.OpenStateBiologyHandbook then
+    self:_refresh_wanxiang_handbook_red_point()
+    return
+  end
+  if ost == OpenStateType.OpenStateThemeSeason and not theme_season_module:is_season_active() then
+    self:_show_red_point(RedPointType.None)
+    return
+  end
+  local has_recorded_red_point = red_point_module:is_recorded_with_id(red_point_module.red_point_type.moblie_phone_new_app, ost)
+  if has_recorded_red_point and self:_need_play_download_animation() then
+    return
+  end
+  self:_show_red_point(RedPointType.None)
   if ost == OpenStateType.OpenStateMilestone then
     self:_refresh_le_mi_red_point()
-  elseif ost == OpenStateType.OpenStateBiologyHandbook then
-    self:_refresh_wanxiang_handbook_red_point()
   elseif ost == OpenStateType.OpenStateHouseScore then
     self:_refresh_score_system_red_point()
   elseif ost == OpenStateType.OpenStateFriendSystem then
     self:_refresh_social_red_point()
-  elseif ost == OpenStateType.OpenStateDiyHandbook then
-    self:_refresh_diy_handbook_red_point()
   elseif ost == OpenStateType.OpenStateTimeDiary then
     self:_refresh_collection_red_point()
   elseif ost == OpenStateType.OpenStateMitaiApp then
@@ -522,8 +580,9 @@ function M:_refresh_red_dot(need_reset_tutorial_data)
     self:_refresh_habitat_red_point()
   elseif ost == OpenStateType.OpenStatePhonePlanting then
     self:_refresh_crop_growth_red_point()
-  elseif ost == OpenStateType.OpenStateStarExpress then
-    self:_refresh_star_express_red_point()
+  end
+  if not has_recorded_red_point and red_point_util:get_mobile_red_point_priority(RedPointType.NewRp) < red_point_util:get_mobile_red_point_priority(self:get_red_point_type()) then
+    self:_show_red_point(RedPointType.NewRp)
   end
 end
 
@@ -532,12 +591,12 @@ function M:_refresh_star_express_red_point()
 end
 
 function M:_refresh_activity_center_red_point()
-  self:_show_red_point(activity_center_module:get_any_red_dot_type())
+  self:_show_red_point(activity_center_module:get_phone_app_red_dot_type())
 end
 
 function M:_refresh_npc_house_order_red_point()
   if npc_house_order_module:has_unread_orders() and CsGameplayUtilitiesPermissionUtil.GetPermissionOfOperation(PlayerOpType.MiyouzhuApp) then
-    self:_show_red_point(RedPointType.WeakRP)
+    self:_show_red_point(RedPointType.NewRp)
   else
     self:_show_red_point(RedPointType.None)
   end
@@ -587,12 +646,13 @@ end
 
 function M:_refresh_wanxiang_handbook_red_point()
   local point_type = red_point_util:get_codex_red_point_state()
+  if point_type == RedPointType.None then
+    local has_recorded_red_point = red_point_module:is_recorded_with_id(red_point_module.red_point_type.moblie_phone_new_app, OpenStateType.OpenStateBiologyHandbook)
+    if not has_recorded_red_point then
+      point_type = RedPointType.NewRp
+    end
+  end
   self:_show_red_point(point_type)
-end
-
-function M:_refresh_diy_handbook_red_point()
-  local red_point_type = red_point_util:diy_group_recipe_state()
-  self:_show_red_point(red_point_type)
 end
 
 function M:_refresh_score_system_red_point()
@@ -614,8 +674,9 @@ function M:_refresh_social_red_point()
 end
 
 function M:_refresh_little_corner_red_point()
-  local red_point_type = little_corner_module:get_little_corner_reward_red_dot_state()
-  self:_show_red_point(red_point_type)
+  local red_point_type, num = little_corner_module:get_little_corner_entrance_red_dot_state()
+  self._cur_red_point_type = red_point_type
+  little_corner_module:apply_red_point(self._red_point_container, red_point_type, num)
 end
 
 function M:_refresh_theme_season_red_point()

@@ -302,31 +302,15 @@ function red_point_util:friend_chat_item_red_point_state(friend_data)
 end
 
 function red_point_util:system_mail_red_point_state()
-  local ret_red_num = 0
-  local ret_red_point_type = RedPointType.None
-  for _, mail_data in pairs(mails_module._mail_datas) do
-    local red_point_type, red_num = mails_module:_get_mail_red_point(mail_data)
-    if red_point_type ~= RedPointType.None and ret_red_point_type == RedPointType.None then
-      ret_red_point_type = red_point_type
-      ret_red_num = red_num
-    end
-    if red_point_type ~= RedPointType.None and ret_red_point_type ~= RedPointType.None and red_point_type > ret_red_point_type then
-      ret_red_point_type = red_point_type
-      ret_red_num = red_num
-    end
+  local mail_type = mail_full_module:get_new_mail_summary(mail_full_module.Source.Mail)
+  local letter_type = mail_full_module:get_new_mail_summary(mail_full_module.Source.Letter)
+  if _get_mobile_priority(letter_type) < _get_mobile_priority(mail_type) then
+    return letter_type, 0
   end
-  return ret_red_point_type, ret_red_num
+  return mail_type, 0
 end
 
 function red_point_util:diy_group_recipe_state()
-  if not OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateDiyHandbook) then
-    return RedPointType.None
-  end
-  for group_id, recipe_list in pairs(recipe_module:get_all_has_recipe_group()) do
-    if 0 < #recipe_list and red_point_module:is_recorded_with_id(red_point_module.red_point_type.diy_group_recipe, group_id) then
-      return RedPointType.StrongRP
-    end
-  end
   return RedPointType.None
 end
 
@@ -338,7 +322,10 @@ function red_point_util:get_memo_red_state(tab_type)
 end
 
 function red_point_util:get_codex_red_point_state()
-  if codex_module:has_reward_items() or codex_module:has_total_score_rewards() then
+  if not OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateBiologyHandbook) then
+    return RedPointType.None
+  end
+  if codex_module:has_reward_items() then
     return RedPointType.GiftRP
   end
   return RedPointType.None
@@ -391,13 +378,10 @@ function red_point_util:get_galacti_bazaar_reward_red_point_state()
     if new_completed_startup_tasks and next(new_completed_startup_tasks) ~= nil then
       return RedPointType.StrongRP
     end
+    return RedPointType.None
   end
-  local daily_task_list = CsSceneActivityModuleUtil.GetBazzarDailyTaskList()
-  local daily_tasks = list_to_table(daily_task_list)
-  for _, task in ipairs(daily_tasks) do
-    if task.IsCompleted and task.TakeRewardTime == 0 then
-      return RedPointType.StrongRP
-    end
+  if galactic_bazaar_module:has_daily_task_reward_can_take() then
+    return RedPointType.GiftRP
   end
   return RedPointType.None
 end

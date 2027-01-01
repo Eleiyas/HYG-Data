@@ -55,7 +55,19 @@ function M:on_btn_withdraw_click()
   self.holder:on_single_entity_withdraw()
 end
 
+function M:_can_open_object_info()
+  local config_id = self:_get_selected_decoration_config_id()
+  return 0 < config_id and item_module:has_cfg_by_id(config_id)
+end
+
 function M:on_btn_info_click()
+  if not self:_can_open_object_info() then
+    return
+  end
+  item_module:open_item_info_dialog_by_data({
+    cfg_id = self:_get_selected_decoration_config_id(),
+    num = 1
+  })
 end
 
 function M:refresh_view()
@@ -66,6 +78,7 @@ function M:refresh_view()
   local config_id = self:_get_selected_decoration_config_id()
   local id_cfg = 0 < config_id and ExcelDataUtil.get_value(typeof(BIdCfg), config_id) or nil
   UIUtil.set_text(self._txt_name, id_cfg and id_cfg.name or "")
+  UIUtil.set_active(self._btn_info, self:_can_open_object_info())
 end
 
 function M:_get_selected_decoration_config_id()

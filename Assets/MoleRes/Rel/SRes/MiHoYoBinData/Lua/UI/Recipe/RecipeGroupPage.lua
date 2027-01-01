@@ -273,6 +273,9 @@ function M:_on_btn_group_click(cls, is_first)
     self._cur_group_id = self._cur_group_item.id
   end
   self:_refresh_recipe()
+  if not is_first then
+    recipe_module:open_recipe_group_info_page(self._group_id, self._sort_group_id)
+  end
 end
 
 function M:_change_group_bg(pre_group_id, cur_group_id)

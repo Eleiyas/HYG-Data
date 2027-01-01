@@ -14,10 +14,12 @@ function M:init()
   self.config.input_penetrate = false
   self._is_close = false
   self._hide_delete = false
+  self._hide_favorite = false
   self._start_ratio = -0.7
   self._cur_index = 1
   self._max_photo_count = 1
   self._cur_photo_data = nil
+  self._displayed_photo_data = nil
   self._photo_list = nil
   self._need_refresh_sprite = true
   self._cancel_save_camera_photo = false
@@ -44,10 +46,13 @@ function M:on_enable()
   end
   self._preview_mode = self.data.mode
   self._hide_delete = self.data.hide_delete == true
+  self._hide_favorite = self.data.hide_favorite == true
   if self._preview_mode == PreviewMode.DinePhoto or self._preview_mode == PreviewMode.CameraPhoto or self._preview_mode == PreviewMode.MainlineCameraPhoto or self._preview_mode == PreviewMode.WorldEditorCameraPhoto then
-    if not_null(self.data.sprite) then
+    if not_null(self.data.sprite) and not is_null(self.data.sprite.texture) then
       UIUtil.set_image(self._img_photo, self.data.sprite, self:get_load_proxy())
       self._img_aspect_fitter.aspectRatio = self.data.sprite.rect.width / self.data.sprite.rect.height
+    else
+      self._img_photo.sprite = nil
     end
     self._need_refresh_sprite = false
     self._cur_photo_data = nil
@@ -56,8 +61,11 @@ function M:on_enable()
     if self._txt_num_title then
       UIUtil.set_active(self._txt_num_title, false)
     end
+    if self._txt_total then
+      UIUtil.set_active(self._txt_total, self._preview_mode ~= PreviewMode.WorldEditorCameraPhoto)
+    end
     if self._txt_date then
-      UIUtil.set_text(self._txt_date, os.date("%Y-%m-%d"))
+      UIUtil.set_text(self._txt_date, TextMapFormatUtil.FormatDateYMD(DateTime.Now))
     end
     if not_null(self._trans_sharer_content) then
       UIUtil.set_active(self._trans_sharer_content, false)
@@ -83,6 +91,10 @@ end
 function M:on_disable()
   base.on_disable(self)
   self._img_photo.sprite = nil
+  if not_null(self._displayed_photo_data) and self._displayed_photo_data ~= self._cur_photo_data then
+    self._displayed_photo_data:ClearPhoto()
+  end
+  self._displayed_photo_data = nil
   local is_camera_mode = self._preview_mode == PreviewMode.CameraPhoto or self._preview_mode == PreviewMode.MainlineCameraPhoto or self._preview_mode == PreviewMode.WorldEditorCameraPhoto
   local should_discard_camera_photo = is_camera_mode and self.data and self.data.guid and not self._is_retake and self._cancel_save_camera_photo and is_null(self._cur_photo_data)
   if should_discard_camera_photo then
@@ -97,6 +109,7 @@ function M:on_disable()
     local holder = self.holder
     local panel_ref = self
     self:_save_photo_async(function(photo_id)
+      local is_session_valid = data == nil or data.is_session_valid == nil or data.is_session_valid()
       if photo_id and photo_id ~= 0 and data then
         CsBuriedPointReportManagerUtil.ReportActionFromLuaTable(BuriedPointReportActionEnum.save_photo, "save_photo", {
           player_expression_id = data.bp_player_expression_id or 0,
@@ -106,18 +119,13 @@ function M:on_disable()
           player_info = data.bp_player_info or ""
         })
       end
-      if holder and holder.fly_save_photo_item then
+      if is_session_valid and holder and holder.fly_save_photo_item then
         holder:fly_save_photo_item(photo_id)
       end
       if need_save_to_album and photo_id and photo_id ~= 0 then
         local photo_data = CsAlbumManagerUtil.GetPhoto(photo_id)
         if not_null(photo_data) then
-          panel_ref._cur_photo_data = photo_data
-          if panel_ref._save_photo_to_album then
-            panel_ref:_save_photo_to_album()
-          else
-            CsAlbumManagerUtil.SaveToPhotoAlbum(photo_data)
-          end
+          M._save_photo_to_album(panel_ref, photo_data)
         end
       end
       if data and data.action then
@@ -126,12 +134,13 @@ function M:on_disable()
       end
     end)
   elseif is_camera_mode and self._cancel_save_camera_photo and not_null(self._cur_photo_data) then
-    local photo_id = self._cur_photo_data.photoId
+    local photo_data = self._cur_photo_data
+    local photo_id = photo_data.photoId
     if self.holder and self.holder.fly_save_photo_item then
       self.holder:fly_save_photo_item(photo_id)
     end
     if self._need_save_to_album and photo_id and photo_id ~= 0 then
-      self:_save_photo_to_album()
+      self:_save_photo_to_album(photo_data)
     end
     if self.data and self.data.action then
       self.data.action(photo_id)
@@ -152,6 +161,20 @@ function M:on_disable()
   end
   self._need_save_to_album = false
   self._is_confirmed = false
+  local is_transient_sprite_mode = is_camera_mode or self._preview_mode == PreviewMode.DinePhoto
+  if is_transient_sprite_mode then
+    self.data = nil
+    self:set_extra_data(nil)
+    self._preview_mode = nil
+  end
+end
+
+function M:reset_after_parent_disable()
+  if not self.is_active then
+    return
+  end
+  self._img_photo.sprite = nil
+  self:_inner_set_active(false)
 end
 
 function M:on_destroy()
@@ -219,6 +242,15 @@ end
 
 function M:register_events()
   base.register_events(self)
+  self:add_evt_listener(EventID.LuaPhotoFavoriteStateChanged, function(photo_id)
+    if self._is_close or is_null(self._toggle_like) or not self._toggle_like.gameObject.activeSelf then
+      return
+    end
+    if is_null(self._cur_photo_data) or self._cur_photo_data.photoId ~= photo_id then
+      return
+    end
+    self._toggle_like.isOnValue = self._cur_photo_data.isFavorite
+  end)
 end
 
 function M:bind_input_action()
@@ -226,16 +258,45 @@ function M:bind_input_action()
   self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
 end
 
+function M:_try_block_preview_action()
+  return photo_module:try_block_preview_action_with_tip(self._preview_mode)
+end
+
+function M:_is_current_photo_displayed()
+  return not_null(self._cur_photo_data) and self._displayed_photo_data == self._cur_photo_data and not is_null(self._img_photo) and not_null(self._img_photo.sprite)
+end
+
+function M:_can_use_current_photo()
+  if self._preview_mode == PreviewMode.AlbumPhoto or self._preview_mode == PreviewMode.SelectPhoto then
+    return self:_is_current_photo_displayed()
+  end
+  return true
+end
+
 function M:_add_btn_listener()
   self:bind_callback(self._btn_close, function()
     self:_on_btn_close_click()
   end)
   self:bind_callback(self._btn_retake, function()
-    self._cancel_save_camera_photo = true
-    self._is_retake = true
-    self:_on_btn_close_click()
+    if self:_try_block_preview_action() then
+      return
+    end
+    local popup = UIUtil.get_confirm_popup()
+    popup:set_texts(UIUtil.get_text_by_id("UI_PhotoPreview_Retake_Confirm_Content"), UIUtil.get_text_by_id("UI_PhotoPreview_Retake_Confirm_Yes"), UIUtil.get_text_by_id("UI_PhotoPreview_Retake_Confirm_No"), UIUtil.get_text_by_id("UI_PhotoPreview_Retake_Confirm_Title"))
+    popup:set_callbacks(function()
+      self._cancel_save_camera_photo = true
+      self._is_retake = true
+      self:_on_btn_close_click()
+    end)
+    popup:show()
   end)
   self:bind_callback(self._btn_save, function()
+    if not self:_can_use_current_photo() then
+      return
+    end
+    if self:_try_block_preview_action() then
+      return
+    end
     if self._preview_mode == PreviewMode.AlbumPhoto then
       self:_save_photo_to_album()
     elseif self._preview_mode == PreviewMode.DinePhoto then
@@ -246,6 +307,16 @@ function M:_add_btn_listener()
     end
   end)
   self:bind_callback(self._toggle_like, function(is_on)
+    if not self:_can_use_current_photo() then
+      if not_null(self._cur_photo_data) then
+        self._toggle_like.isOnValue = self._cur_photo_data.isFavorite
+      end
+      return
+    end
+    if self:_try_block_preview_action() then
+      self._toggle_like.isOnValue = not is_on
+      return
+    end
     if self._cur_photo_data then
       if self._cur_photo_data.IsFavoriteOperationInProgress then
         self._toggle_like.isOnValue = not is_on
@@ -254,6 +325,7 @@ function M:_add_btn_listener()
       if is_on then
         CsAlbumManagerUtil.FavoritePhoto(self._cur_photo_data, function(error_code, is_succeed)
           if not is_succeed then
+            photo_module:on_favorite_failed(error_code)
             self:_refresh_cur_photo()
           end
         end)
@@ -279,6 +351,12 @@ function M:_add_btn_listener()
             popup:set_callbacks(function()
               CsAlbumManagerUtil.UnfavoritePhoto(photo, function(error_code, is_succeed)
                 if is_succeed then
+                  if self._displayed_photo_data == photo then
+                    self._displayed_photo_data = nil
+                  end
+                  if self._cur_photo_data == photo then
+                    self._cur_photo_data = nil
+                  end
                   self:_on_unfavorite_succeed()
                 else
                   self:_refresh_cur_photo()
@@ -292,14 +370,14 @@ function M:_add_btn_listener()
     end
   end)
   self:bind_callback(self._btn_delete, function()
+    if self:_try_block_preview_action() then
+      return
+    end
     self:_on_btn_del_click()
   end)
   self:bind_callback(self._btn_arrow_left, function()
     if self._cur_index > 1 then
       self._cur_index = self._cur_index - 1
-      if self._cur_photo_data then
-        self._cur_photo_data:ClearPhoto()
-      end
     end
     self:_refresh_cur_photo()
     self:_refresh_arrow()
@@ -307,14 +385,17 @@ function M:_add_btn_listener()
   self:bind_callback(self._btn_arrow_right, function()
     if self._cur_index < self._max_photo_count then
       self._cur_index = self._cur_index + 1
-      if self._cur_photo_data then
-        self._cur_photo_data:ClearPhoto()
-      end
     end
     self:_refresh_cur_photo()
     self:_refresh_arrow()
   end)
   self:bind_callback(self._btn_share, function()
+    if not self:_can_use_current_photo() then
+      return
+    end
+    if self:_try_block_preview_action() then
+      return
+    end
     if self._preview_mode == PreviewMode.AlbumPhoto then
       UIManagerInstance:open("UI/Share/ShareAlbumPhotoDialog", self._cur_photo_data)
     elseif self._preview_mode == PreviewMode.CameraPhoto or self._preview_mode == PreviewMode.WorldEditorCameraPhoto then
@@ -334,22 +415,42 @@ function M:_add_btn_listener()
     end
   end)
   self:bind_callback(self._btn_transport, function()
+    if not self:_can_use_current_photo() then
+      return
+    end
+    if self:_try_block_preview_action() then
+      return
+    end
     if self._preview_mode == PreviewMode.AlbumPhoto then
       self:set_active(false)
       photo_module:share_photo_single(self._cur_photo_data)
     elseif self._preview_mode == PreviewMode.CameraPhoto or self._preview_mode == PreviewMode.MainlineCameraPhoto then
-      self._cancel_save_camera_photo = true
-      self:_save_photo_async(function(photo_id)
-        if photo_id and photo_id ~= 0 then
-          local photo_data = CsAlbumManagerUtil.GetPhoto(photo_id)
-          self:set_active(false)
-          photo_module:share_photo_single(photo_data)
-        end
-      end)
+      if not_null(self._cur_photo_data) then
+        self._cancel_save_camera_photo = true
+        local photo_data = self._cur_photo_data
+        self:set_active(false)
+        photo_module:share_photo_single(photo_data)
+      else
+        self._cancel_save_camera_photo = true
+        self:_save_photo_async(function(photo_id)
+          if photo_id and photo_id ~= 0 then
+            local photo_data = CsAlbumManagerUtil.GetPhoto(photo_id)
+            self._cur_photo_data = photo_data
+            self:set_active(false)
+            photo_module:share_photo_single(photo_data)
+          end
+        end)
+      end
     end
   end)
   if not_null(self._btn_confirm) then
     self:bind_callback(self._btn_confirm, function()
+      if not self:_can_use_current_photo() then
+        return
+      end
+      if self:_try_block_preview_action() then
+        return
+      end
       if self._preview_mode == PreviewMode.SelectPhoto then
         self._is_confirmed = true
         self:set_active(false)
@@ -378,18 +479,42 @@ function M:_on_btn_del_click()
   if self._hide_delete then
     return
   end
+  if not self:_can_use_current_photo() then
+    return
+  end
+  local deleting_photo = self._cur_photo_data
   local popup = UIUtil.get_confirm_popup()
   popup:set_texts(UIUtil.get_text_by_id("Photo_Delete_Check2"), UIUtil.get_text_by_id("Photo_Delete_Check4"), UIUtil.get_text_by_id("Photo_Delete_Check3"), UIUtil.get_text_by_id("Photo_Delete_Check1"))
   popup:set_callbacks(function()
+    if not self:_can_use_current_photo() or self._cur_photo_data ~= deleting_photo then
+      return
+    end
     if self._preview_mode == PreviewMode.AlbumPhoto then
-      if not_null(self._cur_photo_data and not_null(self._img_photo.sprite)) then
-        CsAlbumManagerUtil.DeletePhoto(self._cur_photo_data, function(is_succeed)
+      if not_null(deleting_photo) then
+        CsAlbumManagerUtil.DeletePhoto(deleting_photo, function(is_succeed)
           if is_succeed then
-            table.remove(self._photo_list, self._cur_index)
+            if self._displayed_photo_data == deleting_photo then
+              self._displayed_photo_data = nil
+            end
+            local deleting_index
+            for index, photo_data in ipairs(self._photo_list) do
+              if photo_data == deleting_photo then
+                deleting_index = index
+                break
+              end
+            end
+            if deleting_index == nil then
+              return
+            end
+            table.remove(self._photo_list, deleting_index)
             self._max_photo_count = #self._photo_list
             if self._max_photo_count == 0 then
+              self._cur_photo_data = nil
               self:set_active(false)
             else
+              if deleting_index < self._cur_index then
+                self._cur_index = self._cur_index - 1
+              end
               if self._cur_index > self._max_photo_count then
                 self._cur_index = self._max_photo_count
               end
@@ -444,20 +569,21 @@ function M:_save_photo(show_tip)
 end
 
 function M:_save_photo_async(callback)
-  if self.data and self.data.guid then
-    if self.data.task_id and self.data.task_id ~= 0 then
-      CsCameraManagerUtil.SaveTaskPhotoAsync(self.data.guid, self.data.task_id, self.data.task_photo_index, function(photo_id)
+  local data = self.data
+  if data and data.guid then
+    if data.task_id and data.task_id ~= 0 then
+      CsCameraManagerUtil.SaveTaskPhotoAsync(data.guid, data.task_id, data.task_photo_index, function(photo_id)
         if photo_id and photo_id ~= 0 then
-          self:_try_save_clothing_data(photo_id)
+          M._try_save_clothing_data(self, photo_id, data)
         end
         if callback then
           callback(photo_id or 0)
         end
       end)
     else
-      CsCameraManagerUtil.SavePhotoAsync(self.data.guid, function(photo_id)
+      CsCameraManagerUtil.SavePhotoAsync(data.guid, function(photo_id)
         if photo_id and photo_id ~= 0 then
-          self:_try_save_clothing_data(photo_id)
+          M._try_save_clothing_data(self, photo_id, data)
         end
         if callback then
           callback(photo_id or 0)
@@ -469,15 +595,17 @@ function M:_save_photo_async(callback)
   end
 end
 
-function M:_try_save_clothing_data(photo_id)
-  if self.data and self.data.clothing_and_appearance_info and self.data.clothing_and_appearance_info ~= "" then
-    CsAlbumManagerUtil.SavePhotoOotdData(photo_id, self.data.clothing_and_appearance_info)
+function M:_try_save_clothing_data(photo_id, data)
+  data = data or self.data
+  if data and data.clothing_and_appearance_info and data.clothing_and_appearance_info ~= "" then
+    CsAlbumManagerUtil.SavePhotoOotdData(photo_id, data.clothing_and_appearance_info)
   end
 end
 
-function M:_save_to_album()
-  if not_null(self._cur_photo_data) then
-    local is_success = CsAlbumManagerUtil.SaveToPhotoAlbum(self._cur_photo_data)
+function M:_save_to_album(photo_data)
+  photo_data = photo_data or self._cur_photo_data
+  if not_null(photo_data) then
+    local is_success = CsAlbumManagerUtil.SaveToPhotoAlbum(photo_data)
     if is_success then
       local save_path = UIUtil.get_text_by_id("UI_PhotoAlbum_Multiple_Select_Save_Path")
       local runtime_platform = ApplicationUtil.GetTargetPlatform()
@@ -494,14 +622,15 @@ function M:_save_to_album()
   end
 end
 
-function M:_save_photo_to_album()
-  if not_null(self._cur_photo_data) then
+function M:_save_photo_to_album(photo_data)
+  photo_data = photo_data or self._cur_photo_data
+  if not_null(photo_data) then
     if CsAlbumManagerUtil.CheckAlbumPermission() then
-      self:_save_to_album()
+      M._save_to_album(self, photo_data)
     else
       CsAlbumManagerUtil.RequestAlbumPermission(function(state)
         if state then
-          self:_save_to_album()
+          M._save_to_album(self, photo_data)
         else
           UIUtil.show_tips_by_text_id("UI_PhotoAlbum_Save_Error_Tip")
         end
@@ -527,16 +656,48 @@ function M:_on_unfavorite_succeed()
   photo_module:refresh_album()
 end
 
+function M:has_deleted_photo_by_photo_id(photo_id)
+  if not (not self._is_close and self._photo_list and photo_id) or photo_id == 0 then
+    return false
+  end
+  for i = 1, #self._photo_list do
+    local photo = self._photo_list[i]
+    if is_null(photo) or photo.photoId == 0 or photo.photoId == photo_id or photo == self._cur_photo_data and is_null(photo.photoSprite) then
+      return true
+    end
+  end
+  return false
+end
+
+function M:has_deleted_photo_by_file_keys(file_key_list)
+  if not (not self._is_close and self._photo_list) or is_null(file_key_list) then
+    return false
+  end
+  local file_keys = list_to_table(file_key_list)
+  for i = 1, #self._photo_list do
+    local photo = self._photo_list[i]
+    if is_null(photo) or photo.photoId == 0 or photo == self._cur_photo_data and is_null(photo.photoSprite) then
+      return true
+    end
+    if photo.cloudFileKey and photo.cloudFileKey ~= "" and table.contains(file_keys, photo.cloudFileKey) then
+      return true
+    end
+  end
+  return false
+end
+
 function M:_refresh_cur_photo()
   self._cur_photo_data = self._photo_list[self._cur_index]
   self:_refresh_sprite()
-  if self._cur_photo_data then
+  local show_favorite = self._preview_mode == PreviewMode.AlbumPhoto and not self._hide_favorite
+  UIUtil.set_active(self._toggle_like, show_favorite)
+  if self._cur_photo_data and show_favorite then
     self._toggle_like.isOnValue = self._cur_photo_data.isFavorite
   end
-  UIUtil.set_active(self._txt_total, self._preview_mode ~= PreviewMode.SelectPhoto)
+  UIUtil.set_active(self._txt_total, self._preview_mode ~= PreviewMode.SelectPhoto and self._preview_mode ~= PreviewMode.WorldEditorCameraPhoto)
   if self._preview_mode ~= PreviewMode.AlbumPhoto then
     local timestamp = math.floor(self._cur_photo_data.photoId / 1000)
-    local date = os.date("%Y-%m-%d", timestamp)
+    local date = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime())
     if self._txt_date then
       UIUtil.set_text(self._txt_date, date)
     end
@@ -549,7 +710,7 @@ function M:_refresh_cur_photo()
     end
   else
     local timestamp = math.floor(self._cur_photo_data.photoId / 1000)
-    local date = os.date("%Y-%m-%d", timestamp)
+    local date = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime())
     if self._txt_date then
       UIUtil.set_text(self._txt_date, date)
     end
@@ -569,6 +730,9 @@ function M:_refresh_cur_photo()
         local comment = self._cur_photo_data.photoComment
         translate_util.apply_with_translation(comment, translate_util.SCENE_LLM_TEXT, function(display_text)
           UIUtil.set_text(self._txt_comment, display_text)
+          if not is_null(self._txt_comment) and self._txt_comment.gameObject.activeInHierarchy then
+            self._txt_comment:ForceMeshUpdate()
+          end
         end, function()
           return not is_null(self._txt_comment) and not_null(self._cur_photo_data) and self._cur_photo_data.photoComment == comment
         end)
@@ -589,12 +753,25 @@ function M:_refresh_cur_photo()
 end
 
 function M:_refresh_sprite()
-  if self._cur_photo_data then
-    self._cur_photo_data:LoadPhotoTextureAsync(function(has_tex)
+  local photo_data = self._cur_photo_data
+  if not_null(photo_data) then
+    self._need_refresh_sprite = false
+    photo_data:LoadPhotoTextureAsync(function(has_tex)
+      if not (not self._is_close and self.is_active) or is_null(self._img_photo) or self._cur_photo_data ~= photo_data then
+        if self._cur_photo_data ~= photo_data and self._displayed_photo_data ~= photo_data then
+          photo_data:ClearPhoto()
+        end
+        return
+      end
       if has_tex then
-        if not_null(self._cur_photo_data.photoSprite) then
-          UIUtil.set_image(self._img_photo, self._cur_photo_data.photoSprite, self:get_load_proxy())
-          self._img_aspect_fitter.aspectRatio = self._cur_photo_data.photoSprite.rect.width / self._cur_photo_data.photoSprite.rect.height
+        if not_null(photo_data.photoSprite) then
+          local previous_photo_data = self._displayed_photo_data
+          UIUtil.set_image(self._img_photo, photo_data.photoSprite, self:get_load_proxy())
+          self._img_aspect_fitter.aspectRatio = photo_data.photoSprite.rect.width / photo_data.photoSprite.rect.height
+          self._displayed_photo_data = photo_data
+          if not_null(previous_photo_data) and previous_photo_data ~= photo_data then
+            previous_photo_data:ClearPhoto()
+          end
           self._need_refresh_sprite = false
         else
           self._need_refresh_sprite = true
@@ -606,10 +783,10 @@ end
 
 function M:_refresh_btn()
   if self._btn_retake then
-    UIUtil.set_active(self._btn_retake, false)
+    UIUtil.set_active(self._btn_retake, self.data ~= nil and self.data.can_retake == true)
   end
   UIUtil.set_active(self._btn_save, self._preview_mode ~= PreviewMode.MainlineCameraPhoto and self._preview_mode ~= PreviewMode.SelectPhoto)
-  UIUtil.set_active(self._toggle_like, self._preview_mode == PreviewMode.AlbumPhoto)
+  UIUtil.set_active(self._toggle_like, self._preview_mode == PreviewMode.AlbumPhoto and not self._hide_favorite)
   UIUtil.set_active(self._btn_delete, (self._preview_mode == PreviewMode.AlbumPhoto or self._preview_mode == PreviewMode.CameraPhoto or self._preview_mode == PreviewMode.WorldEditorCameraPhoto) and not self._hide_delete)
   local runtime_platform = ApplicationUtil.GetTargetPlatform()
   UIUtil.set_active(self._btn_share, CsShareManagerUtil.GetShareIsBlock() ~= true and (runtime_platform == CS.Proto.PlatformType.Android or runtime_platform == CS.Proto.PlatformType.Ios) and self._preview_mode ~= PreviewMode.MainlineCameraPhoto)

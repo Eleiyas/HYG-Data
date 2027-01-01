@@ -32,6 +32,7 @@ function M:_get_suite_reward_state(item_data)
 end
 
 function M:refresh(item_data)
+  UIUtil.set_text_by_id(self._txt_collect_reward, "CodexInfoPageV2_txt_collect_reward_7")
   self._item_data = item_data
   self._reward_state = self:_get_suite_reward_state(item_data)
   self._ui_state_group_item:SetState(self._reward_state)

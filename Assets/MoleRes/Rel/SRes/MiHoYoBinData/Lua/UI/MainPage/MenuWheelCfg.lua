@@ -51,7 +51,7 @@ menu_wheel_module.MENU_WHEEL_ENTRIES = {
     key = "footprint",
     entrance_type = FunctionEntranceType.Lemi,
     is_unlocked = function()
-      return not OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateMilestone) or CsBattlePassUtil.IsInBPScene() or level_module:cur_level_is_main()
+      return OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateMilestone) and level_module:cur_level_is_main()
     end
   },
   {
@@ -62,35 +62,28 @@ menu_wheel_module.MENU_WHEEL_ENTRIES = {
     end,
     is_unlocked = function()
       theme_season_module:update_season_time_state()
-      return theme_season_module:is_season_active()
+      return theme_season_module:is_season_active() and not theme_season_module:is_theme_season_entry_hidden()
     end
   },
   {
     key = "activity",
     entrance_type = FunctionEntranceType.ActivityCenter,
     is_unlocked = function()
-      return activity_center_module:is_unlocked()
+      return activity_center_module:is_unlocked() and not activity_center_module:is_activity_center_entry_hidden()
     end
   },
   {
     key = "gacha",
     entrance_type = FunctionEntranceType.Gacha,
     is_unlocked = function()
-      return OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateCurioGacha)
+      return OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateCurioGacha) and not gacha_module:is_gacha_entry_hidden()
     end
   },
   {
     key = "starbay",
     entrance_type = FunctionEntranceType.CompanionStar,
     is_unlocked = function()
-      return CsCompanionStarModuleUtil.companionStarUnlock and not CsBattlePassUtil.IsInBPScene()
-    end
-  },
-  {
-    key = "memo",
-    entrance_type = FunctionEntranceType.Task,
-    is_unlocked = function()
-      return OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateTaskBoard)
+      return CsCompanionStarModuleUtil.companionStarUnlock
     end
   },
   {
@@ -120,7 +113,7 @@ menu_wheel_module.MENU_WHEEL_ENTRIES = {
     key = "galactic_bazaar",
     entrance_type = FunctionEntranceType.GalacticBazaar,
     is_unlocked = function()
-      return GameSceneUtility.CurInAllGalacticBazaar() and galactic_bazaar_module:get_is_first_galactic_bazaar_board() and not CsBattlePassUtil.IsInBPScene()
+      return GameSceneUtility.CurInAllGalacticBazaar() and galactic_bazaar_module:get_is_first_galactic_bazaar_board()
     end,
     scene_id = {
       13,
@@ -132,7 +125,7 @@ menu_wheel_module.MENU_WHEEL_ENTRIES = {
     key = "edit",
     entrance_type = FunctionEntranceType.Edit,
     is_unlocked = function()
-      return GameSceneUtility.IsCurrentScenePlayerHome() and OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateHomeDecoration) and not CsInteractionUtil.IsFeastInEnjoyProgress()
+      return GameSceneUtility.IsCurrentScenePlayerHome() and OpenStateUtil.GetStateIsOpen(OpenStateType.OpenStateHomeDecoration) and not CsInteractionUtil.IsFurnitureEditForbidden()
     end,
     scene_id = GameSceneCfg.PlayerHomeId
   },

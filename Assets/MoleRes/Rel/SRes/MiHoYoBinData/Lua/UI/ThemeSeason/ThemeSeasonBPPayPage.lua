@@ -3,6 +3,8 @@ local base = G.UIWindow
 local item_v2_cls = item_module.item_v2_panel_cls_name
 local SLOT = theme_season_module.BP_SLOT
 local SLOT_STATE = theme_season_module.BP_SLOT_STATE
+local TITLE_CONTAINER_CLS = "UI/Social/PlayerTitleContainer"
+local EXCLUSIVE_TITLE_TEXT_ID = "ThemeSeason_UI_ExclusiveTitle"
 local SLOT_OVERLAY_TEXT_ID = {
   [SLOT_STATE.UNAVAILABLE] = "ThemeSeason_UI_029",
   [SLOT_STATE.PURCHASED] = "ThemeSeason_UI_030",
@@ -18,6 +20,7 @@ end
 
 local DOUBLE_LABEL_TEXT_ID = "ThemeSeason_UI_083"
 local DOUBLE_LABEL_GIFT_TEXT_ID = "ThemeSeason_UI_084"
+local FTC_DESC_TEXT_ID = "BP_FTC_Desc_1"
 local DEBUG_UPGRADE_PRICE_SUFFIX = "(差价)"
 local DEBUG_SLOTS = {
   {
@@ -48,10 +51,17 @@ function M:init()
   self._exchange_items = {}
   self._exchange_daily_panels = {}
   self._exchange_descs = nil
+  self._playing_id = 0
+  self._video_task = nil
   self._last_item_exchange_mode = nil
-  self._bp_goods_dict = nil
+  self._bp_goods_dict = theme_season_module:get_bp_goods_dict()
   self._bp_goods_querying = false
+  self._bp_goods_query_seq = 0
   self._slot_descs = nil
+  self._title_container = nil
+  self._title_item_id = nil
+  self._title_id = 0
+  self._ftc_text = nil
   self._txt_time = nil
   self._img_video = nil
   self._txt_content = nil
@@ -85,12 +95,17 @@ function M:init()
   self._txt_two_person_premium = nil
   self._trans_add_item_basic = nil
   self._trans_add_item_premium = nil
+  self._trans_add_item_got = nil
+  self._trans_card_title = nil
+  self._txt_card_title = nil
+  self._trans_card_content = nil
   self._trans_scrolll_basic = nil
   self._trans_scrolll_premium_got = nil
   self._trans_scrolll_premium_extra = nil
   self._item_binder_baisc = nil
   self._item_binder_premium_got = nil
   self._item_binder_premium_extra = nil
+  self._ftc_marquee = nil
 end
 
 function M:on_create()
@@ -104,6 +119,7 @@ function M:register_events()
   self:add_lua_listener(lua_event_module.event_type.on_theme_season_data_changed, pack(self, M._on_purchase_rsp))
   self:add_evt_listener(EventID.OnEmergencySwitchStateChanged, pack(self, M._on_emergency_switch_changed))
   self:add_evt_listener(EventID.LuaChangePacket, pack(self, M._on_packet_changed))
+  self:add_evt_listener(EventID.LuaOnStoreGoodsInfoRefreshed, pack(self, M._on_store_goods_info_refreshed))
 end
 
 function M:on_open()
@@ -114,15 +130,19 @@ end
 function M:on_enable()
   base.on_enable(self)
   self._last_remain_seconds = -1
+  self._bp_goods_dict = theme_season_module:get_bp_goods_dict() or self._bp_goods_dict
   if not theme_season_module:is_bp_item_exchange_mode() then
-    self:_query_bp_goods_then_refresh()
+    self:_query_bp_goods_then_refresh(true)
   end
   self:refresh()
+  self:_play_pv_video()
   theme_season_module:try_show_season_expired_popup()
 end
 
 function M:on_disable()
   base.on_disable(self)
+  self:_stop_pv_video()
+  self:_stop_ftc_marquee()
 end
 
 function M:on_before_close()
@@ -137,6 +157,7 @@ function M:on_close()
 end
 
 function M:on_destroy()
+  self:_stop_pv_video()
   base.on_destroy(self)
 end
 
@@ -212,9 +233,15 @@ end
 
 function M:_on_bp_purchased()
   if not theme_season_module:is_bp_item_exchange_mode() then
-    self:_query_bp_goods_then_refresh()
+    self:_query_bp_goods_then_refresh(true)
   end
   self:refresh()
+end
+
+function M:_on_store_goods_info_refreshed(config_id)
+  if not theme_season_module:is_bp_item_exchange_mode() and theme_season_module:get_bp_price_by_type(config_id) ~= nil then
+    self:_query_bp_goods_then_refresh(true)
+  end
 end
 
 function M:_on_emergency_switch_changed()
@@ -231,6 +258,9 @@ function M:_on_packet_changed()
 end
 
 function M:_on_btn_info_click()
+  if theme_season_module:try_block_theme_season_with_tip() then
+    return
+  end
   local season_cfg = theme_season_module:get_cur_season_cfg()
   local intro_id = season_cfg and season_cfg.introductionid or 0
   if 0 < intro_id then
@@ -239,6 +269,9 @@ function M:_on_btn_info_click()
 end
 
 function M:_on_slot_click(slot)
+  if theme_season_module:try_block_theme_season_with_tip() then
+    return
+  end
   local info = theme_season_module:get_bp_slot_state(slot)
   if info.state == SLOT_STATE.GIFTABLE then
     self:_on_gift_click(info)
@@ -257,11 +290,14 @@ function M:_on_gift_click(info)
   theme_season_module:open_bp_gift_dialog(info and info.gift_item_id or 0)
 end
 
-function M:_try_purchase(cfg)
+function M:_try_purchase(cfg, skip_coupon_tip)
   if cfg == nil then
     return
   end
   local product_id = cfg.id
+  if theme_season_module:try_block_theme_season_with_tip() then
+    return
+  end
   if theme_season_module:try_block_bp_shop_with_tip() then
     return
   end
@@ -290,8 +326,35 @@ function M:_try_purchase(cfg)
     UIUtil.show_tips_by_text_id(GOODS_UNAVAILABLE_TEXT_ID)
     return
   end
+  if not skip_coupon_tip and not theme_season_module:has_purchased_bp() then
+    local usable_item_id = theme_season_module:get_usable_unlock_bp_item_id(theme_season_module:get_bp_purchase_info(product_id).is_luxury)
+    if 0 < usable_item_id then
+      self:_show_unlock_bp_item_tip(usable_item_id, cfg)
+      return
+    end
+  end
+  self:_show_purchase_confirm(cfg)
+end
+
+function M:_show_unlock_bp_item_tip(owned_item_id, cfg)
   local popup = UIUtil.get_confirm_popup()
-  popup:set_texts(theme_season_module:get_bp_purchase_confirm_text(product_id), UIUtil.get_text_by_id("Common_Confirm"), UIUtil.get_text_by_id("Common_Cancel"), UIUtil.get_text_by_id("ThemeSeason_UI_065"))
+  popup:set_texts(theme_season_module:get_unlock_bp_purchase_tip_text(owned_item_id), UIUtil.get_text_by_id("ThemeSeason_UI_GotoUse"), UIUtil.get_text_by_id("ThemeSeason_UI_BuySelf"), UIUtil.get_text_by_id("ThemeSeason_UI_065"))
+  popup:set_callbacks(function()
+    back_bag_module:open_packet_page({
+      back_bag_module.bag_show_type.bag,
+      back_bag_module.bag_main_type.normal,
+      focus_cfg_id = owned_item_id,
+      focus_select = true
+    })
+  end, function()
+    self:_try_purchase(cfg, true)
+  end)
+  popup:show()
+end
+
+function M:_show_purchase_confirm(cfg)
+  local popup = UIUtil.get_confirm_popup()
+  popup:set_texts(theme_season_module:get_bp_purchase_confirm_text(cfg.id), UIUtil.get_text_by_id("Common_Confirm"), UIUtil.get_text_by_id("Common_Cancel"), UIUtil.get_text_by_id("ThemeSeason_UI_065"))
   popup:set_callbacks(function()
     self:_do_purchase(cfg)
   end)
@@ -316,7 +379,37 @@ function M:_do_purchase(cfg)
       if ret ~= 0 then
         Logger.LogWarning("[ThemeSeasonBPPayPage] PayGoods failed, ret=" .. tostring(ret) .. " msg=" .. tostring(msg))
       end
-    end)
+    end, nil, false)
+  end
+end
+
+function M:_play_pv_video()
+  if is_null(self._img_video) then
+    return
+  end
+  local season_cfg = theme_season_module:get_cur_season_cfg()
+  local video_cfg_id = season_cfg and season_cfg.paypv or 0
+  if video_cfg_id == 0 then
+    return
+  end
+  self:_stop_pv_video()
+  local video_task = VideoTask()
+  if video_task:InitByCfgId(video_cfg_id) then
+    video_task.screenImage = self._img_video
+    video_task.isLoop = true
+    self._video_task = video_task
+    self._playing_id = CsVideoManagerUtil.Play(video_task)
+  end
+end
+
+function M:_stop_pv_video()
+  if self._playing_id ~= 0 then
+    CsVideoManagerUtil.Stop(self._playing_id)
+    self._playing_id = 0
+  end
+  if self._video_task then
+    self._video_task:ClearCallback()
+    self._video_task = nil
   end
 end
 
@@ -326,7 +419,35 @@ function M:refresh()
   self:_refresh_item_lists()
   self._last_remain_seconds = -1
   self:_refresh_remaining_time()
+  self:_refresh_ftc_marquee()
   self._last_item_exchange_mode = theme_season_module:is_bp_item_exchange_mode()
+end
+
+function M:_refresh_ftc_marquee()
+  if is_null(self._ftc_marquee) then
+    return
+  end
+  local visible = UIUtil.is_us_country() and not theme_season_module:is_bp_item_exchange_mode()
+  if not visible then
+    self:_stop_ftc_marquee()
+    return
+  end
+  UIUtil.set_active(self._ftc_marquee, true)
+  local text = UIUtil.get_text_by_id(FTC_DESC_TEXT_ID)
+  if text == self._ftc_text then
+    return
+  end
+  self._ftc_text = text
+  self._ftc_marquee:StartMarquee({text, text})
+end
+
+function M:_stop_ftc_marquee()
+  self._ftc_text = nil
+  if is_null(self._ftc_marquee) then
+    return
+  end
+  self._ftc_marquee:StopMarquee()
+  UIUtil.set_active(self._ftc_marquee, false)
 end
 
 function M:_refresh_header()
@@ -501,12 +622,17 @@ function M:_apply_price_slot(img, txt, bp_type, item_mode)
   end
 end
 
-function M:_query_bp_goods_then_refresh()
-  if self._bp_goods_querying then
+function M:_query_bp_goods_then_refresh(force)
+  if not force and self._bp_goods_querying then
     return
   end
   self._bp_goods_querying = true
+  self._bp_goods_query_seq = self._bp_goods_query_seq + 1
+  local req_seq = self._bp_goods_query_seq
   curio_emporium_module:query_bp_goods(function(success, goods_dict)
+    if req_seq ~= self._bp_goods_query_seq then
+      return
+    end
     self._bp_goods_querying = false
     if is_null(self.game_obj) then
       return
@@ -515,6 +641,7 @@ function M:_query_bp_goods_then_refresh()
       return
     end
     self._bp_goods_dict = goods_dict
+    theme_season_module:set_bp_goods_dict(goods_dict)
     self:_refresh_purchase_state()
     self:_refresh_bp_desc()
   end)
@@ -650,13 +777,95 @@ function M:_refresh_exchange_area(desc, daily_item, bonus_items)
 end
 
 function M:_refresh_premium_got_item_list(instant_items)
-  self._premium_got_items = self:_build_item_list(self._item_binder_premium_got, instant_items, self._premium_got_items)
+  local normal_items, title_item_id = self:_split_title_item(instant_items)
+  self._premium_got_items = self:_build_item_list(self._item_binder_premium_got, normal_items, self._premium_got_items)
   for i = 1, #self._premium_got_items do
     local cls = self._premium_got_items[i]
     if cls ~= nil then
       self:_set_img_daily_active(cls, false)
     end
   end
+  local show_card = self:_refresh_title_card(title_item_id, #normal_items)
+  local sibling = 0
+  for i = 1, #normal_items do
+    local cls = self._premium_got_items[i]
+    if cls ~= nil then
+      cls.trans:SetSiblingIndex(sibling)
+      sibling = sibling + 1
+    end
+  end
+  if show_card then
+    if not_null(self._trans_add_item_got) and 0 < #normal_items then
+      self._trans_add_item_got:SetSiblingIndex(sibling)
+      sibling = sibling + 1
+    end
+    if not_null(self._trans_card_title) then
+      self._trans_card_title:SetSiblingIndex(sibling)
+    end
+  end
+end
+
+function M:_split_title_item(items)
+  local rest = {}
+  local title_item_id
+  for i = 1, #items do
+    local entry = items[i]
+    if title_item_id == nil and item_module:is_player_title(entry.item_id) then
+      title_item_id = entry.item_id
+    else
+      rest[#rest + 1] = entry
+    end
+  end
+  return rest, title_item_id
+end
+
+function M:_refresh_title_card(title_item_id, normal_count)
+  local title_id = self:_get_title_id(title_item_id)
+  local season_name = theme_season_module:get_season_name()
+  local show = 0 < title_id and string.is_valid(season_name)
+  if not_null(self._trans_card_title) then
+    UIUtil.set_active(self._trans_card_title, show)
+  end
+  if not_null(self._trans_add_item_got) then
+    UIUtil.set_active(self._trans_add_item_got, show and 0 < normal_count)
+  end
+  if not show then
+    return false
+  end
+  UIUtil.set_text_by_id(self._txt_card_title, EXCLUSIVE_TITLE_TEXT_ID, season_name)
+  if self._title_container == nil and not_null(self._trans_card_content) then
+    self._title_container = self:add_panel(TITLE_CONTAINER_CLS, self._trans_card_content)
+  end
+  if self._title_container then
+    self._title_container:refresh({title_id}, self:_get_title_text(title_id))
+  end
+  return true
+end
+
+function M:_get_title_id(item_id)
+  if item_id == nil then
+    return 0
+  end
+  if self._title_item_id ~= item_id then
+    self._title_item_id = item_id
+    self._title_id = 0
+    local cfgs = ExcelDataUtil.get_table(typeof(BPlayerTitleCfg))
+    for _, cfg in pairs(cfgs or {}) do
+      if not is_null(cfg) and cfg.itemid == item_id then
+        self._title_id = cfg.titleid or 0
+        break
+      end
+    end
+  end
+  return self._title_id
+end
+
+function M:_get_title_text(title_id)
+  local cfg = ExcelDataUtil.get_value(typeof(BPlayerTitleCfg), title_id)
+  if is_null(cfg) then
+    return ""
+  end
+  return social_module:resolve_title_text(cfg.playertitlename, title_id)
 end
 
 function M:_set_img_daily_active(item_panel, active)

@@ -10,10 +10,20 @@ local COMMON_MENU_POSITION = UI_STATE.COMMON_MENU_POSITION
 local ACTIVITY_TAB = UI_STATE.ACTIVITY_TAB
 local TIME_STATE = UI_STATE.TIME
 local ANIM_LOCK_TIMEOUT = magic_chat_module.UI_ANIM_INPUT_LOCK_TIMEOUT
+local translate_util = require("Common/TranslateUtil")
+local STAR_MSG_TRANSLATE_ID_PREFIX = "star_msg_"
+local STAR_MSG_REPLY_TRANSLATE_ID_PREFIX = "star_msg_reply_"
+local TRANSLATION_CACHE_LIMIT = 64
+local STAR_MSG_TRANSLATE_DEFAULT_ON = true
+local REPLY_TXT_ANIM_TIMEOUT = 1
 local PUBLISH_REQ_GUARD_TIMEOUT = 1
 
 local function is_write_to_self_tab(tab_state)
   return tab_state == ACTIVITY_TAB.TO_SELF_NOT_JOINED or tab_state == ACTIVITY_TAB.TO_SELF_JOINED
+end
+
+local function is_normal_write_tab(tab_state)
+  return tab_state == ACTIVITY_TAB.TO_OTHERS or tab_state == ACTIVITY_TAB.TO_OTHERS_LIMIT_REACHED
 end
 
 local PULL_OTHER_MSG_TIMEOUT = 5
@@ -21,6 +31,8 @@ local SWITCH_OTHER_MSG_ANIM_TIMEOUT = 1
 local ACTIVITY_COUNTDOWN_REFRESH_INTERVAL = 1
 local REPLY_CLOSE_ANIM_TIMEOUT = 2
 local FALLBACK_CHAR_LIMIT = 100
+local TEXT_ID_ACTIVITY_WRITE_TO_SELF_DESC = "NewYear_jiniangui_Tips3"
+local TEXT_ID_ACTIVITY_PUBLISH_TIPS = "NewYear_jiniangui_Tips1"
 
 function M:on_create()
   base.on_create(self)
@@ -35,20 +47,21 @@ function M:on_create()
   self._activity_countdown_timer = 0.0
   self._is_publishing = false
   self._publish_seq = 0
-  self._cur_count = -1
-  self._last_valid_text = ""
-  self._is_checking_input = false
   self._write_draft_to_self = ""
   self._write_draft_normal = ""
-  self._last_valid_text_reply = ""
-  self._is_checking_input_reply = false
-  self._cur_count_reply = -1
   self.show_other_people_star_msg_list = {}
   self._cur_check_other_star_msg_index = 1
   self._is_switching_other_msg = false
   self._switch_other_msg_seq = 0
   self._pending_pull_index = nil
   self._pending_pull_direction = nil
+  self._translations = {}
+  self._translating = {}
+  self._other_msg_text_pending_anim = false
+  self._cur_other_msg_translatable = false
+  self._reply_text_pending_anim = false
+  self._reply_text_anim_seq = 0
+  self._translate_on = nil
   self._cur_check_self_star_msg_reply_index = 1
   self._cur_reply_id = 0
   self._cur_guid = 0
@@ -66,12 +79,12 @@ function M:on_enable()
   self._cur_report_target = ""
   self._msg_limit = self:_get_valid_char_limit(magic_chat_module:get_const_data().MessageCharacterLimit)
   self._msg_limit_reply = self:_get_valid_char_limit(magic_chat_module:get_const_data().ReplyCharacterLimit)
-  self._input_write_star_msg.onValueChanged:AddListener(function(text)
-    self:_on_write_star_msg_value_changed(text)
-  end)
-  self._input_reply_star_msg.onValueChanged:AddListener(function(text)
-    self:_on_reply_star_msg_value_changed(text)
-  end)
+  self._input_write_star_msg.maxCharacters = self._msg_limit
+  self._input_reply_star_msg.maxCharacters = self._msg_limit_reply
+  UIUtil.set_active(self._txt_input_limit, false)
+  UIUtil.set_active(self._txt_reply_input_limit, false)
+  self._translate_on = nil
+  self:_refresh_translate_toggle()
 end
 
 function M:set_reply_self_cur_check_text(text)
@@ -81,7 +94,6 @@ function M:set_reply_self_cur_check_text(text)
   else
     self._second_arrow_state:SetState(ARROW_STATE.HIDDEN)
   end
-  self._cur_report_target = text
 end
 
 function M:set_other_cur_check_text(text)
@@ -91,7 +103,6 @@ function M:set_other_cur_check_text(text)
   else
     self._first_arrow_state:SetState(ARROW_STATE.HIDDEN)
   end
-  self._cur_report_target = text
 end
 
 function M:update(deltaTime)
@@ -107,35 +118,12 @@ function M:_get_valid_char_limit(limit)
   return limit
 end
 
-function M:_on_write_star_msg_value_changed(text)
-  if self._is_checking_input then
-    return
-  end
-  local current_char_count = self:_get_utf8_char_count(text)
-  if current_char_count ~= self._cur_count then
-    if current_char_count > self._msg_limit then
-      self._is_checking_input = true
-      self._input_write_star_msg.text = self._last_valid_text
-      self._is_checking_input = false
-    else
-      self._cur_count = current_char_count
-      UIUtil.set_text(self._txt_input_limit, string.format("%d/%d", self._cur_count, self._msg_limit))
-      self._last_valid_text = text
-    end
-  end
-end
-
 function M:_set_write_input_text(text)
   text = text or ""
   if is_null(self._input_write_star_msg) then
     return
   end
-  self._is_checking_input = true
   self._input_write_star_msg.text = text
-  self._is_checking_input = false
-  self._last_valid_text = text
-  self._cur_count = self:_get_utf8_char_count(text)
-  UIUtil.set_text(self._txt_input_limit, string.format("%d/%d", self._cur_count, self._msg_limit))
 end
 
 function M:_store_write_draft(tab_state)
@@ -160,62 +148,23 @@ function M:_restore_write_draft(tab_state)
   self:_set_write_input_text(text)
 end
 
-function M:_on_reply_star_msg_value_changed(text)
-  if self._is_checking_input_reply then
-    return
-  end
-  local current_char_count = self:_get_utf8_char_count(text)
-  if current_char_count ~= self._cur_count_reply then
-    if current_char_count > self._msg_limit_reply then
-      self._is_checking_input_reply = true
-      self._input_reply_star_msg.text = self._last_valid_text_reply
-      self._is_checking_input_reply = false
-    else
-      self._cur_count_reply = current_char_count
-      UIUtil.set_text(self._txt_reply_input_limit, string.format("%d/%d", self._cur_count_reply, self._msg_limit_reply))
-      self._last_valid_text_reply = text
-    end
-  end
-end
-
-function M:_get_utf8_char_count(str)
-  if not str or str == "" then
-    return 0
-  end
-  local count = 0
-  local i = 1
-  local len = string.len(str)
-  while i <= len do
-    local byte = string.byte(str, i)
-    if byte < 128 then
-      i = i + 1
-    elseif byte < 224 then
-      i = i + 2
-    elseif byte < 240 then
-      i = i + 3
-    else
-      i = i + 4
-    end
-    count = count + 1
-  end
-  return count
-end
-
 function M:on_disable()
   base.on_disable(self)
   self:_end_publish_guard()
-  if self._input_write_star_msg then
-    self._input_write_star_msg.onValueChanged:RemoveAllListeners()
-  end
-  if self._input_reply_star_msg then
-    self._input_reply_star_msg.onValueChanged:RemoveAllListeners()
-  end
+  self._other_msg_text_pending_anim = false
+  self._reply_text_pending_anim = false
 end
 
 function M:register_events()
   base.register_events(self)
-  self:add_evt_listener(EventID.TodayPublishStarMsgLimit, function(limit)
-    self:_refresh_today_write_limit()
+  self:add_evt_listener(EventID.TodayPublishStarMsgLimit, function()
+    if is_normal_write_tab(self._cur_activity_tab_state) then
+      self:_set_activity_tab_state(self:_get_normal_write_tab_state())
+    elseif self._cur_activity_tab_state == ACTIVITY_TAB.NO_ACTIVITY then
+      self:_set_activity_tab_state(ACTIVITY_TAB.NO_ACTIVITY)
+    else
+      self:_refresh_today_write_limit()
+    end
   end)
   self:add_evt_listener(EventID.SelfStarMsgActivityDataChanged, function()
     if self._cur_activity_tab_state == ACTIVITY_TAB.TO_SELF_NOT_JOINED or self._cur_activity_tab_state == ACTIVITY_TAB.TO_SELF_JOINED then
@@ -233,16 +182,13 @@ function M:register_events()
     self._input_reply_star_msg.text = ""
     magic_chat_module:set_next_atl_state(magic_chat_module.ATL_STATE.READ)
     magic_chat_module:switch_atl(magic_chat_module.ATL_STATE.SEND_MESSAGE)
-    CsCoroutineManagerUtil.InvokeNextFrame(function()
-      self:_refresh_other_star_msg_list()
-      self:_set_other_star_msg(1, false)
-    end)
   end)
-  self:add_evt_listener(EventID.StarMessageWriteSuccess, function(eventName)
+  self:add_evt_listener(EventID.StarMessageWriteSuccess, function(is_activity_publish)
     self:_end_publish_guard()
     magic_chat_module:lock_input_for_ui_anim(ANIM_LOCK_TIMEOUT.PUBLISH)
     self:_set_write_input_text("")
     self:_store_write_draft(self._cur_activity_tab_state)
+    self.holder:set_publish_tips_text_id(is_activity_publish == true and TEXT_ID_ACTIVITY_PUBLISH_TIPS or nil)
     self.holder:set_panel_state(MAIN_PAGE_STATE.PUBLISH_CONFIRM)
     self.holder:play_main_page_anim("anim_magicchat_publish_tips_show")
     magic_chat_module:switch_atl(magic_chat_module.ATL_STATE.SEND_MESSAGE)
@@ -290,7 +236,8 @@ function M:register_events()
       self._btn_other_right.interactable = false
       self._btn_other_left.interactable = false
     elseif eventName == "magicchat_other_txt" then
-      self:set_other_cur_check_text(self.cur_check_text)
+      self._other_msg_text_pending_anim = false
+      self:set_other_cur_check_text(self:_get_other_star_msg_display_text())
     elseif eventName == "magicchat_other_end" then
       self:_end_switch_other_star_msg()
     elseif eventName == "magicchat_in_end" then
@@ -298,7 +245,8 @@ function M:register_events()
         self:play_write_check_reply_panel_anim("anui_magicchattablewritecheckreplypanel_togtype_in")
       end
     elseif eventName == "magicchat_reply_txt" then
-      self:set_reply_self_cur_check_text(self.cur_check_text)
+      self._reply_text_pending_anim = false
+      self:set_reply_self_cur_check_text(self:_get_self_reply_display_text())
     end
   end)
 end
@@ -312,6 +260,9 @@ function M:_add_ui_listener()
   self:bind_callback(self._btn_close, pack(self, M._on_btn_close_click))
   self:bind_callback(self._btn_publish, pack(self, M._on_btn_publish_click))
   self:bind_callback(self._btn_change_type, pack(self, M._on_btn_change_type_click))
+  if not_null(self._btn_close_type) then
+    self:bind_callback(self._btn_close_type, pack(self, M._on_btn_close_type_click))
+  end
   self:bind_callback(self._tog_activity_write, pack(self, M._on_tog_activity_write_click))
   self:bind_callback(self._tog_normal_write, pack(self, M._on_tog_normal_write_click))
   self._input_write_star_msg.onSelect:RemoveAllListeners()
@@ -321,6 +272,9 @@ function M:_add_ui_listener()
   self:bind_callback(self._btn_reply_other, pack(self, M._on_btn_reply_other_click))
   self:bind_callback(self._btn_other_more, pack(self, M._on_btn_other_more_click))
   self:bind_callback(self._btn_confirm_reply, pack(self, M._on_btn_confirm_reply_click))
+  if not_null(self._tog_transtion) then
+    self:bind_callback(self._tog_transtion, pack(self, M._on_tog_translate_click))
+  end
   self:bind_callback(self._tog_gift_for_thanks, pack(self, M._on_tog_gift_for_thanks_click))
   self:bind_callback(self._btn_self_more, pack(self, M._on_btn_self_more_click))
   self:bind_callback(self._tog_favour, pack(self, M._on_tog_favour_click))
@@ -360,6 +314,13 @@ function M:_on_tog_favour_click(is_on)
       return
     end
     if self._cur_reply_data.IsInFavorites then
+      return
+    end
+    magic_chat_module:all_self_star_msg_reply_favour_datas()
+    local favour_list = magic_chat_module:get_self_star_msg_reply_favour_data_and_guid_list()
+    if #favour_list >= magic_chat_module:get_const_data().FavoriteReplyLimit then
+      self:_set_favour_toggle_without_notify(false)
+      UIUtil.show_tips_by_text_id("MagicChatTable_Too_Much_Letter")
       return
     end
     CsMagicChatModuleUtil.StarMessageReplyFavoriteOpReq(self._cur_reply_id, self._cur_msg_guid, is_on)
@@ -485,6 +446,12 @@ function M:_end_switch_other_star_msg()
   end
   if not is_null(self._btn_other_left) then
     self._btn_other_left.interactable = true
+  end
+  if self._other_msg_text_pending_anim then
+    self._other_msg_text_pending_anim = false
+    if self._cur_guid ~= nil and not is_null(self._txt_other_star_msg) and self._cur_panel_state == PANEL_STATE.VIEW_OTHER_STAR_MSG then
+      self:set_other_cur_check_text(self:_get_other_star_msg_display_text())
+    end
   end
 end
 
@@ -695,6 +662,10 @@ function M:_on_input_field_select()
   self:set_type_trans_state(false)
 end
 
+function M:_on_btn_close_type_click()
+  self:set_type_trans_state(false)
+end
+
 function M:set_type_trans_state(state)
   if state then
     UIUtil.set_active(self._trans_type, true)
@@ -880,8 +851,7 @@ end
 
 function M:_show_write_self_star_msg()
   self:_refresh_activity_tab_state()
-  if self:_get_cur_publish_limit() < 1 then
-    self:_set_panel_state(PANEL_STATE.SELF_PUBLISH_LIMIT_REACHED)
+  if self:_is_cur_write_tab_limit_reached() then
     self:play_write_check_reply_panel_anim("anui_magicchattablewritecheckreplypanel_in2")
   else
     self:play_write_check_reply_panel_anim("anui_magicchattablewritecheckreplypanel_in1")
@@ -899,7 +869,7 @@ function M:_refresh_activity_tab_state()
     return
   end
   if magic_chat_module:is_activity_joined() then
-    self:_set_activity_tab_state(ACTIVITY_TAB.TO_OTHERS)
+    self:_set_activity_tab_state(self:_get_normal_write_tab_state())
     self:_set_write_tab_toggle(false)
   else
     self:_set_activity_tab_state(ACTIVITY_TAB.TO_SELF_NOT_JOINED)
@@ -919,6 +889,13 @@ function M:_get_write_to_self_tab_state()
   return ACTIVITY_TAB.TO_SELF_NOT_JOINED
 end
 
+function M:_get_normal_write_tab_state()
+  if magic_chat_module:get_self_publish_star_msg_limit() < 1 then
+    return ACTIVITY_TAB.TO_OTHERS_LIMIT_REACHED
+  end
+  return ACTIVITY_TAB.TO_OTHERS
+end
+
 function M:_on_tog_activity_write_click(is_on)
   if not is_on then
     return
@@ -930,7 +907,7 @@ function M:_on_tog_normal_write_click(is_on)
   if not is_on then
     return
   end
-  self:_set_activity_tab_state(ACTIVITY_TAB.TO_OTHERS)
+  self:_set_activity_tab_state(self:_get_normal_write_tab_state())
 end
 
 function M:_set_activity_tab_state(tab_state)
@@ -940,13 +917,25 @@ function M:_set_activity_tab_state(tab_state)
     self:_store_write_draft(prev_tab_state)
     self:_restore_write_draft(tab_state)
   end
+  local is_limit_reached = self:_is_cur_write_tab_limit_reached()
+  if self._cur_panel_state == PANEL_STATE.WRITE_SELF_STAR_MSG or self._cur_panel_state == PANEL_STATE.SELF_PUBLISH_LIMIT_REACHED then
+    self:_set_panel_state(is_limit_reached and PANEL_STATE.SELF_PUBLISH_LIMIT_REACHED or PANEL_STATE.WRITE_SELF_STAR_MSG)
+  end
   if is_null(self._activity_tab_state) then
     Logger.LogError("MagicChatTable 写星念面板未绑定 _activity_tab_state，活动分页表现不生效")
   else
     self._activity_tab_state:SetState(tab_state)
   end
+  if is_limit_reached then
+    UIUtil.set_active(self._btn_publish, false)
+    UIUtil.set_active(self._btn_change_type, false)
+  end
+  if is_limit_reached or is_write_to_self_tab(tab_state) then
+    self:set_type_trans_state(false)
+  end
   self:_refresh_time_state()
   self:_refresh_today_write_limit()
+  self:_refresh_activity_desc(tab_state)
   if tab_state == ACTIVITY_TAB.NO_ACTIVITY then
     return
   end
@@ -958,7 +947,7 @@ end
 
 function M:_refresh_time_state()
   local time_state
-  if not magic_chat_module:is_in_activity() then
+  if not magic_chat_module:is_in_activity() or not is_write_to_self_tab(self._cur_activity_tab_state) then
     time_state = TIME_STATE.NO_TIME
   elseif magic_chat_module:is_activity_joined() then
     time_state = TIME_STATE.PUBLISHED
@@ -972,11 +961,30 @@ function M:_refresh_time_state()
   self._time_state:SetState(time_state)
 end
 
+function M:_refresh_activity_desc(tab_state)
+  if is_null(self._txt_activity_desc) then
+    return
+  end
+  if is_write_to_self_tab(tab_state) then
+    UIUtil.set_text_by_id(self._txt_activity_desc, TEXT_ID_ACTIVITY_WRITE_TO_SELF_DESC)
+    return
+  end
+  UIUtil.set_text_by_id(self._txt_activity_desc, "")
+  UIUtil.set_text(self._txt_activity_desc, "")
+end
+
 function M:_get_cur_publish_limit()
   if self._cur_activity_tab_state == ACTIVITY_TAB.TO_SELF_NOT_JOINED then
     return magic_chat_module:get_activity_publish_limit()
   end
   return magic_chat_module:get_self_publish_star_msg_limit()
+end
+
+function M:_is_cur_write_tab_limit_reached()
+  if self._cur_activity_tab_state == ACTIVITY_TAB.TO_SELF_JOINED then
+    return false
+  end
+  return self:_get_cur_publish_limit() < 1
 end
 
 function M:_refresh_today_write_limit()
@@ -1119,8 +1127,13 @@ function M:_set_other_star_msg(index, is_play_anim, direction)
     end
     self.cur_check_text = content
     self._cur_report_target = content
+    self._other_msg_text_pending_anim = is_play_anim == true
+    self._cur_other_msg_translatable = data.ConfigId == 0
     if not is_play_anim then
-      self:set_other_cur_check_text(self.cur_check_text)
+      self:set_other_cur_check_text(self:_get_other_star_msg_display_text())
+    end
+    if self._cur_other_msg_translatable then
+      self:_translate_other_star_msg(guid, content)
     end
     if not data.IsRead then
       CsMagicChatModuleUtil.MarkOtherPeopleStarMsgRead(guid)
@@ -1139,6 +1152,198 @@ function M:_set_other_star_msg(index, is_play_anim, direction)
       UIUtil.set_text(self._txt_type_desc, type_cfg.typeicon)
     end
   end
+end
+
+local function stable_id_str(v)
+  if type(v) == "number" then
+    local i = math.tointeger(v)
+    if i ~= nil then
+      return tostring(i)
+    end
+  end
+  return tostring(v)
+end
+
+function M:_other_msg_translation_key(guid)
+  return "msg:" .. stable_id_str(guid)
+end
+
+function M:_self_reply_translation_key(msg_guid, reply_id)
+  return "reply:" .. stable_id_str(msg_guid) .. ":" .. stable_id_str(reply_id)
+end
+
+function M:_is_translate_on()
+  if not chat_module:is_translation_available() then
+    return false
+  end
+  if self._translate_on == nil then
+    self._translate_on = CsLocalSaveDataUtil.GetBool(LocalSaveID.StarMessageTranslateSwitch, STAR_MSG_TRANSLATE_DEFAULT_ON)
+  end
+  return self._translate_on == true
+end
+
+function M:_refresh_translate_toggle()
+  if is_null(self._tog_transtion) then
+    return
+  end
+  local available = chat_module:is_translation_available()
+  UIUtil.set_active(self._tog_transtion, available)
+  if available then
+    self._tog_transtion:SetIsOnWithoutNotify(self:_is_translate_on())
+  end
+end
+
+function M:_on_tog_translate_click(is_on)
+  is_on = is_on == true
+  self._translate_on = is_on
+  CsLocalSaveDataUtil.SetBool(LocalSaveID.StarMessageTranslateSwitch, is_on)
+  CsLocalSaveDataUtil.SaveAll()
+  local state = self._cur_panel_state
+  if state == PANEL_STATE.VIEW_OTHER_STAR_MSG or state == PANEL_STATE.REPLY_OTHER_STAR_MSG then
+    if self._cur_guid == nil or is_null(self._txt_other_star_msg) then
+      return
+    end
+    if not self._other_msg_text_pending_anim then
+      self:set_other_cur_check_text(self:_get_other_star_msg_display_text())
+    end
+    if is_on and self._cur_other_msg_translatable then
+      self:_translate_other_star_msg(self._cur_guid, self.cur_check_text)
+    end
+  elseif state == PANEL_STATE.VIEW_SELF_STAR_MSG_REPLIES or state == PANEL_STATE.VIEW_FAVORITE_REPLY then
+    if self._cur_reply_data == nil or is_null(self._txt_self_reply_msg) then
+      return
+    end
+    if not self._reply_text_pending_anim then
+      self:set_reply_self_cur_check_text(self:_get_self_reply_display_text())
+    end
+    if is_on then
+      self:_translate_self_reply(self._cur_msg_guid, self._cur_reply_id, self.cur_check_text)
+    end
+  end
+end
+
+function M:_get_cached_translation(key)
+  local cached = self._translations[key]
+  if cached == nil or cached.lang ~= (CsLocalizationManagerUtil.curLanguageStr or "") then
+    return nil
+  end
+  return cached.text
+end
+
+function M:_request_translation(key, sdk_id, content, on_done)
+  if not string.is_valid(content) or not self:_is_translate_on() then
+    return
+  end
+  local lang = CsLocalizationManagerUtil.curLanguageStr or ""
+  local cached = self._translations[key]
+  if cached ~= nil and cached.lang == lang then
+    return
+  end
+  if self._translating[key] then
+    return
+  end
+  self._translating[key] = true
+  translate_util.lite_translate_once(content, function(success, display_text, shield_type)
+    self._translating[key] = nil
+    if is_null(self.trans) then
+      return
+    end
+    if (CsLocalizationManagerUtil.curLanguageStr or "") ~= lang then
+      return
+    end
+    if table.count(self._translations) >= TRANSLATION_CACHE_LIMIT then
+      self._translations = {}
+    end
+    if not success then
+      if 0 < (shield_type or 0) then
+        self._translations[key] = {lang = lang, text = nil}
+      end
+      return
+    end
+    self._translations[key] = {lang = lang, text = display_text}
+    on_done()
+  end, sdk_id)
+end
+
+function M:_get_other_star_msg_display_text()
+  if not self:_is_translate_on() or self._cur_guid == nil then
+    return self.cur_check_text
+  end
+  local translated = self:_get_cached_translation(self:_other_msg_translation_key(self._cur_guid))
+  return translated or self.cur_check_text
+end
+
+function M:_translate_other_star_msg(guid, content)
+  self:_request_translation(self:_other_msg_translation_key(guid), STAR_MSG_TRANSLATE_ID_PREFIX .. stable_id_str(guid), content, function()
+    self:_apply_other_star_msg_translation(guid)
+  end)
+end
+
+function M:_apply_other_star_msg_translation(guid)
+  if self._cur_guid ~= guid or is_null(self._txt_other_star_msg) then
+    return
+  end
+  if self._cur_panel_state ~= PANEL_STATE.VIEW_OTHER_STAR_MSG and self._cur_panel_state ~= PANEL_STATE.REPLY_OTHER_STAR_MSG then
+    return
+  end
+  if self._other_msg_text_pending_anim then
+    return
+  end
+  self:set_other_cur_check_text(self:_get_other_star_msg_display_text())
+end
+
+function M:_get_self_reply_display_text()
+  if not self:_is_translate_on() or self._cur_msg_guid == nil or self._cur_reply_id == nil then
+    return self.cur_check_text
+  end
+  local translated = self:_get_cached_translation(self:_self_reply_translation_key(self._cur_msg_guid, self._cur_reply_id))
+  return translated or self.cur_check_text
+end
+
+function M:_begin_reply_text_anim(is_play_anim)
+  self._reply_text_pending_anim = is_play_anim
+  self._reply_text_anim_seq = (self._reply_text_anim_seq or 0) + 1
+  if not is_play_anim then
+    return
+  end
+  local seq = self._reply_text_anim_seq
+  CsCoroutineManagerUtil.Invoke(REPLY_TXT_ANIM_TIMEOUT, function()
+    if self._reply_text_anim_seq ~= seq or not self._reply_text_pending_anim then
+      return
+    end
+    self._reply_text_pending_anim = false
+    if is_null(self._txt_self_reply_msg) or self._cur_reply_data == nil then
+      return
+    end
+    if self._cur_panel_state == PANEL_STATE.VIEW_SELF_STAR_MSG_REPLIES or self._cur_panel_state == PANEL_STATE.VIEW_FAVORITE_REPLY then
+      self:set_reply_self_cur_check_text(self:_get_self_reply_display_text())
+    end
+  end)
+end
+
+function M:_translate_self_reply(msg_guid, reply_id, content)
+  if msg_guid == nil or reply_id == nil then
+    return
+  end
+  self:_request_translation(self:_self_reply_translation_key(msg_guid, reply_id), STAR_MSG_REPLY_TRANSLATE_ID_PREFIX .. stable_id_str(msg_guid) .. "_" .. stable_id_str(reply_id), content, function()
+    self:_apply_self_reply_translation(msg_guid, reply_id)
+  end)
+end
+
+function M:_apply_self_reply_translation(msg_guid, reply_id)
+  if self._cur_msg_guid == nil or self._cur_reply_id == nil or is_null(self._txt_self_reply_msg) then
+    return
+  end
+  if stable_id_str(self._cur_msg_guid) ~= stable_id_str(msg_guid) or stable_id_str(self._cur_reply_id) ~= stable_id_str(reply_id) then
+    return
+  end
+  if self._cur_panel_state ~= PANEL_STATE.VIEW_SELF_STAR_MSG_REPLIES and self._cur_panel_state ~= PANEL_STATE.VIEW_FAVORITE_REPLY then
+    return
+  end
+  if self._reply_text_pending_anim then
+    return
+  end
+  self:set_reply_self_cur_check_text(self:_get_self_reply_display_text())
 end
 
 function M:_show_reply_other_star_msg()
@@ -1205,10 +1410,12 @@ function M:_set_self_msg_reply(index, is_play_anim)
     end
     UIUtil.set_text_by_id(self._txt_reply_msg_title, "MagicChatTable_Type1_From", title)
     self.cur_check_text = data.Content
-    if not is_play_anim then
-      self:set_reply_self_cur_check_text(self.cur_check_text)
-    end
     self._cur_report_target = data.Content
+    self:_begin_reply_text_anim(is_play_anim == true)
+    if not is_play_anim then
+      self:set_reply_self_cur_check_text(self:_get_self_reply_display_text())
+    end
+    self:_translate_self_reply(self._cur_msg_guid, data.Id, data.Content)
     local type_cfg = ExcelDataUtil.get_value(typeof(BStarMessageTypeCfg), self._cur_msg_type_id)
     if type_cfg then
       UIUtil.set_image(self._img_type_icon, type_cfg.iconpath, self:get_load_proxy())
@@ -1221,6 +1428,7 @@ end
 function M:_show_check_self_star_msg_favour_replies(guid, reply_id)
   magic_chat_module:switch_atl(magic_chat_module.ATL_STATE.READ)
   self._cur_msg_guid = guid
+  self._cur_reply_id = reply_id
   local msg_data = magic_chat_module:GetSelfStarMsgData(guid)
   self._cur_self_star_msg_expire_time = msg_data and msg_data.ExpireTime or nil
   if msg_data then
@@ -1246,9 +1454,12 @@ function M:_show_check_self_star_msg_favour_replies(guid, reply_id)
     if title == "" then
       title = UIUtil.get_text_by_id("MagicChatTable_NoName")
     end
-    UIUtil.set_text(self._txt_self_reply_msg, reply_data.Content)
+    self.cur_check_text = reply_data.Content
+    self:_begin_reply_text_anim(false)
+    self:set_reply_self_cur_check_text(self:_get_self_reply_display_text())
     UIUtil.set_text_by_id(self._txt_reply_msg_title, "MagicChatTable_Type1_From", title)
     self:_set_favour_toggle_without_notify(reply_data.IsInFavorites)
+    self:_translate_self_reply(guid, reply_id, reply_data.Content)
   end
 end
 

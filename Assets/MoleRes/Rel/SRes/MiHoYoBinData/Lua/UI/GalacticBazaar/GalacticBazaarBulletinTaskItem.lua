@@ -34,10 +34,11 @@ function M:set_data(task_data)
   local tracker_data = CsTrackerModuleUtil.GetTrackerDataByCfgId(tracker_id)
   local num_str = ""
   if tracker_data ~= nil then
+    local goal_str = TextMapFormatUtil.FormatInteger(tracker_data.Condition.GoalCount)
     if task_data.IsCompleted or task_data.TakeRewardTime > 0 then
-      num_str = "(" .. tostring(tracker_data.Condition.GoalCount) .. "/" .. tostring(tracker_data.Condition.GoalCount) .. ")"
+      num_str = "(" .. goal_str .. "/" .. goal_str .. ")"
     else
-      num_str = "(" .. tostring(tracker_data.Condition.TriggerCount) .. "/" .. tostring(tracker_data.Condition.GoalCount) .. ")"
+      num_str = "(" .. TextMapFormatUtil.FormatInteger(tracker_data.Condition.TriggerCount) .. "/" .. goal_str .. ")"
     end
   end
   UIUtil.set_text(self._txt_num, num_str)

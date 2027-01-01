@@ -13,7 +13,6 @@ function M:on_create()
   self._items = {}
   self._item_objs = nil
   base.on_create(self)
-  self:_add_btn_listener()
 end
 
 function M:on_enable()
@@ -31,6 +30,7 @@ end
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.LuaOnStoreGoodsInfoRefreshed, pack(self, M._on_store_goods_info_refreshed))
+  self:add_evt_listener(EventID.OnEmergencySwitchStateChanged, pack(self, M._refresh_customer_entry))
 end
 
 function M:unregister_events()
@@ -73,9 +73,22 @@ function M:bind_input_action()
 end
 
 function M:_add_btn_listener()
+  self:bind_callback(self._btn_customer, pack(self, M._on_customer_btn))
+end
+
+function M:_on_customer_btn()
+  FeedbackUrlUtil.open()
+end
+
+function M:_refresh_customer_entry(_)
+  if is_null(self._btn_customer) then
+    return
+  end
+  UIUtil.set_active(self._btn_customer, not FeedbackUrlUtil.is_hide_mode())
 end
 
 function M:refresh()
+  self:_refresh_customer_entry()
   local cfgs = curio_emporium_module:get_all_top_up_cfg()
   if not cfgs then
     return

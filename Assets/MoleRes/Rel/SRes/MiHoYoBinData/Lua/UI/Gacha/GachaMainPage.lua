@@ -21,7 +21,11 @@ function M:init()
   self._tab_item_cls_map = {}
   self._tab_title_cls_map = {}
   self._is_checking_single_activity_end = false
-  self._is_init_state = false
+  self._pool_effects = {}
+  self._cur_effect = nil
+  self._mall_query_seq = 0
+  self._is_received_mall_data = false
+  gacha_module:preload_draw_cutscenes()
 end
 
 function M:on_prepare()
@@ -31,6 +35,7 @@ end
 function M:on_create()
   base.on_create(self)
   self:bind_close_btn(self._btn_close)
+  self:set_ui_culling(self.rect_trans, 2)
 end
 
 function M:register_events()
@@ -38,18 +43,17 @@ function M:register_events()
   self:add_evt_listener(EventID.GachaDataAllUpdate, pack(self, M._on_data_all_update))
   self:add_evt_listener(EventID.GachaAccumRewardClaimResult, pack(self, M._on_accum_reward_claim_result))
   self:add_lua_listener(lua_event_module.event_type.gacha_single_activity_end, pack(self, self._on_single_activity_end))
+  self:add_evt_listener(EventID.AnimationEventTrigger, pack(self, M._on_animation_event))
 end
 
 function M:on_enable()
   base.on_enable(self)
   self._is_checking_single_activity_end = false
-  if not self._is_init_state then
-    self._state_group:SetState(0)
-    self._is_init_state = true
-  end
+  self._state_group:SetState(2)
   gacha_module:load_skip_anim_data()
   gacha_module:load_video_played_data()
   self:_init_panel_info()
+  self:_request_mall_server_data()
   if self._extra_data and self._extra_data.is_request_all_data then
     self._extra_data.is_request_all_data = false
     gacha_module:request_query()
@@ -67,6 +71,8 @@ function M:on_disable()
   gacha_module:set_detail_data(nil)
   gacha_module:set_history_data(nil)
   gacha_module:set_is_request_draw(false)
+  self:_hide_current_effect()
+  self._mall_query_seq = self._mall_query_seq + 1
 end
 
 function M:on_destroy()
@@ -76,7 +82,7 @@ function M:on_destroy()
   self._tab_item_cls_map = {}
   self._tab_title_cls_map = {}
   self:_close_scroller(self._scroll_card_list)
-  self._is_init_state = false
+  self:destroy_panel_effect()
   base.on_destroy(self)
 end
 
@@ -246,14 +252,18 @@ function M:_refresh_coin(gacha_id)
   end
   local coins = gacha_module:get_pool_show_coins(activity_cfg.pricestrategyid)
   local cur_coin_num = math.max(#self._coin_items, #coins)
+  local is_us_country = UIUtil.is_us_country()
+  local cur_draw_coin_cfg = gacha_module:get_price(activity_cfg.pricestrategyid, 1)
+  local cur_draw_coin_id = cur_draw_coin_cfg and cur_draw_coin_cfg.cointype or 0
   for i = 1, cur_coin_num do
     local coin_cfg = coins[i]
     if coin_cfg then
+      local is_us_coin_add = is_us_country and cur_draw_coin_id == coin_cfg.coinid
       if self._coin_items[i] == nil then
         self._coin_items[i] = self:_create_coin_item(coin_cfg.coinid)
       end
       self._coin_items[i]:set_coin_id(coin_cfg.coinid)
-      self._coin_items[i]:set_show_add((coin_cfg.showadd or 0) == 1)
+      self._coin_items[i]:set_show_add(is_us_coin_add or (coin_cfg.showadd or 0) == 1)
       self._coin_items[i]:set_active(true)
     elseif self._coin_items[i] then
       self._coin_items[i]:set_active(false)
@@ -279,6 +289,18 @@ function M:_on_coin_add_click(coin_id, num)
   if coin_id <= 0 then
     return
   end
+  local gacha_id = gacha_module:get_cur_gacha_id()
+  local activity_cfg = gacha_module:get_activity_cfg(gacha_id)
+  if activity_cfg == nil then
+    return
+  end
+  local cur_draw_coin_cfg = gacha_module:get_price(activity_cfg.pricestrategyid, 1)
+  local cur_draw_coin_id = cur_draw_coin_cfg and cur_draw_coin_cfg.cointype or 0
+  local is_us_coin_add = UIUtil.is_us_country() and cur_draw_coin_id == coin_id
+  if is_us_coin_add then
+    gacha_module:show_us_direct_purchase_popup(activity_cfg.gachaid, coin_id, nil, true)
+    return
+  end
   local const_coin_id = gacha_module:get_exchange_coin_id(coin_id)
   if const_coin_id <= 0 then
     return
@@ -290,6 +312,7 @@ function M:_on_coin_add_click(coin_id, num)
 end
 
 function M:_show_pool_panel(cfg)
+  self:_show_pool_effect(cfg)
   local lua_class = GachaConst.tab_pool_panel_path[cfg.tab]
   if lua_class == nil then
     Logger.LogError("[GachaMainPage] no pool panel for tab: " .. tostring(cfg.tab) .. ", gacha_id: " .. tostring(cfg.gachaid))
@@ -307,6 +330,7 @@ function M:_show_pool_panel(cfg)
     end
     self._cur_pool_panel:refresh()
     self:_refresh_coin(cfg.gachaid)
+    self:refresh_goods_purchase_available()
     return
   end
   self:_load_pool_panel(cfg)
@@ -343,6 +367,7 @@ function M:_on_pool_panel_loaded(loaded_panel)
     loaded_panel:change_state(EUIState.Show)
     loaded_panel:refresh()
     self:_refresh_coin(panel_gacha_id)
+    self:refresh_goods_purchase_available()
   else
     loaded_panel:change_state(EUIState.Hide)
   end
@@ -353,6 +378,7 @@ function M:_refresh_current_pool_panel()
     return
   end
   self._cur_pool_panel:refresh()
+  self:refresh_goods_purchase_available()
 end
 
 function M:_hide_current_pool_panel()
@@ -361,6 +387,141 @@ function M:_hide_current_pool_panel()
   end
   self._cur_pool_panel:change_state(EUIState.Hide)
   self._cur_pool_panel = nil
+end
+
+function M:refresh_goods_purchase_available()
+  if self._cur_pool_panel == nil or not self._is_received_mall_data then
+    return
+  end
+  self._cur_pool_panel:refresh_goods_purchase_available()
+end
+
+function M:_show_pool_effect(cfg)
+  if cfg == nil then
+    return
+  end
+  local gacha_id = cfg.gachaid
+  if not string.is_valid(cfg.vxprefeb) then
+    self:_hide_current_effect()
+    return
+  end
+  local cached = self._pool_effects[gacha_id]
+  if cached ~= nil then
+    if not cached.is_loaded then
+      return
+    end
+    if self._cur_effect ~= cached then
+      self:_hide_current_effect()
+      self._cur_effect = cached
+      self:_set_effect_active(cached, true)
+    end
+    return
+  end
+  self:_load_pool_effect(cfg)
+end
+
+function M:_load_pool_effect(cfg)
+  local gacha_id = cfg.gachaid
+  local effect_info = {
+    go = nil,
+    is_loaded = false,
+    spine_in_comp = nil,
+    gacha_id = gacha_id
+  }
+  self._pool_effects[gacha_id] = effect_info
+  self:_hide_current_effect()
+  self:load_prefab_async(cfg.vxprefeb, function(obj)
+    self:_on_pool_effect_loaded(gacha_id, obj)
+  end, self._anim_canvas.transform, true)
+end
+
+function M:_on_pool_effect_loaded(gacha_id, obj)
+  local effect_info = self._pool_effects[gacha_id]
+  if effect_info == nil then
+    if not_null(obj) then
+      UIUtil.destroy_go(obj)
+    end
+    return
+  end
+  if is_null(obj) then
+    Logger.LogError("[GachaMainPage] load pool effect failed, gacha_id: " .. tostring(gacha_id))
+    self._pool_effects[gacha_id] = nil
+    return
+  end
+  effect_info.go = obj
+  effect_info.is_loaded = true
+  local spine_in_trans = UIUtil.find_trans(obj.transform, "anim/spine/spine_in")
+  if not_null(spine_in_trans) then
+    effect_info.spine_in_comp = spine_in_trans:GetComponent(typeof(CS.Spine.Unity.SkeletonGraphic))
+  end
+  if gacha_module:get_cur_gacha_id() == gacha_id then
+    self:_hide_current_effect()
+    self._cur_effect = effect_info
+    self:_set_effect_active(effect_info, true)
+  else
+    self:_set_effect_active(effect_info, false)
+  end
+end
+
+function M:_set_effect_active(effect_info, active)
+  if effect_info == nil or is_null(effect_info.go) then
+    return
+  end
+  UIUtil.set_active(effect_info.go, active)
+end
+
+function M:_hide_current_effect()
+  if self._cur_effect == nil then
+    return
+  end
+  self:_set_effect_active(self._cur_effect, false)
+  self._cur_effect = nil
+end
+
+function M:_on_animation_event(event_name)
+  local cur_effect = self._cur_effect
+  if cur_effect == nil or cur_effect.gacha_id ~= gacha_module:get_cur_gacha_id() then
+    return
+  end
+  local spine_comp = cur_effect.spine_in_comp
+  if is_null(spine_comp) then
+    return
+  end
+  if event_name == "gacha_spine_in" then
+    CsUIUtil.PlaySkeletonGraphicAnimation(spine_comp, "in", false)
+  elseif event_name == "gacha_spine_loop" then
+    CsUIUtil.PlaySkeletonGraphicAnimation(spine_comp, "loop", true)
+  end
+end
+
+function M:destroy_panel_effect()
+  for _, info in pairs(self._pool_effects) do
+    if not_null(info.go) then
+      UIUtil.destroy_go(info.go)
+    end
+  end
+  self._pool_effects = {}
+  self._cur_effect = nil
+end
+
+function M:_request_mall_server_data()
+  self._mall_query_seq = self._mall_query_seq + 1
+  local query_seq = self._mall_query_seq
+  self._is_received_mall_data = false
+  CsGameStoreModuleUtil.CurioShopGetDataSimple(function(success)
+    self:_on_server_mall_data_result(query_seq, success)
+  end)
+end
+
+function M:_on_server_mall_data_result(query_seq, success)
+  if query_seq ~= self._mall_query_seq then
+    return
+  end
+  if not success or not self.is_active then
+    return
+  end
+  self._is_received_mall_data = true
+  self:refresh_goods_purchase_available()
 end
 
 function M:_check_single_activity_end()

@@ -109,22 +109,11 @@ function M:_refresh_lock_item(cls, info, index)
   if self._recipe_data:IngredientCellIsUnlockByIndex(index - 1) then
     state = ingredient_state.unlock
   end
-  if not is_null(self._change_info) then
-    is_play_anim = self._change_info:HasIndex(index - 1)
-    if is_play_anim then
-      state = ingredient_state.lock
-    elseif state ~= ingredient_state.unlock then
-      state = ingredient_state.error
-    end
+  if not is_null(self._change_info) and state ~= ingredient_state.unlock then
+    state = ingredient_state.error
   end
   self:set_tag_ui(cls, info, state)
   LayoutRebuilder.ForceRebuildLayoutImmediate(cls.trans)
-  if is_play_anim then
-    CsCoroutineManagerUtil.Invoke(0.5, function()
-      self:set_tag_ui(cls, info, ingredient_state.unlock)
-      LayoutRebuilder.ForceRebuildLayoutImmediate(cls.trans)
-    end)
-  end
 end
 
 function M:set_tag_ui(cls, info, state)

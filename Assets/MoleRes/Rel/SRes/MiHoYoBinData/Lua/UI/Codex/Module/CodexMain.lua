@@ -2,23 +2,6 @@ codex_module = codex_module or {}
 local CodexConst = require("UI/Codex/Module/CodexConstants")
 local model_scale_cfg_id = CodexConst.MODEL_SCALE_CFG_ID
 
-function codex_module:pack_with_params(func, ...)
-  assert(self == nil or type(self) == "table")
-  assert(func ~= nil and type(func) == "function")
-  local outer_args = {
-    ...
-  }
-  return function(...)
-    local inner_args = {
-      ...
-    }
-    for _, value in ipairs(inner_args) do
-      table.insert(outer_args, value)
-    end
-    func(self, table.unpack(outer_args))
-  end
-end
-
 function codex_module:is_codex_unlocked()
   return CsOpenStateModuleUtil.GetStateIsUnlockByInt(OpenStateType.OpenStateBiologyHandbook)
 end
@@ -215,6 +198,19 @@ function codex_module:sort_data_by_sub_type_sequence(data_list)
 end
 
 function codex_module:has_reward_items()
+  if self._has_reward_items_cache ~= nil then
+    return self._has_reward_items_cache
+  end
+  local result = self:_calc_has_reward_items()
+  self._has_reward_items_cache = result
+  return result
+end
+
+function codex_module:invalidate_reward_items_cache()
+  self._has_reward_items_cache = nil
+end
+
+function codex_module:_calc_has_reward_items()
   if self:has_total_score_rewards() then
     return true
   end

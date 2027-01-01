@@ -4,11 +4,45 @@ local base = G.UIPanel
 function M:init()
   base.init(self)
   self._ui_queue = {}
+  self._main_page_gate = false
+end
+
+function M:register_events()
+  base.register_events(self)
+  if self._main_page_gate then
+    self:add_lua_listener(lua_event_module.event_type.main_page_stable_open_change, pack(self, M._on_main_page_stable_open_change))
+  end
 end
 
 function M:update(deltaTime)
   base.update(self, deltaTime)
+  if hud_info_module:is_area_paused(self._area_type) then
+    return
+  end
   self:_update_ui_queue()
+end
+
+function M:_is_main_page_gate_open()
+  return UIIdleDetectManagerIns.main_stable_open
+end
+
+function M:_on_main_page_stable_open_change(is_stable_open)
+  if is_stable_open then
+    return
+  end
+  self:_abort_pending_ui()
+end
+
+function M:_abort_pending_ui()
+  for i = #self._ui_queue, 1, -1 do
+    local ui_data = self._ui_queue[i]
+    local state = ui_data:get_state()
+    if state == hud_info_module.hud_ui_state.pending or state == hud_info_module.hud_ui_state.preparing then
+      ui_data:change_state(hud_info_module.hud_ui_state.closed)
+      ui_data:set_panel(nil)
+      table.remove(self._ui_queue, i)
+    end
+  end
 end
 
 function M:_update_ui_queue()

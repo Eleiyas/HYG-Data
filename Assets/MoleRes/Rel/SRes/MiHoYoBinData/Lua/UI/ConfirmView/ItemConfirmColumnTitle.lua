@@ -22,4 +22,14 @@ function M:set_title(title)
   UIUtil.set_text(self._txt_title, title or "")
 end
 
+function M:render_desc(group)
+  local desc = group and group.desc
+  if is_null(self._txt_desc) then
+    return
+  end
+  local has_desc = string.is_valid(desc)
+  UIUtil.set_active(self._txt_desc, has_desc)
+  UIUtil.set_text(self._txt_desc, desc or "")
+end
+
 return M

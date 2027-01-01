@@ -123,8 +123,8 @@ end
 function M:refresh_view()
   local blueprint_guid = self._extra_data and self._extra_data.blueprint_guid
   if not blueprint_guid or blueprint_guid <= 0 then
-    if self.holder.hide_panel then
-      self.holder:hide_panel(MainPanelType.Blueprint)
+    if self.holder.set_tracking_area_panel_active then
+      self.holder:set_tracking_area_panel_active(MainPanelType.Blueprint, false)
     else
       self:change_state(EUIState.Hide)
     end
@@ -154,8 +154,12 @@ function M:refresh_view()
     self._detail_placement_panel:refresh_view(blueprint_data, blueprint_cfg, blueprint_level_cfg, item_cfg)
     self:_refresh_detail_tag_panel(blueprint_data, blueprint_cfg, blueprint_level_cfg, item_cfg)
   end
-  UIUtil.set_active(self._trans_btn_group, self.holder.__cname == "MainPage")
+  UIUtil.set_active(self._trans_btn_group, self:is_main_page_host())
   self:_reset_detail_show_status()
+end
+
+function M:is_main_page_host()
+  return self.holder ~= nil and self.holder.__cname == "MainPage"
 end
 
 function M:_reset_detail_show_status()

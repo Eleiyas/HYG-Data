@@ -44,7 +44,7 @@ function M:try_set_photo()
   end
   if self._data.info.photoId then
     local timestamp = math.floor(self._data.info.photoId / 1000)
-    local date = os.date("%Y-%m-%d", timestamp)
+    local date = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime())
     UIUtil.set_text(self._txt_date, date)
   end
   if not_null(self._data.info) then
@@ -89,10 +89,16 @@ function M:_bind_ui_listener()
 end
 
 function M:_on_tog_like(is_on)
+  if photo_module:try_block_album_with_tip() then
+    self:_revert_like_tog(is_on)
+    return
+  end
   if is_on then
     if self._data ~= nil and is_null(self._data.info) == false then
       CsAlbumManagerUtil.FavoritePhoto(self._data.info, function(error_code, is_succeed)
         if not is_succeed then
+          photo_module:on_favorite_failed(error_code)
+          self:_revert_like_tog(is_on)
         end
       end)
     end
@@ -101,6 +107,7 @@ function M:_on_tog_like(is_on)
     if photo.ShouldKeepAfterUnfavorite then
       CsAlbumManagerUtil.UnfavoritePhoto(photo, function(error_code, is_succeed)
         if not is_succeed then
+          self:_revert_like_tog(is_on)
         end
       end)
     else
@@ -112,8 +119,13 @@ function M:_on_tog_like(is_on)
         local popup_cancel = UIUtil.get_text_by_id("UI_PhotoAlbum_Multiple_Select_Confirm_No")
         popup:set_texts(popup_content, popup_confirm, popup_cancel, popup_title)
         popup:set_callbacks(function()
+          if photo_module:try_block_album_with_tip() then
+            self:_revert_like_tog(is_on)
+            return
+          end
           CsAlbumManagerUtil.UnfavoritePhoto(photo, function(error_code, is_succeed)
             if not is_succeed then
+              self:_revert_like_tog(is_on)
             end
           end)
         end)
@@ -123,7 +135,17 @@ function M:_on_tog_like(is_on)
   end
 end
 
+function M:_revert_like_tog(is_on)
+  if is_null(self._tog_like) then
+    return
+  end
+  self._tog_like:SetIsOnWithoutNotify(not is_on)
+end
+
 function M:_on_btn()
+  if photo_module:try_block_album_with_tip() then
+    return
+  end
   if self._is_multiple_state then
     self._is_selected = not self._is_selected
     UIUtil.set_active(self._img_select_icon, self._is_selected)
@@ -134,10 +156,29 @@ function M:_on_btn()
 end
 
 function M:_refresh_like_tog()
-  UIUtil.set_active(self._obj_tog_like, self.is_liked or false)
-  if self.is_liked then
-    self._tog_like.isOn = true
+  local is_liked = self.is_liked or false
+  UIUtil.set_active(self._obj_tog_like, is_liked)
+  if is_null(self._tog_like) then
+    return
   end
+  self._tog_like:SetIsOnWithoutNotify(false)
+  if is_liked then
+    self._tog_like:SetIsOnWithoutNotify(true)
+  end
+end
+
+function M:refresh_like_state(is_liked)
+  if is_liked == nil then
+    if self._data == nil or is_null(self._data.info) then
+      return
+    end
+    is_liked = self._data.info.isFavorite or false
+  end
+  self.is_liked = is_liked
+  if self._data ~= nil then
+    self._data.is_liked = is_liked
+  end
+  self:_refresh_like_tog()
 end
 
 function M:check_photo_data(data)

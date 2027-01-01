@@ -147,6 +147,9 @@ function M:_on_plus_click()
 end
 
 function M:_on_yes_button_click()
+  if tvshop_module:try_block_tv_shop_with_tip() then
+    return
+  end
   local content = self:get_extra_data()
   local page_id = content.page_id
   if page_id and tvshop_module:is_purchase_blocked_by_time(page_id) then

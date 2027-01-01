@@ -68,6 +68,9 @@ function M:on_enable()
 end
 
 function M:on_disable()
+  if self._player_visit_info_panel then
+    self._player_visit_info_panel:set_active(false)
+  end
   base.on_disable(self)
   self:_cancel_place_btn_timer()
   if self._has_board_guid then
@@ -85,7 +88,7 @@ end
 
 function M:bind_input_action()
   base.bind_input_action(self)
-  self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
+  self:bind_input_and_fun(ActionType.Act.Back, pack(self, M._on_back_action))
   if self._btn_close then
     self:bind_callback(self._btn_close, function()
       self:close_self()
@@ -100,6 +103,16 @@ function M:bind_input_action()
   end
   self:bind_callback(self._btn_edit_note, pack(self, M._on_btn_edit_note))
   self:bind_callback(self._btn_switch_photo, pack(self, M._on_btn_switch_photo))
+end
+
+function M:_on_back_action()
+  if self._player_visit_info_panel and self._player_visit_info_panel.is_active then
+    self._player_visit_info_panel:set_active(false)
+    return
+  end
+  if self._btn_close and self._btn_close.gameObject.activeInHierarchy then
+    self:close_self()
+  end
 end
 
 function M:_see_player_visit_detail(data)
@@ -125,19 +138,7 @@ function M:_cancel_place_btn_timer()
 end
 
 function M:_on_btn_edit_note()
-  local msg_limit = ExcelDataUtil.get_value(typeof(BMessageBoardCfg), 4).value
-  local edit_data = {
-    title = UIUtil.get_text_by_id("Liuyanban_Edit_Host_Message"),
-    init_input_txt = CsPlayerVisitModuleUtil.DisplayHostNote or "",
-    confirm_callback = pack(self, M._on_confirm_edit_note),
-    confirm_btn_text = UIUtil.get_text_by_id("Common_Btn_Confirm"),
-    max_char_limit = msg_limit
-  }
-  UIManagerInstance:open("UI/CommonUI/CommonInfoEditDialog", edit_data)
-end
-
-function M:_on_confirm_edit_note(input_txt)
-  CsPlayerVisitModuleUtil.MessageBoardNoteReq(input_txt or "")
+  player_visit_module:open_edit_host_note_dialog()
 end
 
 function M:_on_btn_switch_photo()
@@ -157,6 +158,9 @@ function M:close_select_photo()
 end
 
 function M:_reset_panel_state()
+  if self._player_visit_info_panel then
+    self._player_visit_info_panel:set_active(false)
+  end
   self._player_visit_select_photo_panel:change_state(EUIState.Hide)
   self._state_panel:SetState(PANEL_STATE_MANAGE)
 end

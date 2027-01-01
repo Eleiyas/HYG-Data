@@ -36,6 +36,7 @@ function M:init()
   self._pattern_type_inited = false
   self._pattern_single_inited = false
   self._pattern_multi_inited = false
+  self._bulk_refreshing = false
   self._is_item_dragging = false
   self._drag_cfg_id = 0
   self._drag_enabled = false
@@ -338,12 +339,15 @@ function M:_refresh_road_list_single()
     return
   end
   local count = #self._road_cfg_list + 1
+  self._bulk_refreshing = true
   if not self._single_list_inited then
     self._single_list_inited = true
     self._scroll_load_list:Init(pack(self, M._on_refresh_single_item), count)
   else
     self._scroll_load_list:ReLoad(pack(self, M._on_refresh_single_item), count)
   end
+  self._bulk_refreshing = false
+  self:_apply_current_single_toggle()
 end
 
 function M:_on_refresh_single_item(trans, index)
@@ -358,6 +362,9 @@ function M:_on_refresh_single_item(trans, index)
   end
   local cfg = self._road_cfg_list[index - 1]
   item:refresh(index, cfg)
+  if not self._bulk_refreshing then
+    self:_apply_current_single_toggle()
+  end
 end
 
 function M:_refresh_road_list_multi()
@@ -471,12 +478,15 @@ function M:_refresh_pattern_type_list()
   if is_null(self._scroll_pattern_type_list) then
     return
   end
+  self._bulk_refreshing = true
   if not self._pattern_type_inited then
     self._pattern_type_inited = true
     self._scroll_pattern_type_list:Init(pack(self, M._on_refresh_pattern_type_item), #self._pattern_set_list)
   else
     self._scroll_pattern_type_list:ReLoad(pack(self, M._on_refresh_pattern_type_item), #self._pattern_set_list)
   end
+  self._bulk_refreshing = false
+  self:_apply_pattern_type_toggle()
 end
 
 function M:_on_refresh_pattern_type_item(trans, index)
@@ -488,6 +498,9 @@ function M:_on_refresh_pattern_type_item(trans, index)
     self._pattern_type_item_map[instance_id] = item
   end
   item:refresh(index, self._pattern_set_list[index])
+  if not self._bulk_refreshing then
+    self:_apply_pattern_type_toggle()
+  end
 end
 
 function M:_refresh_pattern_list()
@@ -503,12 +516,15 @@ function M:_refresh_pattern_list_single()
     return
   end
   local count = #self._pattern_cfg_list + 1
+  self._bulk_refreshing = true
   if not self._pattern_single_inited then
     self._pattern_single_inited = true
     self._scroll_pattern_list:Init(pack(self, M._on_refresh_pattern_single_item), count)
   else
     self._scroll_pattern_list:ReLoad(pack(self, M._on_refresh_pattern_single_item), count)
   end
+  self._bulk_refreshing = false
+  self:_apply_current_single_toggle()
 end
 
 function M:_on_refresh_pattern_single_item(trans, index)
@@ -523,6 +539,9 @@ function M:_on_refresh_pattern_single_item(trans, index)
   end
   local cfg = self._pattern_cfg_list[index - 1]
   item:refresh(index, cfg)
+  if not self._bulk_refreshing then
+    self:_apply_current_single_toggle()
+  end
 end
 
 function M:_refresh_pattern_list_multi()
@@ -551,6 +570,7 @@ end
 function M:refresh_select_slot(index, cfg_id)
   self.select_cfg_id = cfg_id
   self.select_index = index
+  self._bulk_refreshing = true
   if self._cur_ground_state == STATE_GROUND_ROAD then
     if not is_null(self._scroll_load_list) then
       self._scroll_load_list:RefreshCurrent()
@@ -558,7 +578,56 @@ function M:refresh_select_slot(index, cfg_id)
   elseif not is_null(self._scroll_pattern_list) then
     self._scroll_pattern_list:RefreshCurrent()
   end
+  self._bulk_refreshing = false
+  self:_apply_current_single_toggle()
   self:_refresh_info()
+end
+
+function M:_apply_list_toggle(item_map, selected_id, id_key)
+  if not item_map then
+    return
+  end
+  selected_id = selected_id or 0
+  local target
+  for _, item in pairs(item_map) do
+    if item and not is_null(item._tog_click) and item._tog_click.gameObject.activeSelf and (item[id_key] or 0) == selected_id then
+      target = item
+      break
+    end
+  end
+  if target and not is_null(target._tog_click) then
+    target._tog_click:SetIsOnWithoutNotify(true)
+  end
+  for _, item in pairs(item_map) do
+    if item and item ~= target and not is_null(item._tog_click) and item._tog_click.isOn then
+      local tog = item._tog_click
+      local group = tog.group
+      local locked = group and not group.allowSwitchOff and tog.gameObject.activeInHierarchy
+      if locked then
+        group.allowSwitchOff = true
+      end
+      tog:SetIsOnWithoutNotify(false)
+      if locked then
+        group.allowSwitchOff = false
+      end
+    end
+  end
+end
+
+function M:_apply_current_single_toggle()
+  if self._cur_ground_state == STATE_GROUND_ROAD then
+    self:_apply_list_toggle(self._single_item_map, self.select_cfg_id, "_cfg_id")
+  else
+    self:_apply_list_toggle(self._pattern_single_item_map, self.select_cfg_id, "_cfg_id")
+  end
+end
+
+function M:_apply_pattern_type_toggle()
+  local set_id = self._cur_pattern_set_id or 0
+  if set_id <= 0 then
+    return
+  end
+  self:_apply_list_toggle(self._pattern_type_item_map, set_id, "_set_id")
 end
 
 function M:toggle_multi_select(cfg_id)

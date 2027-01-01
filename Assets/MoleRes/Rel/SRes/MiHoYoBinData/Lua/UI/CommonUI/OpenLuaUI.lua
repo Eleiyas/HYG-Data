@@ -46,7 +46,7 @@ local function _tool_table(parameters)
     return
   end
   recipe_module:set_is_tool_table_state(true)
-  UIManagerInstance:open("UI/Recipe/DIYHandbookPage")
+  recipe_module:open_diy_handbook_new_page()
 end
 
 local function _homeward(parameters)
@@ -66,7 +66,9 @@ local function _house_upgrade(parameters)
 end
 
 local function _in_game_letter(parameters)
-  UIManagerInstance:open("UI/InGameLetter/InGameLetterDialog")
+  UIManagerInstance:open("UI/MailFull/MailFullPage", {
+    entry_source = mail_full_module.Source.Letter
+  })
 end
 
 local function _le_mi_achieve(parameters)
@@ -76,7 +78,7 @@ end
 local function _diy_handbook(parameters)
   local temp_tracking_index = tracking_module:get_temp_tracking_node_index()
   recipe_module:set_is_tool_table_state(false)
-  recipe_module:open_diy_handbook_page({temp_tracking_index = temp_tracking_index})
+  recipe_module:open_diy_handbook_new_page({temp_tracking_index = temp_tracking_index})
 end
 
 local function _register(parameters)
@@ -107,9 +109,7 @@ local function _tv_shopping(parameters)
   local extra_data = {}
   extra_data.tab_type = tvshop_module.TabsType.TvShopTabsLuomi
   extra_data.enter_by_ad = false
-  BGSceneManagerIns:show(function()
-    UIManagerInstance:open("UI/TVShopping/TVShoppingNewPage", extra_data)
-  end)
+  tvshop_module:open_main_page(extra_data, true)
 end
 
 local function _task_award_tips(parameters)
@@ -123,10 +123,15 @@ end
 local function _simple_camera(parameters)
   local task_id = parameters and parameters[1] or 0
   local task_photo_index = parameters and parameters[2] or 0
+  local can_retake = parameters and parameters[3] or 0
   if task_id and task_id ~= 0 then
-    UIManagerInstance:open("UI/Photography/SimplePhotographyPage", {task_id = task_id, task_photo_index = task_photo_index})
+    UIManagerInstance:open("UI/Photography/SimplePhotographyPage", {
+      task_id = task_id,
+      task_photo_index = task_photo_index,
+      can_retake = can_retake
+    })
   else
-    UIManagerInstance:open("UI/Photography/SimplePhotographyPage")
+    UIManagerInstance:open("UI/Photography/SimplePhotographyPage", can_retake ~= 0 and {can_retake = can_retake} or nil)
   end
 end
 
@@ -134,6 +139,24 @@ local function _npc_take_photo_shoot(parameters)
   UIManagerInstance:open("UI/Photography/NpcTakePhotoShootPage", {
     countdown_total = parameters and parameters[1] or 0,
     countdown_remain = parameters and parameters[2] or 0
+  })
+end
+
+local function _countdown_photo_shoot(parameters)
+  local extra_data = {
+    countdown_total = parameters and parameters[1] or 0,
+    on_shoot_end = parameters and parameters[2] or nil
+  }
+  if extra_data.countdown_total == 0 then
+    extra_data.countdown_total = nil
+  end
+  UIManagerInstance:open("UI/Photography/CountdownPhotoShootPage", extra_data)
+end
+
+local function _npc_hangout_photo_view(parameters)
+  UIManagerInstance:open("UI/CommonUI/CommonPhotoViewDialog", {
+    sprite = parameters and parameters[1] or nil,
+    close_cb = parameters and parameters[2] or nil
   })
 end
 
@@ -218,8 +241,10 @@ end
 local function _host_message(parameters)
   if string.is_valid(CsPlayerVisitModuleUtil.DisplayPromoImageFileKey) and not player_module:is_local_player_scene_owner() then
     UIManagerInstance:open("UI/MessageBoard/MessageBoardPicPage")
-  else
+  elseif not player_module:is_local_player_scene_owner() then
     UIManagerInstance:open("UI/MessageBoard/MessageBoardHostContentPage")
+  else
+    player_visit_module:open_edit_host_note_dialog(parameters and parameters[1])
   end
 end
 
@@ -229,17 +254,6 @@ end
 
 local function _magic_chat_table(parameters)
   UIManagerInstance:open("UI/MagicChatTable/MagicChatTableMainPage")
-end
-
-local function _open_battle_pass_pay_page(parameters)
-  if parameters then
-    local bp_cfg = battle_pass_module:get_bp_cash_shop_cfg()
-    local data = {
-      cfg = bp_cfg,
-      callback = parameters[1].callback
-    }
-    UIManagerInstance:open("UI/BattlePass/BattlePassPayPage", data)
-  end
 end
 
 local function _open_stall_master_page(parameters)
@@ -254,6 +268,12 @@ end
 
 local function _open_appearance_cloth_page(parameters)
   local on_open_failed_callback = parameters[1]
+  if appearance_module:try_block_dress_up_with_tip() then
+    if on_open_failed_callback ~= nil then
+      on_open_failed_callback()
+    end
+    return
+  end
   local exteral_data = {
     type = appearance_module.tab_type.cloth
   }
@@ -282,6 +302,12 @@ end
 
 local function _open_appearance_dress_page(parameters)
   local on_open_failed_callback = parameters[1]
+  if appearance_module:try_block_dress_up_with_tip() then
+    if on_open_failed_callback ~= nil then
+      on_open_failed_callback()
+    end
+    return
+  end
   local exteral_data = {
     type = appearance_module.tab_type.dress
   }
@@ -374,7 +400,22 @@ local function _open_holding_signboard_page(parameters)
   end
   local uid = EntityUtil.get_player_uid_by_entity_guid(guid)
   local is_edit = uid == player_module:get_player_uid()
-  local sign_data = is_edit and CsHoldingSignModuleUtil.GetEditSignData(true) or CsHoldingSignModuleUtil.GetHoldingSignDataByGuid(guid)
+  local sign_data
+  if is_edit then
+    local config_id = EntityUtil.get_avatar_hand_tool_id(guid)
+    local make_guid = EntityUtil.get_avatar_hand_tool_make_guid(guid)
+    if config_id == 0 or make_guid == 0 then
+      return
+    end
+    sign_data = CsHoldingSignModuleUtil.GetEditSignData(true)
+    if is_null(sign_data) then
+      return
+    end
+    sign_data.ConfigId = config_id
+    sign_data.ConfigGuid = make_guid
+  else
+    sign_data = CsHoldingSignModuleUtil.GetHoldingSignDataByGuid(guid)
+  end
   UIManagerInstance:open("UI/SellSignboard/SellSignboardPage", {
     uid = uid,
     sign_data = sign_data,
@@ -566,7 +607,10 @@ local function _mobile_hud_custom(parameters)
 end
 
 local function _open_gelian_market_social_page()
-  if not CsGeLianMarketModuleUtil.IsSelfUnlock() then
+  if gelian_market_module:try_block_crop_market_with_tip() then
+    return
+  end
+  if CsGeLianMarketModuleUtil.QueryPlayerData(CS.miHoYo.HYG.GeLianMarketScope.Self).State.IsUnlock ~= true then
     UIUtil.show_tips_by_text_id("Market_InfoBoard_Unlock_Tip")
     return
   end
@@ -586,6 +630,34 @@ end
 
 local function _cook_start(parameters)
   UIManagerInstance:open("UI/Cooking/CookStartPage")
+end
+
+local function _museum_answer(parameters)
+  UIManagerInstance:open("UI/Museum/MuseumAnswerPage", {
+    close_cb = parameters and parameters[1] or nil
+  })
+end
+
+local function _museum_choose_livingthing(parameters)
+  UIManagerInstance:open("UI/Museum/MuseumChooseLivingthingDialog", {
+    close_cb = parameters and parameters[1] or nil
+  })
+end
+
+local function _museum_today_unlocked_codex_info(parameters)
+  local creature_id = parameters and parameters[1] or nil
+  if creature_id == nil or creature_id == 0 then
+    return
+  end
+  UIManagerInstance:open("UI/Codex/ComplexDetailPage/ComplexCodexInfoPage", {
+    item_id = creature_id,
+    enter_type = codex_module.codex_page_enter_type.codex_hud_tip,
+    navigation_item_ids = {creature_id}
+  })
+end
+
+local function _gem_stone_reward_tip()
+  UIManagerInstance:open("UI/Gemstone/GemstoneResultShowInfo")
 end
 
 open_lua_ui_module.lua_ui_type = {
@@ -622,7 +694,6 @@ open_lua_ui_module.lua_ui_type = {
   host_message = 33,
   diy_recipe_info = 34,
   magic_chat_table = 35,
-  battle_pass_pay_page = 36,
   stall_seller = 37,
   stall_buyer = 38,
   appearance_cloth = 39,
@@ -665,7 +736,13 @@ open_lua_ui_module.lua_ui_type = {
   common_info_tip = 76,
   curio_emporium = 77,
   station_promo_pic = 78,
-  cook_start = 79
+  cook_start = 79,
+  countdown_photo_shoot = 80,
+  npc_hangout_photo_view = 81,
+  museum_answer = 82,
+  museum_choose_livingthing = 83,
+  museum_today_unlocked_codex_info = 84,
+  gem_stone_reward_tip = 85
 }
 local ui_type_functions = {
   [open_lua_ui_module.lua_ui_type.packet] = _packet,
@@ -700,7 +777,6 @@ local ui_type_functions = {
   [open_lua_ui_module.lua_ui_type.host_message] = _host_message,
   [open_lua_ui_module.lua_ui_type.diy_recipe_info] = _diy_recipe_info,
   [open_lua_ui_module.lua_ui_type.magic_chat_table] = _magic_chat_table,
-  [open_lua_ui_module.lua_ui_type.battle_pass_pay_page] = _open_battle_pass_pay_page,
   [open_lua_ui_module.lua_ui_type.stall_seller] = _open_stall_master_page,
   [open_lua_ui_module.lua_ui_type.stall_buyer] = _open_stall_buyer_page,
   [open_lua_ui_module.lua_ui_type.appearance_cloth] = _open_appearance_cloth_page,
@@ -743,7 +819,13 @@ local ui_type_functions = {
   [open_lua_ui_module.lua_ui_type.common_info_tip] = _common_info_tip,
   [open_lua_ui_module.lua_ui_type.curio_emporium] = _open_curio_emporium,
   [open_lua_ui_module.lua_ui_type.station_promo_pic] = _host_message,
-  [open_lua_ui_module.lua_ui_type.cook_start] = _cook_start
+  [open_lua_ui_module.lua_ui_type.cook_start] = _cook_start,
+  [open_lua_ui_module.lua_ui_type.countdown_photo_shoot] = _countdown_photo_shoot,
+  [open_lua_ui_module.lua_ui_type.npc_hangout_photo_view] = _npc_hangout_photo_view,
+  [open_lua_ui_module.lua_ui_type.museum_answer] = _museum_answer,
+  [open_lua_ui_module.lua_ui_type.museum_choose_livingthing] = _museum_choose_livingthing,
+  [open_lua_ui_module.lua_ui_type.museum_today_unlocked_codex_info] = _museum_today_unlocked_codex_info,
+  [open_lua_ui_module.lua_ui_type.gem_stone_reward_tip] = _gem_stone_reward_tip
 }
 
 function open_lua_ui_module:_handle_open_lua_ui(ui_data)

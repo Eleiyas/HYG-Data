@@ -72,6 +72,7 @@ function M:on_destroy()
 end
 
 function M:on_close()
+  self._blur_bg:InvalidateCapture()
   self:_reset_result_view_state()
   base.on_close(self)
 end

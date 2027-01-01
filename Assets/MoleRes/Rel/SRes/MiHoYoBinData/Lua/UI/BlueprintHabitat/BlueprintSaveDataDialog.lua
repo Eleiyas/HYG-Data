@@ -8,6 +8,7 @@ function M:init()
   self.config.type = EUIType.Dialog
   self._blueprint_name = ""
   self._cover_photo_guid = 0
+  self._uploaded_image_key = nil
   self._saving = false
   self._item_panels = {}
   self._img_cover = nil
@@ -33,8 +34,9 @@ end
 
 function M:on_enable()
   base.on_enable(self)
-  self._blueprint_name = self._extra_data and self._extra_data.name or ""
+  self._blueprint_name = new_blueprint_module:trim_blueprint_name(self._extra_data and self._extra_data.name or "")
   self._cover_photo_guid = self._extra_data and self._extra_data.cover_guid or 0
+  self._uploaded_image_key = self._extra_data and self._extra_data.image_key or nil
   self._saving = false
   self._going_to_shot_page = false
   self:_refresh_item_list()
@@ -44,6 +46,7 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+  self._saving = false
   if not self._going_to_shot_page and self._cover_photo_guid and self._cover_photo_guid > 0 then
     CsCameraManagerUtil.DiscardPhotoTexture(self._cover_photo_guid)
     self._cover_photo_guid = 0
@@ -126,14 +129,7 @@ function M:_refresh_name_view()
 end
 
 function M:_on_btn_edit_name()
-  local edit_data = {
-    title = UIUtil.get_text_by_id("Blueprint_UI_017"),
-    confirm_callback = pack(self, M._on_name_confirmed),
-    confirm_btn_text = UIUtil.get_text_by_id("Common_Yes"),
-    init_input_txt = self._blueprint_name or "",
-    max_char_limit = 20
-  }
-  common_ui_module:show_name_edit_dialog(edit_data)
+  new_blueprint_module:open_blueprint_name_edit_dialog(UIUtil.get_text_by_id("Blueprint_UI_017"), self._blueprint_name, pack(self, M._on_name_confirmed))
 end
 
 function M:_on_name_confirmed(new_name)
@@ -145,23 +141,32 @@ function M:_on_btn_change_cover()
   self._going_to_shot_page = true
   UIManagerInstance:open("UI/BlueprintHabitat/BlueprintShotCoverPage", {
     name = self._blueprint_name,
-    cover_guid = self._cover_photo_guid
+    cover_guid = self._cover_photo_guid,
+    image_key = self._uploaded_image_key
   })
   self:close_self()
 end
 
 function M:_on_btn_confirm()
-  if self._blueprint_name == nil or self._blueprint_name == "" then
-    UIUtil.show_tips_by_text_id("Blueprint_UI_018")
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
+    return
+  end
+  if not new_blueprint_module:check_blueprint_name(self._blueprint_name) then
     return
   end
   if self._saving then
     return
   end
   self._saving = true
-  if self._cover_photo_guid and self._cover_photo_guid > 0 then
+  if self._uploaded_image_key then
+    self:_do_store(self._uploaded_image_key)
+  elseif self._cover_photo_guid and self._cover_photo_guid > 0 then
     CsAlbumManagerUtil.UploadCameraPhotoAsCover(self._cover_photo_guid, function(ok, file_key)
+      if not self._saving then
+        return
+      end
       if ok and file_key and file_key ~= "" then
+        self._uploaded_image_key = file_key
         self:_do_store(file_key)
       else
         self._saving = false
@@ -174,6 +179,10 @@ function M:_on_btn_confirm()
 end
 
 function M:_do_store(image_key)
+  if blueprint_habitat_module:try_block_habitat_with_tip() then
+    self._saving = false
+    return
+  end
   local dispatched = CsNewBlueprintModuleUtil.StoreRuntimeMultiSelectedAsNewBlueprint(self._blueprint_name, image_key or "")
   if not dispatched then
     self._saving = false

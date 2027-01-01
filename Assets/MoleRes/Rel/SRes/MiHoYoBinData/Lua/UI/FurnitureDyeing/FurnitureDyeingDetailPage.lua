@@ -38,6 +38,7 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  self._is_dyeing = false
   self:_refresh_scene_root()
   self._item_id = self._extra_data.config_id
   self._orig_guid = self._extra_data.guid
@@ -175,6 +176,9 @@ function M:_on_btn_time()
 end
 
 function M:_on_btn_close()
+  if self._is_dyeing then
+    return
+  end
   local has_dyed = self._color_panel:has_dyed()
   if not has_dyed then
     self:_close()
@@ -198,6 +202,9 @@ function M:_close()
 end
 
 function M:_on_btn_save_dyeing()
+  if self._is_dyeing then
+    return
+  end
   if not self._color_panel:has_dyed() then
     UIUtil.show_tips_by_text_id("Dyeing_Furniture_Tips_1")
     return
@@ -215,6 +222,7 @@ function M:_on_btn_save_dyeing()
 end
 
 function M:_dyeing()
+  self._is_dyeing = true
   local cur_color_ids = self._color_panel:get_cur_color_ids()
   local item_id = self._item_id
   furniture_dyeing_module:set_delay_apply_data(self._orig_guid, cur_color_ids)
@@ -223,6 +231,11 @@ function M:_dyeing()
   self:_destroy_preview_model()
   BGSceneManagerIns:hide()
   BGSceneManagerIns:preload_scene()
+  local cover_color = Color.black
+  
+  local function on_cs_play()
+    CsBlackScreenManagerUtil.CloseBlackScreen()
+  end
   
   local function dyeing_action()
     BGSceneManagerIns:show()
@@ -231,7 +244,9 @@ function M:_dyeing()
     UIManagerInstance:open("UI/FurnitureDyeing/FurnitureDyeingFinishPage", {item_id = item_id, guid = entity_guid})
   end
   
-  CsUIUtil.ShowToolTableCutscene(dyeing_action, true)
+  cover_color.a = 1
+  CsBlackScreenManagerUtil.ShowBlackScreen(0, cover_color)
+  CsUIUtil.ShowToolTableCutscene(dyeing_action, true, on_cs_play)
 end
 
 function M:_check_consume_num()

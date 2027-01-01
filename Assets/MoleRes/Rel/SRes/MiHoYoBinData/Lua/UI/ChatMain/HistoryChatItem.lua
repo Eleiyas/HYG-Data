@@ -7,6 +7,7 @@ function M:on_create()
   self._long_press_timer = nil
   self._hide_report_timer = nil
   self._is_long_press_triggered = false
+  self._translating_info = nil
   self.binder:BindViewCallback(self._btn_chat.transform, EventTriggerType.PointerDown, pack(self, M._on_btn_chat_pointer_down))
   self.binder:BindViewCallback(self._btn_chat.transform, EventTriggerType.PointerUp, pack(self, M._on_btn_chat_pointer_up))
   self:bind_callback(self._btn_report, function()
@@ -92,7 +93,11 @@ function M:_show_translation_if_ready(chat_info, result)
   if not string.is_valid(text) then
     return false
   end
-  UIUtil.set_text(self._txt_translation, text)
+  if chat_module:should_hide_original_translation(chat_info, text) then
+    self._translation_state:SetState(0)
+    return true
+  end
+  UIUtil.set_text(self._txt_translation, chat_module:get_history_translation_display_text(text))
   self._translation_state:SetState(2)
   return true
 end
@@ -102,9 +107,16 @@ function M:set_data(chat_info, is_consecutive, index)
   self._chat_info = chat_info
   self._is_self = chat_info.senderUid == player_module:get_player_uid()
   if chat_module:should_auto_translate_record(chat_info) then
-    if not self:_show_translation_if_ready(chat_info, nil) then
+    if self:_show_translation_if_ready(chat_info, nil) then
+    elseif self._translating_info == chat_info then
+      self._translation_state:SetState(1)
+    else
+      self._translating_info = chat_info
       self._translation_state:SetState(1)
       CsChatModuleUtil.RequestTranslateRecord(chat_info, LanguageType.LanguageNone, function(result)
+        if self._translating_info == chat_info then
+          self._translating_info = nil
+        end
         if self._chat_info ~= chat_info or not chat_module:should_auto_translate_record(chat_info) then
           return
         end
@@ -126,12 +138,23 @@ function M:set_data(chat_info, is_consecutive, index)
     UIUtil.set_text(self._txt_npcname, chat_info.senderName)
     self._chat_name_state:SetState(2)
   end
+  local is_emoji = chat_module:record_is_emoji(chat_info)
   if self._is_self then
-    UIUtil.set_text(self._txt_self_chat, chat_info:GetDisplayContent())
+    self:_refresh_bubble(self._obj_right_txt, self._obj_right_emoji, self._img_right_emoji, self._txt_self_chat, chat_info, is_emoji)
     self._chat_state:SetState(is_consecutive and 2 or 0)
   else
-    UIUtil.set_text(self._txt_other_chat, chat_info:GetDisplayContent())
+    self:_refresh_bubble(self._obj_left_txt, self._obj_left_emoji, self._img_left_emoji, self._txt_other_chat, chat_info, is_emoji)
     self._chat_state:SetState(is_consecutive and 3 or 1)
+  end
+end
+
+function M:_refresh_bubble(txt_obj, emoji_obj, img_emoji, txt_chat, chat_info, is_emoji)
+  UIUtil.set_active(txt_obj, not is_emoji)
+  UIUtil.set_active(emoji_obj, is_emoji)
+  if is_emoji then
+    chat_module:set_chat_emoji(img_emoji, chat_info.emojiId, self:get_load_proxy())
+  else
+    UIUtil.set_text(txt_chat, chat_info:GetDisplayContent())
   end
 end
 

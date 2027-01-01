@@ -5,6 +5,31 @@ local MATCH_NAME_PARTIAL = 80
 local MATCH_TAG_EXACT = 60
 local MATCH_TAG_CONTAINS = 50
 local MAX_SUGGESTION = 10
+local MAX_KEYWORD_LEN = 64
+M.MAX_KEYWORD_LEN = MAX_KEYWORD_LEN
+local MAX_INPUT_BYTES = MAX_KEYWORD_LEN * 4
+
+function M.is_input_too_long(text)
+  return text ~= nil and #text > MAX_INPUT_BYTES
+end
+
+function M.clip_for_display(text)
+  if not text then
+    return ""
+  end
+  local ok, result = pcall(function()
+    local len = utf8.len(text)
+    if len == nil then
+      return ""
+    end
+    if len <= MAX_KEYWORD_LEN then
+      return text
+    end
+    return string.sub(text, 1, utf8.offset(text, MAX_KEYWORD_LEN + 1) - 1)
+  end)
+  return ok and result or ""
+end
+
 local MAX_HISTORY = 10
 local HISTORY_STORAGE_KEY = LocalSaveID.CodexSearchHistory
 local history_cache
@@ -38,18 +63,25 @@ local TAG_FIELD_GETTERS = {
   end
 }
 
-local function _filter_special_chars(text)
+function M.normalize_spaces(text)
   if not text then
     return ""
   end
-  local result = {}
-  for _, c in utf8.codes(text) do
-    local ch = utf8.char(c)
-    if not string.match(ch, "[%p%s]") then
-      table.insert(result, ch)
-    end
+  text = string.gsub(text, " ", " ")
+  text = string.gsub(text, " ", " ")
+  text = string.gsub(text, "　", " ")
+  return text
+end
+
+local function _normalize_keyword(text)
+  if not text then
+    return ""
   end
-  return table.concat(result)
+  if M.is_input_too_long(text) then
+    return ""
+  end
+  text = M.normalize_spaces(text)
+  return (string.gsub(string.gsub(text, "^%s+", ""), "%s+$", ""))
 end
 
 local function _score_name(lower_name, lower_keyword)
@@ -68,7 +100,7 @@ local function _score_tags(id_cfg, lower_keyword)
   for _, getter in ipairs(TAG_FIELD_GETTERS) do
     local tag_text = getter(id_cfg)
     if tag_text and string.is_valid(tag_text) then
-      local lower_tag = string.lower(tag_text)
+      local lower_tag = string.lower(M.normalize_spaces(tag_text))
       if lower_tag == lower_keyword then
         best = math.max(best, MATCH_TAG_EXACT)
       elseif string.find(lower_tag, lower_keyword, 1, true) then
@@ -106,7 +138,8 @@ local function _match_context(data, context)
 end
 
 function M.search(keyword, context)
-  if not keyword or keyword == "" then
+  keyword = _normalize_keyword(keyword)
+  if keyword == "" then
     return {}
   end
   local lower_kw = string.lower(keyword)
@@ -120,7 +153,7 @@ function M.search(keyword, context)
       local id_cfg = data.IdCfg
       if id_cfg and not id_cfg.__empty then
         local name = id_cfg.name or ""
-        local lower_name = string.lower(name)
+        local lower_name = string.lower(M.normalize_spaces(name))
         local name_score = _score_name(lower_name, lower_kw)
         local tag_score = _score_tags(id_cfg, lower_kw)
         local score = math.max(name_score, tag_score)
@@ -142,7 +175,8 @@ function M.search(keyword, context)
 end
 
 function M.suggest(keyword, context)
-  if not keyword or keyword == "" then
+  keyword = _normalize_keyword(keyword)
+  if keyword == "" then
     return {}
   end
   local lower_kw = string.lower(keyword)
@@ -155,7 +189,7 @@ function M.suggest(keyword, context)
     if _match_context(data, context) and data.IsUnlocked then
       local id_cfg = data.IdCfg
       if id_cfg and not id_cfg.__empty then
-        local name = id_cfg.name or ""
+        local name = M.normalize_spaces(id_cfg.name or "")
         local lower_name = string.lower(name)
         local score = _score_name(lower_name, lower_kw)
         if 0 < score then
@@ -214,10 +248,6 @@ function M._build_grouped_results(type_buckets)
   return groups
 end
 
-function M.filter_input(text)
-  return _filter_special_chars(text)
-end
-
 local function _ensure_history_loaded()
   if history_cache ~= nil then
     return
@@ -243,7 +273,11 @@ function M.get_search_history()
 end
 
 function M.add_search_history(keyword)
-  if not keyword or keyword == "" then
+  if not keyword or M.is_input_too_long(keyword) then
+    return
+  end
+  keyword = _normalize_keyword(string.gsub(keyword, "|", ""))
+  if keyword == "" then
     return
   end
   _ensure_history_loaded()

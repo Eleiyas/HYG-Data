@@ -27,6 +27,8 @@ function M:on_enable()
   self.bag_show_type = extra_data.show_mode
   base.on_enable(self)
   self:_refresh_select_btn_state()
+  local title_text = extra_data.title or UIUtil.get_text_by_id("SantaStar_GiftCard_Send_11")
+  UIUtil.set_text(self._txt_title, title_text)
 end
 
 function M:register_events()

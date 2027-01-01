@@ -13,10 +13,12 @@ function M:on_create()
   self._handle_to_task_tracking_icon_panel = {}
   self._selected_anchor = nil
   UIUtil.set_active(self._trans_anchor_point, false)
+  self._session_id = 0
 end
 
 function M:on_enable()
   base.on_enable(self)
+  self._session_id = self._session_id + 1
   EventCenter.Broadcast(EventID.OnMapPageOpened)
   self._slider_zoom.minValue = 0
   self._slider_zoom.maxValue = 1
@@ -183,8 +185,9 @@ function M:register_other_player_name(renderer)
   if not self._handle_to_player_name_panel then
     self._handle_to_player_name_panel = {}
   end
+  local session_id = self._session_id
   self.holder:load_prefab_async(other_player_name_prefab_path, function(obj)
-    if not self.is_active then
+    if not self.is_active or session_id ~= self._session_id then
       if obj then
         UIUtil.destroy_go(obj)
       end
@@ -227,8 +230,9 @@ function M:register_task_tracking_icon(renderer, is_exact)
   if not self._handle_to_task_tracking_icon_panel then
     self._handle_to_task_tracking_icon_panel = {}
   end
+  local session_id = self._session_id
   self.holder:load_prefab_async(task_tracking_prefab_path, function(obj)
-    if not self.is_active then
+    if not self.is_active or session_id ~= self._session_id then
       if obj then
         UIUtil.destroy_go(obj)
       end
@@ -376,6 +380,7 @@ function M:update(delta_time)
 end
 
 function M:on_disable()
+  self._session_id = self._session_id + 1
   self:set_extra_data(nil)
   self:_reset_anchors()
   if self._handle_to_player_name_panel then

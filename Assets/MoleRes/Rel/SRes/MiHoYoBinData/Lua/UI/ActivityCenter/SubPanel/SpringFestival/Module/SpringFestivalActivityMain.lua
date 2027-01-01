@@ -149,6 +149,22 @@ function spring_festival_activity_module:mark_slot_read(slot_id)
   self:notify_red_dot_dirty()
 end
 
+function spring_festival_activity_module:is_enter_anim_played()
+  local data = self:get_main_activity_data()
+  if data == nil then
+    return true
+  end
+  return data:IsSlotRead(self.red_dot_slot.enter_anim) == true
+end
+
+function spring_festival_activity_module:mark_enter_anim_played()
+  local data = self:get_main_activity_data()
+  if data == nil then
+    return
+  end
+  data:MarkSlotRead(self.red_dot_slot.enter_anim)
+end
+
 function spring_festival_activity_module:mark_lantern_tab_read(tab_index)
   local slots = self.lantern_tab_red_dot_slots[tab_index]
   if slots == nil then

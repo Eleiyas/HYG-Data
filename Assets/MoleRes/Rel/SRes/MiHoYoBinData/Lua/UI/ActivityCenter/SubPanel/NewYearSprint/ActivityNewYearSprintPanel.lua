@@ -35,13 +35,34 @@ function M:update_time_remain()
     return
   end
   new_year_sprint_activity_module:refresh_red_dot()
+  self:_refresh_panel_state()
   self:_refresh_entry_cards_time()
 end
 
 function M:refresh()
   base.refresh(self)
+  self:_refresh_panel_state()
   self:_refresh_entry_cards()
   self:_refresh_hot_selling_red_dot()
+end
+
+function M:_refresh_panel_state()
+  local module = new_year_sprint_activity_module
+  local panel_state = module:get_panel_state()
+  self._ui_state_activity:SetState(panel_state)
+  self._ui_store_state_group:SetState(module:get_store_state())
+  self:_refresh_cards_interactable(panel_state)
+end
+
+function M:_refresh_cards_interactable(panel_state)
+  local interactable = panel_state == new_year_sprint_activity_module.panel_state.opened
+  local cards = self._entry_cards
+  for index = 1, #cards do
+    local card = cards[index]
+    if card ~= nil then
+      card:set_interactable(interactable)
+    end
+  end
 end
 
 function M:_on_activity_data_changed(activity_id)
@@ -108,6 +129,7 @@ function M:_refresh_entry_cards()
       cls:refresh(entries[index])
     end
   end
+  self:_refresh_cards_interactable(new_year_sprint_activity_module:get_panel_state())
 end
 
 function M:_refresh_entry_cards_time()

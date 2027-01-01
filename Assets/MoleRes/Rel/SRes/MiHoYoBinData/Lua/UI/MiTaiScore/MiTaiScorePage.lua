@@ -7,6 +7,7 @@ function M:init()
   self.config.type = EUIType.Page
   self.config.input_lock_type = input_lock_type.lock_all
   self._is_close = false
+  self._wait_for_temp_close_count_down = false
 end
 
 function M:on_create()
@@ -17,6 +18,7 @@ end
 function M:on_enable()
   base.on_enable(self)
   self._is_close = false
+  self._wait_for_temp_close_count_down = false
   self.cur_score = 0
   self.max_score = 0
   self.new_score = CsMiTaiModuleUtil.mostRecentScore
@@ -33,6 +35,7 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+  self._wait_for_temp_close_count_down = false
   mi_tai_score_module:exit_scene()
 end
 
@@ -43,6 +46,7 @@ end
 
 function M:register_events()
   base.register_events(self)
+  self:add_evt_listener(EventID.OnWorldTempCloseVisitFailed, pack(self, M._on_world_temp_close_visit_failed))
   self:add_lua_listener(lua_event_module.event_type.on_world_temp_close_count_down, pack(self, M._on_world_temp_close_count_down))
 end
 
@@ -88,10 +92,29 @@ end
 function M:_check_and_handle_world_temp_close_visit()
   local tip_text = UIUtil.get_text_by_id("Visit_HouseClosed_Check")
   local reason = player_visit_module.world_temp_close_visit_reason.calc_score
-  player_visit_module:check_and_handle_world_temp_close_visit(tip_text, reason)
+  player_visit_module:check_and_handle_world_temp_close_visit(tip_text, reason, nil, function()
+    self._wait_for_temp_close_count_down = true
+  end)
+end
+
+function M:_on_world_temp_close_visit_failed()
+  if not self._wait_for_temp_close_count_down then
+    return
+  end
+  if CsPlayerVisitModuleUtil.GetWorldTempCloseVisitReason() ~= player_visit_module.world_temp_close_visit_reason.calc_score then
+    return
+  end
+  self._wait_for_temp_close_count_down = false
 end
 
 function M:_on_world_temp_close_count_down()
+  if not self._wait_for_temp_close_count_down then
+    return
+  end
+  if CsPlayerVisitModuleUtil.GetWorldTempCloseVisitReason() ~= player_visit_module.world_temp_close_visit_reason.calc_score then
+    return
+  end
+  self._wait_for_temp_close_count_down = false
   self:_request_evaluate()
 end
 

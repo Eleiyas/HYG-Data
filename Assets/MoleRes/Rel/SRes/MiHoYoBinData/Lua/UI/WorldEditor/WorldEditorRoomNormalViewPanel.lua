@@ -28,8 +28,8 @@ end
 
 function M:bind_input_action()
   base.bind_input_action(self)
-  self:bind_input_and_btn(ActionType.Act.WorldEditorBrushExpand, self._btn_arrow_right)
-  self:bind_input_and_btn(ActionType.Act.WorldEditorBrushShrink, self._btn_arrow_left)
+  self:bind_input_and_btn(ActionType.Act.WorldEditorNextRoom, self._btn_arrow_right)
+  self:bind_input_and_btn(ActionType.Act.WorldEditorPrevRoom, self._btn_arrow_left)
 end
 
 function M:update(_delta_time)

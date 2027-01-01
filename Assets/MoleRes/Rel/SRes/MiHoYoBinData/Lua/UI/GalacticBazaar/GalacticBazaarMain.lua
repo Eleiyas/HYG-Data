@@ -1,4 +1,6 @@
 galactic_bazaar_module = galactic_bazaar_module or {}
+local DANCE_ACTIVITY_ID = 1
+local APPRAISAL_AI_HELP_ENABLED_EVENT = 4143
 
 function galactic_bazaar_module:add_event()
   galactic_bazaar_module:remove_event()
@@ -7,12 +9,18 @@ function galactic_bazaar_module:add_event()
   self._events[EventID.SceneActivity.OnSceneActivityCancelJoinResult] = pack(self, galactic_bazaar_module._on_cancel_join_result)
   self._events[EventID.SceneActivity.LuaCloseGalacticBazaarMatchingDialog] = pack(self, galactic_bazaar_module._on_close_match_dialog)
   self._events[EventID.SceneActivity.OnSceneActivityPlayerChanged] = pack(self, galactic_bazaar_module._on_scene_activity_player_changed)
+  self._events[APPRAISAL_AI_HELP_ENABLED_EVENT] = pack(self, galactic_bazaar_module._on_appraisal_ai_help_enabled)
   self._events[EventID.SceneActivity.SwitchAppraisalUIStage] = pack(self, galactic_bazaar_module._on_switch_appraisal_ui_stage)
   self._events[EventID.SceneActivity.AppraisalSettleInfoNotify] = pack(self, galactic_bazaar_module._on_appraisal_settle_info_notify)
   self._events[EventID.BazzarStartupTaskChanged] = pack(self, galactic_bazaar_module._on_bazzar_starup_task_changed)
+  self._events[EventID.onAfterLanguageChange] = pack(self, galactic_bazaar_module._on_after_language_change)
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
   end
+end
+
+function galactic_bazaar_module:_on_after_language_change()
+  galactic_bazaar_module:_clear_dance_music_cache()
 end
 
 function galactic_bazaar_module:_init_match_state(activity_id)
@@ -64,6 +72,7 @@ function galactic_bazaar_module:_on_close_match_dialog()
 end
 
 function galactic_bazaar_module:_on_scene_activity_player_changed(activity_id)
+  galactic_bazaar_module:_check_dance_match_changed(activity_id)
   local pending_activity_id = galactic_bazaar_module._pending_open_match_dialog_activity_id
   if pending_activity_id == 0 or pending_activity_id ~= activity_id then
     return
@@ -75,6 +84,39 @@ function galactic_bazaar_module:_on_scene_activity_player_changed(activity_id)
   end
   if activity_id == galactic_bazaar_module:get_cur_activity_id() then
     galactic_bazaar_module:activity_matching_player_list()
+  end
+end
+
+function galactic_bazaar_module:_reset_dance_match_snapshot()
+  galactic_bazaar_module._last_dance_match_leader_uid = 0
+  galactic_bazaar_module._last_dance_match_music_id = 0
+  galactic_bazaar_module._last_dance_match_difficulty = 0
+end
+
+function galactic_bazaar_module:_check_dance_match_changed(activity_id)
+  if activity_id ~= DANCE_ACTIVITY_ID then
+    return
+  end
+  local prev_leader_uid = galactic_bazaar_module._last_dance_match_leader_uid or 0
+  local prev_music_id = galactic_bazaar_module._last_dance_match_music_id or 0
+  local prev_difficulty = galactic_bazaar_module._last_dance_match_difficulty or 0
+  local cur_leader_uid, cur_music_id, cur_difficulty = 0, 0, 0
+  if CsSceneActivityModuleUtil.IsLocalPlayerInActivityMatchPlayerList(activity_id) then
+    cur_leader_uid = CsSceneActivityModuleUtil.GetDanceMatchLeaderUid(activity_id)
+    cur_music_id = CsSceneActivityModuleUtil.GetDanceMatchMusicId(activity_id)
+    cur_difficulty = CsSceneActivityModuleUtil.GetDanceMatchDifficulty(activity_id)
+  end
+  galactic_bazaar_module._last_dance_match_leader_uid = cur_leader_uid
+  galactic_bazaar_module._last_dance_match_music_id = cur_music_id
+  galactic_bazaar_module._last_dance_match_difficulty = cur_difficulty
+  local my_uid = player_module:get_player_uid()
+  if prev_leader_uid ~= 0 and prev_leader_uid ~= my_uid and cur_leader_uid == my_uid then
+    UIUtil.show_tips_by_text_id("RhythmShow_BecomeLeader")
+  end
+  local song_changed = prev_music_id ~= 0 and cur_music_id ~= 0 and (prev_music_id ~= cur_music_id or prev_difficulty ~= cur_difficulty)
+  if song_changed and cur_leader_uid ~= 0 and cur_leader_uid ~= my_uid then
+    local diffi_cfg = galactic_bazaar_module:get_dance_music_diffi_cfg(cur_music_id, cur_difficulty)
+    UIUtil.show_tips_by_text_id("RHYTHMSHOW_HOST_CHANGED_SONG", galactic_bazaar_module:get_dance_music_name(cur_music_id), diffi_cfg and diffi_cfg.leveldesc or "")
   end
 end
 
@@ -94,15 +136,39 @@ function galactic_bazaar_module:get_match_state()
   return galactic_bazaar_module._match_state
 end
 
-function galactic_bazaar_module:open_dancing_panel(args)
-  if is_null(args) then
-    return
-  end
+function galactic_bazaar_module:_apply_dancing_context(args)
+  self.dancing_context = args
   self.dancing_action = args.reactionAction
   self.is_show_score = args.IsShowScore
   self.cur_show_player_uid = args.PlayerUid
   self.pre_count_down = is_null(args.PreCountDown) and 0 or args.PreCountDown
-  local _, panel = UIManagerInstance:open("UI/GalacticBazaar/GalacticBazaarDancingPage", "dancing")
+end
+
+function galactic_bazaar_module:open_dancing_panel(args)
+  if is_null(args) then
+    return
+  end
+  self:_apply_dancing_context(args)
+  local page = UIManagerInstance:is_show("UI/GalacticBazaar/GalacticBazaarDancingPage")
+  if page then
+    if not page.is_active and not is_null(page.binder) then
+      UIManagerInstance:open("UI/GalacticBazaar/GalacticBazaarDancingPage", "dancing")
+    end
+    page:_open_dancing_panel(self.dancing_action)
+    return
+  end
+  UIManagerInstance:open("UI/GalacticBazaar/GalacticBazaarDancingPage", "dancing")
+end
+
+function galactic_bazaar_module:ensure_dancing_panel(args)
+  if is_null(args) then
+    return
+  end
+  local page = UIManagerInstance:is_show("UI/GalacticBazaar/GalacticBazaarDancingPage")
+  if page and page:is_dancing_panel_ready(args) then
+    return
+  end
+  self:open_dancing_panel(args)
 end
 
 function galactic_bazaar_module:open_dance_finished_panel(args)
@@ -200,6 +266,7 @@ end
 
 function galactic_bazaar_module:_on_switch_appraisal_ui_stage(info)
   local stage = info.Stage
+  self:sync_ai_helper_round()
   galactic_bazaar_module:set_cur_stage_info(info)
   galactic_bazaar_module:close_all_other_pages()
   if stage < 0 then

@@ -22,7 +22,8 @@ tracking_module.data_source_type = {
   habitat_restore = 13,
   blueprint = 14,
   custom_blueprint = 15,
-  activity = 16
+  activity = 16,
+  luca_heart = 17
 }
 tracking_module.tracking_point_style = {
   main_task = 0,

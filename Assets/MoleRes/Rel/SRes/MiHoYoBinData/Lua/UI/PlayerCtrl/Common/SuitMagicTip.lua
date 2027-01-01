@@ -7,6 +7,11 @@ function M:on_create()
   self:_add_ui_listener()
 end
 
+function M:on_enable()
+  base.on_enable(self)
+  self:inner_refresh()
+end
+
 function M:register_events()
   base.register_events(self)
   self:add_evt_listener(EventID.onPlayerCreateComplete, function()

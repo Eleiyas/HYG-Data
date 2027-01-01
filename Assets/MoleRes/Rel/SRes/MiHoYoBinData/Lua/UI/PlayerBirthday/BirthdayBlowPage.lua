@@ -40,11 +40,10 @@ function M:on_enable()
   self._fill = 0
   self._is_holding = false
   self._is_blow_visual_active = false
-  self._clear_delay_seconds = 0.5
+  self._clear_delay_seconds = 1
   self._inactive_seconds = 0
   self._completed = false
   self._has_close_result_sent = false
-  self._blow_detect_started = false
   self._candle_guids = args.CandleGuids
   self._candle_state = nil
   self._was_active_input = false
@@ -52,21 +51,7 @@ function M:on_enable()
     self._progress.fillAmount = 0
   end
   self:_dispatch_candle_state(CANDLE_STATE.opening)
-  local application = CS.UnityEngine.Application
-  local runtime_platform = CS.UnityEngine.RuntimePlatform
-  local platform = application.platform
-  if platform == runtime_platform.Android then
-    local sdk = CS.MiHoYo.SDK.MiHoYoSDK.Instance()
-    if not_null(sdk) then
-      local permission_result = sdk:InvokeReturn(MHYSDKC.Launch.IS_PERMISSION_OPEN, "android.permission.RECORD_AUDIO")
-      self._blow_detect_started = permission_result == "true"
-    end
-  else
-    self._blow_detect_started = true
-  end
-  if self._blow_detect_started then
-    CsBirthdayModuleUtil.StartBlowDetect(self._blow_rms_threshold)
-  end
+  CsBirthdayModuleUtil.StartBlowDetect(self._blow_rms_threshold)
   self:_refresh_tips_text()
 end
 
@@ -91,10 +76,7 @@ function M:on_disable()
   self._inactive_seconds = 0
   self._was_active_input = false
   self:_set_blow_visual_active(false)
-  if self._blow_detect_started then
-    CsBirthdayModuleUtil.StopBlowDetect()
-    self._blow_detect_started = false
-  end
+  CsBirthdayModuleUtil.StopBlowDetect()
 end
 
 function M:register_events()
@@ -114,13 +96,10 @@ function M:update(deltaTime)
   if not self.is_active or self._completed then
     return
   end
+  CsBirthdayModuleUtil.EvaluateBlow()
   local gain = 0
   local is_holding = self:_is_holding_input()
-  local is_blowing = false
-  if self._blow_detect_started then
-    CsBirthdayModuleUtil.EvaluateBlow()
-    is_blowing = CsBirthdayModuleUtil.IsBlowAvailable and CsBirthdayModuleUtil.IsBlowing
-  end
+  local is_blowing = CsBirthdayModuleUtil.IsBlowAvailable and CsBirthdayModuleUtil.IsBlowing
   local has_active_input = is_holding or is_blowing
   if has_active_input and not self._was_active_input then
     self:_dispatch_candle_state(CANDLE_STATE.sway)

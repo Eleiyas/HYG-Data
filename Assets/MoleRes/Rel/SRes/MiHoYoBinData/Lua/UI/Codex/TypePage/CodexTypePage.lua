@@ -20,10 +20,12 @@ function M:init()
   self._selected_item_id = 0
   self._need_reset_sort = true
   self._language_type = nil
+  self._needs_full_tab_rebuild = false
 end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_add_event_listener()
 end
 
@@ -47,12 +49,12 @@ function M:on_disable()
 end
 
 function M:close_self()
-  base.close_self(self)
-  self._curr_pos = nil
-  self._need_reset_sort = true
   if self._sub_type_list_ctl then
     self._sub_type_list_ctl:notify_page_closed()
   end
+  base.close_self(self)
+  self._curr_pos = nil
+  self._need_reset_sort = true
 end
 
 function M:register_events()
@@ -140,6 +142,19 @@ end
 function M:_add_event_listener()
   self:add_lua_listener(lua_event_module.event_type.on_codex_sub_type_progress_reward_taken, pack(self, M._on_reward_taken))
   self:add_lua_listener(lua_event_module.event_type.on_theme_season_data_changed, pack(self, M._on_theme_season_data_changed))
+  self:add_evt_listener(EventID.OnAllCodexDataUpdate, pack(self, M._on_all_codex_data_update))
+end
+
+function M:_on_all_codex_data_update(_)
+  if not self.is_active then
+    return
+  end
+  if self._sub_type_list_ctl and self._curr_pos and self._curr_pos.sub_type then
+    self._curr_pos.position = self._sub_type_list_ctl:record_position_value()
+    self._is_return_from_stack = self._curr_pos.position ~= nil
+  end
+  self._needs_full_tab_rebuild = true
+  self:refresh()
 end
 
 function M:_on_theme_season_data_changed()
@@ -188,13 +203,19 @@ function M:_init_page()
   self:_ensure_list_panel()
   self:_ensure_progress_item(strategy)
   local has_tabs = self._bg_item == nil or self._bg_item:get_tog_item_count() > 0
-  if not self._is_language_changed and has_tabs and self._is_return_from_stack and self._curr_pos and (self._curr_pos.position ~= nil or self._pending_focus_item_id ~= nil) then
+  if not self._needs_full_tab_rebuild and not self._is_language_changed and has_tabs and self._is_return_from_stack and self._curr_pos and (self._curr_pos.position ~= nil or self._pending_focus_item_id ~= nil) then
     self:_restore_from_stack(strategy)
     return
   end
+  local needs_full_tab_rebuild = self._needs_full_tab_rebuild
+  self._needs_full_tab_rebuild = false
+  if needs_full_tab_rebuild then
+  end
   local focus_item_id = self._pending_focus_item_id
   self._pending_focus_item_id = nil
-  self._is_return_from_stack = false
+  if not needs_full_tab_rebuild then
+    self._is_return_from_stack = false
+  end
   if self._bg_item then
     self._bg_item:refresh_tabs(self._type_ctrl, strategy, self._curr_pos)
     self._sub_type_info = self._bg_item:get_sub_type_info()

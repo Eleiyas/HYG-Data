@@ -22,25 +22,69 @@ function M:on_disable()
   base.on_disable(self)
 end
 
-function M:refresh_ui(params)
-  self.preview_params = nil
-  local is_receive = params.isReceive
-  if is_receive then
+function M:on_hint_remove()
+  self._preview_params = nil
+  self._is_receive = nil
+  self._is_closing = false
+end
+
+local ENTER_STATE = "anui_photosharescene_in"
+
+function M:on_distance_hide()
+  if self._animator == nil or is_null(self._animator) then
+    return
+  end
+  if self.game_obj == nil or is_null(self.game_obj) or not self.game_obj.activeInHierarchy then
+    return
+  end
+  self._animator:ResetTrigger("transmitting")
+  self._animator:ResetTrigger("stare")
+  self._animator:ResetTrigger("done")
+  self._animator:Play(ENTER_STATE, 0, 0)
+  self._animator:Update(0)
+  self:_apply_visual()
+end
+
+function M:_apply_visual()
+  if self._animator == nil or is_null(self._animator) then
+    return
+  end
+  if self._is_receive == nil and self._preview_params == nil then
+    return
+  end
+  self._animator:ResetTrigger("transmitting")
+  self._animator:ResetTrigger("stare")
+  self._animator:ResetTrigger("done")
+  if self._preview_params ~= nil then
+    self._animator:SetTrigger("done")
+  elseif self._is_receive then
     self._animator:SetTrigger("transmitting")
   else
-    self._animator:SetTrigger("share")
+    self._animator:SetTrigger("stare")
   end
+end
+
+function M:refresh_ui(params)
+  self._preview_params = nil
+  self._is_closing = false
+  self._is_receive = params.isReceive == true
+  self:_apply_visual()
 end
 
 function M:show_share_photo_preview(params)
   self._preview_params = params
-  self._animator:SetTrigger("done")
+  self._is_closing = true
+  self:_apply_visual()
 end
 
 function M:_on_animation_event(key_tag)
-  if key_tag == "PhotoShowHint_RecieveFinish_End" and self._preview_params then
-    self.holder:remove_hint_item(self._preview_params.guid)
-    self._preview_params = nil
+  if key_tag ~= "PhotoShowHint_RecieveFinish_End" or self._preview_params == nil then
+    return
+  end
+  local guid = self._preview_params.guid
+  self._preview_params = nil
+  if self.holder ~= nil then
+    self.holder:remove_hint_item(guid)
   end
 end
 

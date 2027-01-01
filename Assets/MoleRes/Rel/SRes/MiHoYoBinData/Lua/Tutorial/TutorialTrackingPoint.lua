@@ -14,6 +14,7 @@ local TutorialTrackingPoint = {
   Online_BestFriendsSendHug = 2703027153,
   Online_BestFriendsBeHugged = 466776202,
   Online_MetropolisLineChange = 121220794,
+  Online_TutuCardMyTurn = 3860256613,
   PageOpen_AllPageOpen = 3179300268,
   PageOpen_UIKeyActive = 3591059349,
   PageOpen_PanelShow = 2929958397,
@@ -35,6 +36,8 @@ local TutorialTrackingPoint = {
   Creature_LobsterAlarm = 973195584,
   Creature_DragonflyAlarm = 1578757385,
   Creature_FlowerHybrid = 461709305,
-  Starsea_SeasonDoor = 1569430301
+  Starsea_SeasonDoor = 1569430301,
+  PlanetTree_TreeUpDialogOff = 2731311771,
+  NPC_FuncNPCClothChange = 3037414043
 }
 return TutorialTrackingPoint

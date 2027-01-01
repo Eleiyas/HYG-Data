@@ -131,6 +131,25 @@ function planet_tree_module:get_all_luca_id()
   return self._coin_item_ids
 end
 
+function planet_tree_module:get_luca_slot_unlock_level(slot_index)
+  if slot_index == nil or slot_index <= 0 then
+    return 0
+  end
+  if self._luca_slot_unlock_levels == nil then
+    local levels = {}
+    for _, cfg in pairs(self:get_planet_tree_cfgs() or {}) do
+      local level = cfg.id or 0
+      for slot = 1, cfg.branch or 0 do
+        if 0 < level and (levels[slot] == nil or level < levels[slot]) then
+          levels[slot] = level
+        end
+      end
+    end
+    self._luca_slot_unlock_levels = levels
+  end
+  return self._luca_slot_unlock_levels[slot_index] or 0
+end
+
 function planet_tree_module:is_node_unlocked(level)
   local node_data = self:get_node_data(level)
   if node_data == nil then
@@ -173,44 +192,90 @@ function planet_tree_module:mark_level_up_dialog_shown(level)
   red_point_module:record_with_id(red_point_module.red_point_type.planet_tree_level_up, level)
 end
 
+function planet_tree_module:show_level_up_dialog(level, return_to_page, play_complete_animation)
+  local extra_data = {
+    complete_level = level,
+    return_to_page = return_to_page,
+    play_complete_animation = play_complete_animation
+  }
+  if red_point_module:is_recorded_with_id(red_point_module.red_point_type.planet_tree_level_up, level) then
+    planet_tree_module:return_from_level_up_dialog(extra_data)
+    return
+  end
+  planet_tree_module:mark_level_up_dialog_shown(level)
+  UIManagerInstance:open("UI/PlanetTree/PlanetTreeLevelUpDialog", extra_data)
+end
+
+function planet_tree_module:_wait_upgrade_cut_scene_end(on_end)
+  self:_remove_upgrade_cut_scene_listener()
+  self._upgrade_cut_scene_started = false
+  self._upgrade_cut_scene_on_end = on_end
+  self._upgrade_cut_scene_listener = pack(self, planet_tree_module._on_upgrade_cut_scene_show_changed)
+  EventCenter.LuaAddListener(EventID.Performance.OnShowChanged, self._upgrade_cut_scene_listener)
+end
+
+function planet_tree_module:_on_upgrade_cut_scene_show_changed(is_show)
+  if is_show then
+    self._upgrade_cut_scene_started = true
+    return
+  end
+  if not self._upgrade_cut_scene_started then
+    return
+  end
+  local on_end = self._upgrade_cut_scene_on_end
+  self:_remove_upgrade_cut_scene_listener()
+  if on_end ~= nil then
+    on_end()
+  end
+end
+
+function planet_tree_module:_remove_upgrade_cut_scene_listener()
+  local listener = self._upgrade_cut_scene_listener
+  self._upgrade_cut_scene_listener = nil
+  self._upgrade_cut_scene_started = false
+  self._upgrade_cut_scene_on_end = nil
+  if listener ~= nil then
+    EventCenter.LuaRemoveListener(EventID.Performance.OnShowChanged, listener)
+  end
+end
+
+function planet_tree_module:cancel_upgrade_cut_scene_wait()
+  self:_remove_upgrade_cut_scene_listener()
+end
+
 function planet_tree_module:start_upgrade_flow(level, on_finish)
-  local function finish()
+  if self:has_cut_scene(level) then
+    self:_start_cut_scene_upgrade_flow(level, on_finish)
+  else
+    self:_start_page_upgrade_flow(level, on_finish)
+  end
+end
+
+function planet_tree_module:_start_cut_scene_upgrade_flow(level, on_finish)
+  EventCenter.Broadcast(EventID.OnPlanetTreeInteractionEnd, nil)
+  self:_wait_upgrade_cut_scene_end(function()
+    self:show_level_up_dialog(level, false, false)
+  end)
+  self:submit_upgrade(level, on_finish)
+end
+
+function planet_tree_module:_start_page_upgrade_flow(level, on_finish)
+  self:submit_upgrade(level, function()
+    self:show_level_up_dialog(level, true, not self:is_big_node(level))
     if on_finish ~= nil then
       on_finish()
     end
-  end
-  
-  if self:has_cut_scene(level) then
-    EventCenter.Broadcast(EventID.OnPlanetTreeInteractionEnd, nil)
-    self:submit_upgrade(level, function()
-      CsCoroutineManagerUtil.InvokeAfterFrames(30, finish)
-    end)
+  end)
+end
+
+function planet_tree_module:return_from_level_up_dialog(extra_data)
+  if extra_data == nil or not extra_data.return_to_page then
     return
   end
-  local is_big = self:is_big_node(level)
-  
-  local function show_feedback()
-    if is_big then
-      self:mark_level_up_dialog_shown(level)
-      UIManagerInstance:open("UI/PlanetTree/PlanetTreeLevelUpDialog", {complete_level = level})
-    else
-      UIManagerInstance:open("UI/PlanetTree/PlanetTreePage", {play_complete_animation = true, complete_level = level})
-    end
-  end
-  
-  if is_big or self:need_play_branch_perf(level) then
-    self:submit_upgrade(level, function()
-      show_feedback()
-      finish()
-    end)
-  else
-    CsCoroutineManagerUtil.InvokeNextFrame(function()
-      self:submit_upgrade(level, function()
-        CsCoroutineManagerUtil.InvokeAfterFrames(15, finish)
-      end)
-      show_feedback()
-    end)
-  end
+  UIManagerInstance:open("UI/PlanetTree/PlanetTreePage", {
+    play_complete_animation = extra_data.play_complete_animation,
+    complete_level = extra_data.complete_level
+  })
 end
 
 function planet_tree_module:check_task_item(node_data)

@@ -27,7 +27,8 @@ local function get_all_hair_color_systems(hair_id, region_id, unlocked_color_blo
         sys_id = tag,
         label = color_cfg.name,
         count = 0,
-        color = hair_dyeing_module:get_display_color_by_color_cfg(color_cfg)
+        color = hair_dyeing_module:get_display_color_by_color_cfg(color_cfg),
+        icon_path = hair_dyeing_module:get_icon_path_by_color_cfg(color_cfg)
       }
       systems_by_tag[tag] = system
       table.insert(systems, system)
@@ -46,6 +47,11 @@ end
 local FILTER_SYS_ALL_KEY = 0
 local FILTER_ALL_LABEL_TEXT_ID = "Common_All"
 local FILTER_COLOR_LABEL_TEXT_ID = "Bag_Tag_Title_Color"
+local ANIM_TRIGGER = {
+  tab_switch = "in",
+  refresh = "refresh",
+  filter_open = "open"
+}
 
 local function get_pointer_down_position()
   if Input.GetMouseButtonDown(0) then
@@ -78,15 +84,19 @@ function M:init()
   self._filter_sys_set = {}
   self._filter_items = nil
   self._display_color_ids = nil
+  self._animator = nil
+  self._enable_frame = 0
 end
 
 function M:on_create()
   base.on_create(self)
+  self._animator = UIUtil.find_animator(self.trans)
   self:bind_callbacks()
 end
 
 function M:on_enable()
   base.on_enable(self)
+  self._enable_frame = Time.frameCount
 end
 
 function M:on_disable()
@@ -141,6 +151,19 @@ function M:refresh(outfit_id, style_id)
           table.insert(self._color_block_ids[i], color_id)
         end
       end
+      local default_color_id = CsDyeingModuleUtil.GetHairAssetDefaultColorBlockByRegionId(style_id, i)
+      local ids = self._color_block_ids[i]
+      if ids ~= nil and default_color_id ~= nil and 0 < default_color_id then
+        for idx, id in ipairs(ids) do
+          if id == default_color_id then
+            if 1 < idx then
+              table.remove(ids, idx)
+              table.insert(ids, 1, default_color_id)
+            end
+            break
+          end
+        end
+      end
     end
   end
   if #self._color_block_ids <= 0 then
@@ -148,14 +171,55 @@ function M:refresh(outfit_id, style_id)
     return
   end
   local is_eyes = self._cur_style_id ~= 0 and item_module:is_eyes(self._cur_style_id)
+  if is_eyes then
+    local fixed = false
+    for region_id, ids in ipairs(self._color_block_ids) do
+      if 0 < #ids then
+        local has_active = false
+        for _, color_id in ipairs(ids) do
+          if appearance_module:color_block_is_active(self._cur_style_id, region_id, color_id) then
+            has_active = true
+            break
+          end
+        end
+        if not has_active and CsAppearanceManagerUtil.PreviewAppearanceColor(self._cur_style_id, region_id, ids[1]) then
+          fixed = true
+        end
+      end
+    end
+    if fixed then
+      CsAppearanceManagerUtil.SetEyebrowFollowColor(CsAppearanceManagerUtil.IsEyebrowFollowColor())
+    end
+  end
   self:_refresh_region(#self._color_block_ids, is_eyes)
   self:_refresh_color()
   self:_refresh_color_sys_filter()
   self:_refresh_filter_text()
   self:_set_filter_open(false)
-  if self._tbl_regions[1] ~= nil then
-    self._tbl_regions[1]:get_toggle().isOn = true
+  for i, cls in ipairs(self._tbl_regions) do
+    cls:get_toggle():SetIsOnWithoutNotify(i == 1)
   end
+end
+
+function M:play_tab_switch_anim()
+  self:_set_anim_trigger(ANIM_TRIGGER.tab_switch)
+end
+
+function M:_play_refresh_anim()
+  if Time.frameCount == self._enable_frame then
+    return
+  end
+  self:_set_anim_trigger(ANIM_TRIGGER.refresh)
+end
+
+function M:_set_anim_trigger(trigger)
+  if is_null(self._animator) or not self._animator.gameObject.activeInHierarchy then
+    return
+  end
+  for _, name in pairs(ANIM_TRIGGER) do
+    self._animator:ResetTrigger(name)
+  end
+  self._animator:SetTrigger(trigger)
 end
 
 function M:_refresh_color()
@@ -168,6 +232,10 @@ function M:_refresh_color()
   self._select_index = 0
   self._tbl_instance_ids = {}
   self._display_color_ids = self:_get_display_color_ids(self._select_region)
+  if not is_null(self._ui_state_group) then
+    local is_empty = 0 >= #(self._color_block_ids[self._select_region] or {})
+    self._ui_state_group:SetState(is_empty and 1 or 0)
+  end
   local count = math.max(#self._display_color_ids, #self._tbl_items)
   if self._is_init then
     self._tbl_items = {}
@@ -225,7 +293,21 @@ function M:_refresh_item(trans, index)
   end
 end
 
+function M:_is_preview_rainbow_base()
+  for _, color_id in ipairs(self._color_block_ids[1] or {}) do
+    if appearance_module:color_block_is_active(self._cur_style_id, 1, color_id) then
+      local data = CsDyeingModuleUtil.GetColorBlockData(color_id)
+      return not is_null(data) and data.replaceMaterial and string.is_valid(data.replaceMaterialPath)
+    end
+  end
+  return false
+end
+
 function M:_on_color_button_click(cls)
+  if self._select_region ~= 1 and item_module:is_hair(self._cur_style_id) and self:_is_preview_rainbow_base() then
+    UIUtil.show_tips_by_text_id("HairDyeing_UI_Tips5")
+    return
+  end
   if self._select_index ~= cls:get_index() then
     self:_change_select_index(cls:get_index(), cls)
   end
@@ -256,6 +338,8 @@ function M:_refresh_region(region_count, is_eyes)
           self._select_region = cls:get_index()
           self:_refresh_color_sys_filter()
           self:_refresh_color()
+          self:_refresh_filter_text()
+          self:_play_refresh_anim()
         end
       end)
       self._tbl_regions[i] = cls
@@ -317,6 +401,7 @@ function M:_set_filter_open(is_open)
   end
   if self._is_filter_open then
     self:_reapply_filter_swatches()
+    self:_set_anim_trigger(ANIM_TRIGGER.filter_open)
   end
   if not is_null(self._ui_state_group_filter) then
     self._ui_state_group_filter:SetState(self._is_filter_open and 1 or 0)
@@ -375,6 +460,7 @@ function M:_build_filter_entries()
       label_text_id = sys.label_text_id,
       count = sys.count,
       color = sys.color,
+      swatch_icon_path = sys.icon_path,
       is_on = self._filter_sys_set[sys.sys_id] == true,
       use_color_state = true
     })
@@ -408,6 +494,7 @@ function M:_refresh_color_sys_filter()
           count = entry.count,
           use_color_state = entry.use_color_state,
           color = entry.color,
+          swatch_icon_path = entry.swatch_icon_path,
           is_on = entry.is_on,
           on_change = function(key, is_on)
             self:_on_filter_sys_changed(key, is_on)

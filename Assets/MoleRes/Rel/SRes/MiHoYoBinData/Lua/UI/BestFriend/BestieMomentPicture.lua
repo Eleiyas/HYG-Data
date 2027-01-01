@@ -179,10 +179,10 @@ function M:_is_comment_visible(comment, self_uid)
   if comment == nil then
     return false
   end
-  if comment.Uid == self_uid then
-    return true
-  end
   local status = comment.ReviewStatus or 0
+  if comment.Uid == self_uid then
+    return status ~= 3
+  end
   return status == 0 or status == 1
 end
 

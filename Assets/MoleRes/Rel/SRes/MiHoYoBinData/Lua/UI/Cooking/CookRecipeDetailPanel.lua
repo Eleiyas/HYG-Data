@@ -76,9 +76,6 @@ function M:refresh()
   end
   self:_refresh_lv_ui(lv)
   self:refresh_favorite_ui()
-  if self._selected_id == recipe_id then
-    return
-  end
   self._selected_id = recipe_id
   self:_refresh_cfg_ui()
 end

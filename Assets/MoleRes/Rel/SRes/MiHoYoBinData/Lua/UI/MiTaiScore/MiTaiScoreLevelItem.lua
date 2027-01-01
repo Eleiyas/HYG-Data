@@ -42,7 +42,7 @@ function M:refresh_data(cfg, max_score, previous_unlock)
   UIUtil.set_text(self._txt_score2, score)
   local timestamp = CsMiTaiModuleUtil.GetScoreLevelUnlockedTime(cfg.level)
   if timestamp and 0 < timestamp then
-    local dateString = os.date("%Y-%m-%d", timestamp)
+    local dateString = TextMapFormatUtil.FormatDateYMD(TimeUtil.GetUtcDateTimeFromUnixTimeSeconds(timestamp):ToLocalTime())
     UIUtil.set_text(self._txt_date, dateString)
   else
     UIUtil.set_text(self._txt_date, "")

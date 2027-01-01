@@ -1,5 +1,6 @@
 star_etiquette_module = star_etiquette_module or {}
 local SIGN_UP_CAMERA_STATE = "FriendStarSanta"
+local SIGN_UP_SNOW_EFFECT_PATH = "Effects/UI/Eff_UI_StarEtiquetteSignUpPage_Snow"
 local TRACKING_ID_INTRO = 22
 local TRACKING_ID_EXCHANGE_GUIDE = 23
 local TRACKING_ID_EXCHANGE_CLAIM = 24
@@ -63,7 +64,9 @@ star_etiquette_module.activity_center_action_state = {
   submit = 1,
   submitted_waiting = 2,
   claim = 3,
-  finished = 4
+  finished = 4,
+  empty = 5,
+  finished_without_stock = 6
 }
 star_etiquette_module.tracking_text_id = {
   [activity_center_module.tracking_state.can_track] = "SpringFestival_TrackTask",
@@ -99,8 +102,7 @@ local function make_action(state, tracking_id)
   local target = activity_center_module:make_tracking_target_by_id(tracking_id)
   if target == nil then
     return {
-      state = star_etiquette_module.activity_center_action_state.hidden,
-      text = ""
+      state = star_etiquette_module.activity_center_action_state.empty
     }
   end
   local text_id
@@ -119,6 +121,10 @@ local function make_action(state, tracking_id)
     text = text,
     target = target
   }
+end
+
+function star_etiquette_module:get_stocking_tracking_action()
+  return make_action(self.activity_center_action_state.claim, TRACKING_ID_STOCKING)
 end
 
 function star_etiquette_module:get_activity_center_tracking_action()
@@ -152,7 +158,7 @@ function star_etiquette_module:get_activity_center_tracking_action()
         return make_action(action_state.claim, TRACKING_ID_NO_STOCKING)
       end
       return {
-        state = action_state.finished,
+        state = action_state.finished_without_stock,
         text_id = "SpringFestival_CantExchange_03"
       }
     else
@@ -170,8 +176,7 @@ function star_etiquette_module:get_activity_center_tracking_action()
     end
   end
   return {
-    state = action_state.hidden,
-    text = ""
+    state = action_state.empty
   }
 end
 
@@ -231,10 +236,22 @@ function star_etiquette_module:create_sign_up_preview_planet(anchor)
     return false
   end
   self._sign_up_preview_planet = entity
+  self._sign_up_preview_snow_effect = CsUIParticleManagerUtil.SpawnParticle(SIGN_UP_SNOW_EFFECT_PATH)
+  if not is_null(self._sign_up_preview_snow_effect) then
+    local effect_trans = self._sign_up_preview_snow_effect.transform
+    effect_trans.position = anchor.position
+    effect_trans.rotation = anchor.rotation
+    effect_trans.localScale = anchor.lossyScale
+  end
   return true
 end
 
 function star_etiquette_module:destroy_sign_up_preview_planet()
+  local snow_effect = self._sign_up_preview_snow_effect
+  self._sign_up_preview_snow_effect = nil
+  if not is_null(snow_effect) then
+    CsUIParticleManagerUtil.Recycle(snow_effect)
+  end
   local entity = self._sign_up_preview_planet
   self._sign_up_preview_planet = nil
   if is_null(entity) or not entity.IsValid then

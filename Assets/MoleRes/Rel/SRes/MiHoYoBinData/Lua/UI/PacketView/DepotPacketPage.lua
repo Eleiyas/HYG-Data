@@ -174,7 +174,7 @@ function M:_on_btn_close_click()
     return
   end
   self._is_close = true
-  UIManagerInstance:close(self.guid)
+  self:close_self()
 end
 
 function M:_on_btn_transfer_click()

@@ -36,6 +36,7 @@ end
 
 function M:register_events()
   base.register_events(self)
+  self:add_evt_listener(EventID.LuaTrackingChange, pack(self, M._refresh_tracking))
 end
 
 function M:_add_ui_listener()
@@ -44,12 +45,17 @@ function M:_add_ui_listener()
 end
 
 function M:_on_btn_receive_click()
-  if self.holder.holder:can_play_reward_effect(self._extra_data.achieve_id) or self._play_claim_effect then
+  if not self._extra_data or self.holder.holder:get_reward_achieve_id(self._extra_data.achieve_id) or self._play_claim_effect then
+    return
+  end
+  if le_mi_achievement_module:try_block_achievement_with_tip() then
     return
   end
   if le_mi_achievement_module:achieve_is_can_get(self._extra_data.achieve_id) then
+    if not le_mi_achievement_module:finish_achieve_req(self._extra_data.achieve_id) then
+      return
+    end
     self.holder.holder:set_reward_achieve_id(self._extra_data.achieve_id)
-    le_mi_achievement_module:finish_achieve_req(self._extra_data.achieve_id)
     tracking_module:set_tracking_by_track_type(tracking_module.track_type.feature, tracking_module.data_source_type.lemi_achievement, self._extra_data.achieve_id, false, true)
   else
     print("[sirius debug] 无法领取奖励", self._extra_data.achieve_id)
@@ -62,13 +68,32 @@ function M:_on_btn_track_click(is_on)
     tracking_module:set_cur_track_type(tracking_module.track_type.feature)
     CsTrackingModuleUtil.RefreshDicTrackData(TrackType.Feature)
     UIUtil.show_tips_by_text_id("Memo_SettingTacking")
-  elseif not self._btn_track.group:AnyTogglesOn() then
+  else
     UIUtil.show_tips_by_text_id("Memo_NoSettingTacking")
   end
 end
 
+function M:_refresh_tracking()
+  local achieve_id = self._extra_data and self._extra_data.achieve_id
+  if not achieve_id then
+    return
+  end
+  self._btn_track.isOnValue = tracking_module:is_tracking_by_track_type(tracking_module.track_type.feature, tracking_module.data_source_type.lemi_achievement, achieve_id)
+end
+
 function M:refresh_view()
+  local achieve_id = self._extra_data and self._extra_data.achieve_id
+  local panel = self.holder.holder
+  local can_play_reward_effect = achieve_id and panel:can_play_reward_effect(achieve_id)
+  if achieve_id and self._view_achieve_id == achieve_id then
+    local is_waiting_reward = panel:get_reward_achieve_id(achieve_id) and not can_play_reward_effect
+    if self._play_claim_effect or is_waiting_reward then
+      return
+    end
+  end
   self:clear_coroutine()
+  self._play_claim_effect = false
+  self._view_achieve_id = achieve_id
   self:set_active(self._extra_data ~= nil)
   if not self._extra_data or not self._extra_data.server_data then
     if self._extra_data and not self._extra_data.server_data then
@@ -119,11 +144,11 @@ function M:refresh_view()
   local finish_date_time = TimeUtil.ChangeServerUtcTimeToServerLocalTime(server_data.FinishTimestamp)
   UIUtil.set_text(self._txt_finish_date, TextMapFormatUtil.FormatDateYMD(finish_date_time))
   UIUtil.set_active(self._btn_track, not server_data.IsAllRewardTaken)
-  self._btn_track.isOnValue = tracking_module:is_tracking_by_track_type(tracking_module.track_type.feature, tracking_module.data_source_type.lemi_achievement, self._extra_data.achieve_id)
+  self:_refresh_tracking()
   self._btn_track.enabled = true
-  self._play_claim_effect = false
-  if self.holder.holder:can_play_reward_effect(self._extra_data.achieve_id) then
+  if can_play_reward_effect then
     self._play_claim_effect = true
+    panel:clear_reward_achieve_id(achieve_id)
     self:_check_play_effect(server_data)
   else
     self:_refresh_state(server_data)

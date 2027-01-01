@@ -7,6 +7,7 @@ function gacha_module:add_event()
   self._events[EventID.GachaDrawResult] = pack(self, self.on_gacha_draw_result)
   self._events[EventID.GachaPoolNotInTime] = pack(self, self.on_gacha_pool_not_in_time)
   self._events[EventID.GachaExchangeResult] = pack(self, self.on_gacha_exchange_result)
+  self._events[EventID.CoinExchangeResult] = pack(self, self.on_coin_exchange_result)
   for event_id, fun in pairs(self._events) do
     EventCenter.LuaAddListener(event_id, fun)
   end
@@ -53,6 +54,10 @@ end
 
 function gacha_module:request_draw(gacha_id, is_ten_pull, slot_index)
   if self:is_request_draw() then
+    UIUtil.show_tips_by_text_id("Xhs_UI_Tips5")
+    return
+  end
+  if self:try_block_gacha_with_tip() then
     return
   end
   self:set_is_request_draw(true)
@@ -62,6 +67,9 @@ end
 
 function gacha_module:request_exchange(gacha_id, exchange_index, count, price)
   if self:is_request_draw() then
+    return
+  end
+  if self:try_block_gacha_with_tip() then
     return
   end
   self:set_is_request_draw(true)
@@ -82,6 +90,9 @@ function gacha_module:request_coin_exchange(args)
 end
 
 function gacha_module:request_gacha_accum_reward_claim(gacha_pool_id, index)
+  if self:try_block_gacha_with_tip() then
+    return
+  end
   CsGachaModuleUtil.RequestGachaAccumRewardClaim(gacha_pool_id, index)
 end
 
@@ -107,7 +118,7 @@ function gacha_module:start_draw_show_progress()
     return
   end
   local is_skip_anim = self:is_skip_anim(gacha_id)
-  local is_t0 = activity_cfg.tab == GachaConst.tab.t0
+  local is_t0 = self:is_t0_pool(activity_cfg)
   local is_cloth = activity_cfg.subtab == GachaConst.sub_tab.cloth
   local is_t1_no_replace = activity_cfg.tab == GachaConst.tab.t1_no_replace
   if is_t0 then
@@ -138,9 +149,12 @@ function gacha_module:start_draw_show_progress()
     if is_skip_anim then
       cutscene_finish_callback()
     else
-      gacha_module:show_draw_transition_cover()
+      local function cutscene_start_callback()
+        gacha_module:show_draw_transition_cover()
+      end
+      
       local is_ten = last_draw_rsp_lua.result_infos and #last_draw_rsp_lua.result_infos > 1 or false
-      self:_play_draw_cutscene(is_cloth, is_ten, cutscene_finish_callback)
+      self:_play_draw_cutscene(is_cloth, is_ten, cutscene_finish_callback, cutscene_start_callback)
     end
   elseif is_t1_no_replace then
     gacha_module:open_draw_show_t1()
@@ -149,16 +163,38 @@ function gacha_module:start_draw_show_progress()
   end
 end
 
-function gacha_module:_play_draw_cutscene(is_cloth, is_ten, cutscene_finish_callback)
+function gacha_module:preload_draw_cutscenes()
+  if self._draw_cutscenes_preloaded then
+    return
+  end
+  self._draw_cutscenes_preloaded = true
+  local ids = GachaConst.draw_cutscene_id
+  for _, id in pairs(ids) do
+    CsCutsceneManagerUtil.PreloadResident(id)
+  end
+end
+
+function gacha_module:release_draw_cutscenes()
+  if not self._draw_cutscenes_preloaded then
+    return
+  end
+  self._draw_cutscenes_preloaded = false
+  local ids = GachaConst.draw_cutscene_id
+  for _, id in pairs(ids) do
+    CsCutsceneManagerUtil.ReleaseResident(id)
+  end
+end
+
+function gacha_module:_play_draw_cutscene(is_cloth, is_ten, cutscene_finish_callback, cutscene_start_callback)
   local ids = GachaConst.draw_cutscene_id
   local cutscene_id = is_cloth and (is_ten and ids.cloth_ten or ids.cloth_single) or is_ten and ids.furniture_ten or ids.furniture_single
   if not is_ten then
     local color = gacha_module:_resolve_single_draw_cutscene_color()
-    CsUIUtil.PlayGachaDrawTimeLine(cutscene_id, color, color, false, cutscene_finish_callback, nil, nil)
+    CsUIUtil.PlayGachaDrawTimeLine(cutscene_id, color, color, false, cutscene_finish_callback, cutscene_start_callback, nil)
     return
   end
   local colors = gacha_module:_resolve_ten_draw_cutscene_colors()
-  CsUIUtil.PlayGachaTenDrawTimeLine(cutscene_id, colors, cutscene_finish_callback, nil, nil)
+  CsUIUtil.PlayGachaTenDrawTimeLine(cutscene_id, colors, cutscene_finish_callback, cutscene_start_callback, nil)
 end
 
 function gacha_module:_item_rank_to_cutscene_color(rank)
@@ -267,8 +303,8 @@ function gacha_module:on_gacha_pool_not_in_time()
       GachaConst.page_path.accum_reward
     }
     for i = 1, #sub_pages do
-      local win = UIManagerInstance:is_show(sub_pages[i])
-      if win ~= nil then
+      local win = UIManagerInstance:get_window_by_class(sub_pages[i])
+      if win ~= nil and win.is_active then
         win:close_self()
       end
     end
@@ -339,6 +375,10 @@ function gacha_module:is_draw_result_to_coin(draw_result_info)
   return draw_result_info ~= nil and draw_result_info.IsDuplicate == true and 0 < (draw_result_info.CoinGained or 0)
 end
 
+function gacha_module:is_t0_pool(activity_cfg)
+  return activity_cfg ~= nil and activity_cfg.tab == GachaConst.tab.t0
+end
+
 function gacha_module:is_t0_cloth_pool(activity_cfg)
   return activity_cfg ~= nil and activity_cfg.tab == GachaConst.tab.t0 and activity_cfg.subtab == GachaConst.sub_tab.cloth
 end
@@ -349,6 +389,10 @@ end
 
 function gacha_module:is_cloth_pool(activity_cfg)
   return activity_cfg ~= nil and activity_cfg.subtab == GachaConst.sub_tab.cloth
+end
+
+function gacha_module:is_cloth_exchange_item(item_cfg)
+  return item_cfg ~= nil and (item_cfg.shoptag == GachaConst.shop_category.suit or item_cfg.shoptag == GachaConst.shop_category.scatter)
 end
 
 function gacha_module:get_cloth_core_item(gacha_id)
@@ -374,7 +418,7 @@ function gacha_module:get_item_exchanged_count(gacha_id, item_id, exchanged_map)
   local pool_list = self:get_exchange_shop_list(activity_cfg.gachapoolid)
   for _, pool_cfg in ipairs(pool_list) do
     if pool_cfg.itemid == item_id then
-      return (exchanged_map[pool_cfg.index] or 0) * (pool_cfg.unitcount or 1)
+      return exchanged_map[pool_cfg.index] or 0
     end
   end
   return 0
@@ -406,9 +450,12 @@ function gacha_module:get_pool_exchanged_map(gacha_id, pool_info)
   return exchanged_map
 end
 
-function gacha_module:is_item_owned(gacha_id, item_id, drawn_map, exchanged_map)
+function gacha_module:is_item_unlocked(gacha_id, item_id, drawn_map, exchanged_map)
   if item_id == nil or item_id <= 0 then
     return false
+  end
+  if CsCodexModuleUtil.IsCodexUnlock(item_id) then
+    return true
   end
   drawn_map = drawn_map or self:get_pool_drawn_map(gacha_id)
   if drawn_map[item_id] then
@@ -417,16 +464,16 @@ function gacha_module:is_item_owned(gacha_id, item_id, drawn_map, exchanged_map)
   return 0 < self:get_item_exchanged_count(gacha_id, item_id, exchanged_map)
 end
 
-function gacha_module:get_item_owned_count(gacha_id, item_id, drawn_map, exchanged_map)
-  if item_id == nil or item_id <= 0 then
+function gacha_module:get_item_drawn_and_exchanged_count(gacha_id, itemid, drawn_map, exchanged_map)
+  if itemid == nil or itemid <= 0 then
     return 0
   end
   local owned_count = 0
   drawn_map = drawn_map or self:get_pool_drawn_map(gacha_id)
-  if drawn_map[item_id] then
+  if drawn_map[itemid] then
     owned_count = owned_count + 1
   end
-  owned_count = owned_count + self:get_item_exchanged_count(gacha_id, item_id, exchanged_map)
+  owned_count = owned_count + self:get_item_exchanged_count(gacha_id, itemid, exchanged_map)
   return owned_count
 end
 
@@ -438,7 +485,7 @@ function gacha_module:_count_owned_total(gacha_id, list, predicate, drawn_map, e
     local cfg = list[i]
     if predicate(cfg) then
       total = total + 1
-      if self:is_item_owned(gacha_id, cfg.itemid, drawn_map, exchanged_map) then
+      if self:is_item_unlocked(gacha_id, cfg.itemid, drawn_map, exchanged_map) then
         owned = owned + 1
       end
     end
@@ -502,7 +549,7 @@ function gacha_module:get_exchange_item_state(gacha_id, shop_cfg, exchanged_coun
   if shop_cfg == nil then
     return GachaConst.exchange_state.not_owned
   end
-  local is_owned = self:is_item_owned(gacha_id, shop_cfg.itemid, drawn_map, exchanged_map)
+  local is_owned = self:is_item_unlocked(gacha_id, shop_cfg.itemid, drawn_map, exchanged_map)
   if not is_owned then
     return GachaConst.exchange_state.not_owned
   end
@@ -519,7 +566,7 @@ function gacha_module:get_pool_item_state(gacha_id, pool_cfg, drawn_map, exchang
   if pool_cfg == nil then
     return GachaConst.exchange_state.not_owned_cloth
   end
-  local is_owned = self:is_item_owned(gacha_id, pool_cfg.itemid, drawn_map, exchanged_map)
+  local is_owned = self:is_item_unlocked(gacha_id, pool_cfg.itemid, drawn_map, exchanged_map)
   if not is_owned then
     return GachaConst.exchange_state.not_owned_cloth
   end
@@ -537,7 +584,7 @@ function gacha_module:get_shop_price_info(gacha_id, shop_cfg, drawn_map, exchang
   if shop_cfg == nil then
     return 0, 0, false
   end
-  if (shop_cfg.ownedlock or 0) == 0 and 0 < (shop_cfg.saleprice or 0) and self:is_item_owned(gacha_id, shop_cfg.itemid, drawn_map, exchanged_map) then
+  if (shop_cfg.ownedlock or 0) == 0 and 0 < (shop_cfg.saleprice or 0) and self:is_item_unlocked(gacha_id, shop_cfg.itemid, drawn_map, exchanged_map) then
     return shop_cfg.price, shop_cfg.saleprice, true
   end
   return shop_cfg.price, shop_cfg.price, false
@@ -650,14 +697,14 @@ function gacha_module:get_can_exchangeable_infos(gacha_id)
   local exchange_list = self:get_exchange_shop_list(cfg.gachapoolid)
   local can_exchangeable_items = {}
   for _, exchange_cfg in ipairs(exchange_list) do
-    local exchanged = self:get_item_owned_count(gacha_id, exchange_cfg.itemid, drawn_map, exchanged_map)
+    local exchanged = self:get_item_drawn_and_exchanged_count(gacha_id, exchange_cfg.itemid, drawn_map, exchanged_map)
     local exchange_state = gacha_module:get_exchange_item_state(gacha_id, exchange_cfg, exchanged, drawn_map, exchanged_map)
     local _, sale_price, _ = gacha_module:get_shop_price_info(gacha_id, exchange_cfg, drawn_map, exchanged_map)
     if exchange_state ~= GachaConst.exchange_state.owned_not_exchangeable and convert_coin_count >= sale_price then
       table_insert(can_exchangeable_items, {
         index = exchange_cfg.index,
         item_id = exchange_cfg.itemid,
-        is_owned = 0 < exchanged,
+        is_owned = self:is_item_unlocked(gacha_id, exchange_cfg.itemid, drawn_map, exchanged_map),
         sale_price = sale_price
       })
     end
@@ -790,6 +837,9 @@ function gacha_module:get_tab_groups()
   for _, gtab in ipairs(type_order) do
     local group = group_map[gtab]
     table.sort(group.items, function(a, b)
+      if a.index ~= b.index then
+        return a.index > b.index
+      end
       return a.gachaid < b.gachaid
     end)
     group.title = self:get_tab_title(gtab)
@@ -818,6 +868,199 @@ end
 
 function gacha_module:wrap_style(txt, style_name)
   return string.format("<style=%s>%s</style>", tostring(style_name), tostring(txt))
+end
+
+function gacha_module:refresh_draw_ticket_price(activity_cfg, draw_count, txt_price, img_coin, load_proxy)
+  if activity_cfg == nil then
+    return
+  end
+  local next_draw_index = (self:get_total_draw_count(activity_cfg.gachaid) or 0) + 1
+  local price_cfg, total, cost_item_id = self:calc_draw_cost(activity_cfg, draw_count, next_draw_index)
+  local enough = self:is_coin_enough(cost_item_id, total)
+  local show_txt = tostring(total)
+  if not enough then
+    show_txt = self:wrap_style(show_txt, GachaConst.price_not_enough_style)
+  end
+  UIUtil.set_text(txt_price, show_txt)
+  if not_null(img_coin) then
+    item_module:set_item_icon(img_coin, cost_item_id, nil, nil, load_proxy)
+  end
+end
+
+function gacha_module:do_draw(activity_cfg, is_ten_pull, is_in_result_page)
+  if self:try_block_gacha_with_tip() then
+    return
+  end
+  if activity_cfg == nil then
+    return
+  end
+  local draw_count = is_ten_pull and GachaConst.draw_count.ten or GachaConst.draw_count.once
+  local next_draw_index = (self:get_total_draw_count(activity_cfg.gachaid) or 0) + 1
+  local price_cfg, need_ticket = self:calc_draw_cost(activity_cfg, draw_count, next_draw_index)
+  if price_cfg == nil then
+    return
+  end
+  local ticket_lack = need_ticket - self:get_owned_coin_count(price_cfg.cointype)
+  if ticket_lack <= 0 then
+    self:_enter_draw(activity_cfg, is_ten_pull)
+    return
+  end
+  local coin2 = self:get_exchange_coin_id(price_cfg.cointype)
+  if coin2 <= 0 then
+    Logger.LogError("[GachaPoolPanelBase] 获取兑换货币 id 失败，目标货币 id: " .. tostring(price_cfg.cointype))
+    return
+  end
+  local target_coin_name = item_module:get_item_name_by_id(price_cfg.cointype)
+  local info_data = {
+    is_in_result_page = is_in_result_page,
+    activity_cfg = activity_cfg,
+    is_ten_pull = is_ten_pull,
+    target_coin_id = price_cfg.cointype,
+    target_coin_name = target_coin_name,
+    need_target_coin_count = ticket_lack,
+    source_coin2_id = coin2
+  }
+  local need_cost2 = UIUtil.get_exchange_cost_for_lack(price_cfg.cointype, ticket_lack, coin2)
+  info_data.need_source_coin2_count = need_cost2
+  if self:is_coin_enough(coin2, need_cost2) then
+    self:_show_buy_ticket_popup(info_data)
+  else
+    local lack_coin2 = need_cost2 - self:get_owned_coin_count(coin2)
+    local coin1 = self:get_exchange_coin_id(coin2)
+    if coin1 <= 0 then
+      Logger.LogError("[GachaPoolPanelBase] 获取兑换货币 id 失败，目标货币 id: " .. tostring(coin2))
+      return
+    end
+    local need_coin1 = UIUtil.get_exchange_cost_for_lack(coin2, lack_coin2, coin1)
+    info_data.lack_source_coin2_count = lack_coin2
+    info_data.source_coin1_id = coin1
+    info_data.need_source_coin1_count = need_coin1
+    if self:is_coin_enough(coin1, need_coin1) then
+      self:_show_convert_coin_popup(info_data)
+    else
+      local has_coin1 = self:get_owned_coin_count(coin1)
+      local lack_coin1 = need_coin1 - has_coin1
+      info_data.lack_source_coin1_count = lack_coin1
+      info_data.has_source_coin1_count = has_coin1
+      self:_show_recharge_popup(info_data)
+    end
+  end
+end
+
+function gacha_module:_enter_draw(activity_cfg, is_ten_pull)
+  self:request_draw(activity_cfg.gachaid, is_ten_pull, 0)
+end
+
+function gacha_module:_show_buy_ticket_popup(info_data)
+  local coin2_path = item_module:get_item_icon(info_data.source_coin2_id)
+  local popup = UIUtil.get_confirm_popup()
+  local show_text = UIUtil.get_text_by_id("Gacha_T0_Confirm_Content_03", info_data.need_target_coin_count, info_data.target_coin_name, coin2_path, info_data.need_source_coin2_count)
+  popup:set_texts(show_text, UIUtil.get_text_by_id("Common_Action_Confirm_OK"), UIUtil.get_text_by_id("Common_No"), UIUtil.get_text_by_id("Gacha_T0_Confirm_Title"))
+  popup:set_callbacks(function()
+    self._pending_draw_context = info_data
+    local args = {
+      info_data.target_coin_id,
+      info_data.need_target_coin_count,
+      info_data.source_coin2_id
+    }
+    self:request_coin_exchange(args)
+  end)
+  popup:show()
+end
+
+function gacha_module:_show_convert_coin_popup(info_data)
+  local coin2_path = item_module:get_item_icon(info_data.source_coin2_id)
+  local popup = UIUtil.get_confirm_popup()
+  local show_text = UIUtil.get_text_by_id("Gacha_T0_Confirm_Content_01", info_data.need_target_coin_count, info_data.target_coin_name, coin2_path, info_data.need_source_coin2_count, info_data.need_source_coin1_count)
+  popup:set_texts(show_text, UIUtil.get_text_by_id("Gacha_T0_Confirm_Yes"), UIUtil.get_text_by_id("Gacha_T0_Confirm_No"), UIUtil.get_text_by_id("Gacha_T0_Confirm_Title"))
+  popup:set_currency_type(info_data.target_coin_id, info_data.source_coin2_id, info_data.source_coin1_id)
+  popup:set_callbacks(function()
+    self._pending_draw_context = info_data
+    local args = {
+      info_data.source_coin2_id,
+      info_data.lack_source_coin2_count,
+      info_data.source_coin1_id,
+      info_data.target_coin_id,
+      info_data.need_target_coin_count,
+      info_data.source_coin2_id
+    }
+    self:request_coin_exchange(args)
+  end)
+  popup:show()
+end
+
+function gacha_module:_show_recharge_popup(info_data)
+  local coin2_path = item_module:get_item_icon(info_data.source_coin2_id)
+  local show_text = UIUtil.get_text_by_id("Gacha_T0_Confirm_Content_04", info_data.need_target_coin_count, info_data.target_coin_name, coin2_path, info_data.need_source_coin2_count, info_data.has_source_coin1_count, info_data.lack_source_coin1_count)
+  local is_us_country = UIUtil.is_us_country()
+  if is_us_country then
+    self:show_us_direct_purchase_popup(info_data.activity_cfg.gachaid, info_data.target_coin_id, show_text, info_data.is_in_result_page)
+    return
+  end
+  if curio_emporium_module:try_block_recharge_with_tip(item_module:get_coin_lack_tip(info_data.source_coin1_id)) then
+    return
+  end
+  UIManagerInstance:open("UI/ConfirmView/CommonRechargePromptDialog", {
+    title = UIUtil.get_text_by_id("CommonRechargePromptDialog_Title"),
+    info = show_text,
+    confirm_text = UIUtil.get_text_by_id("Gacha_T0_Confirm_To_TopUp"),
+    lack_amount = info_data.lack_source_coin1_count,
+    coin_ids = {
+      info_data.target_coin_id,
+      info_data.source_coin2_id,
+      info_data.source_coin1_id
+    },
+    confirm_callback = function()
+      curio_emporium_module:open_curio_emporium_page(curio_emporium_module.entrance_tag_type.top_up_mall)
+      if info_data.is_in_result_page then
+        self:close_performance_controller_page()
+      end
+    end
+  })
+end
+
+function gacha_module:on_coin_exchange_result(rsp)
+  local pending_draw_context = self._pending_draw_context
+  self._pending_draw_context = nil
+  if rsp == nil or pending_draw_context == nil then
+    return
+  end
+  self:do_draw(pending_draw_context.activity_cfg, pending_draw_context.is_ten_pull, pending_draw_context.is_in_result_page)
+end
+
+function gacha_module:show_us_direct_purchase_popup(gacha_id, coin_id, title_desc, is_in_result_page)
+  local activity_cfg = self:get_activity_cfg(gacha_id)
+  if activity_cfg == nil then
+    return
+  end
+  if not string.is_valid(title_desc) then
+    local is_t0 = self:is_t0_pool(activity_cfg)
+    title_desc = is_t0 and UIUtil.get_text_by_id("Gacha_FTC_Desc_1") or UIUtil.get_text_by_id("Gacha_FTC_Desc_2")
+  end
+  local show_coins = self:get_pool_show_coins(activity_cfg.pricestrategyid)
+  local currency_types = {}
+  for _, coin_cfg in pairs(show_coins) do
+    table.insert(currency_types, coin_cfg.coinid)
+  end
+  local extra_data = {
+    title_desc = title_desc,
+    items = {
+      {
+        item_id = coin_id,
+        item_desc = UIUtil.get_text_by_id("Gacha_FTC_Desc_3"),
+        on_jump_click = function()
+          return curio_emporium_module:open_curio_emporium_page(curio_emporium_module.entrance_tag_type.gacha)
+        end
+      }
+    },
+    on_jump_callback = function()
+      if is_in_result_page then
+        self:close_performance_controller_page()
+      end
+    end,
+    currency_types = currency_types
+  }
+  common_ui_module:show_redemption_dialog(extra_data)
 end
 
 return gacha_module

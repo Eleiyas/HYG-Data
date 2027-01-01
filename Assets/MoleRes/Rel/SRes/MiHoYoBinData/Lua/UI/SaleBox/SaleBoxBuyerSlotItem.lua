@@ -28,7 +28,8 @@ end
 function M:_on_btn_buy()
   local item = {
     item_cfg_id = self._data.ItemConfigId,
-    num = self._data.ItemCount
+    num = self._data.ItemCount,
+    ColorVariantId = self._data.ColorVariantId or 0
   }
   local price = self._data.UnitPrice
   back_bag_module:show_buy_item_confirm_dialog(UIUtil.get_text_by_id("SaleBox_Buyer_purchaseconfirm1"), back_bag_module.coin_type.gold, price, self._data.ItemCount, item, sale_box_module:get_sale_rule_cfg(self._data.ItemConfigId), UIUtil.get_text_by_id("SaleBox_Seller_cancel"), nil, UIUtil.get_text_by_id("SaleBox_Seller_confirm"), function(buy_count)
@@ -38,7 +39,11 @@ function M:_on_btn_buy()
 end
 
 function M:_on_btn_item()
-  item_module:open_item_info_dialog(self._data.ItemConfigId, self._data.ItemCount, nil)
+  item_module:open_item_info_dialog(self._data.ItemConfigId, self._data.ItemCount, {
+    ConFigID = self._data.ItemConfigId,
+    Count = self._data.ItemCount,
+    ColorVariantId = self._data.ColorVariantId or 0
+  })
 end
 
 function M:_play_buy_vx()
@@ -97,6 +102,13 @@ end
 
 function M:set_lock()
   self._state_group_ui:SetState(3)
+end
+
+function M:set_buy_limit_reached(reached)
+  if is_null(self._btn_buy) then
+    return
+  end
+  self._btn_buy.interactable = not reached
 end
 
 return M

@@ -66,6 +66,7 @@ function M:on_create()
 end
 
 function M:on_enable()
+  GMPro = self
   GMCommand:refresh_data()
   base.on_enable(self)
   self._is_close = false

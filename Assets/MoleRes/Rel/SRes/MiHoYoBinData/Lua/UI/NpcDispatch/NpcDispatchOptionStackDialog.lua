@@ -15,6 +15,29 @@ function M:_refresh()
   base._refresh(self)
 end
 
+function M:_refresh_item_guids()
+  base._refresh_item_guids(self)
+  local unlocked_guids = {}
+  local locked_guids = {}
+  for _, guid in ipairs(self._all_item_guids) do
+    if not is_null(self._locked_guids[guid]) then
+      table.insert(locked_guids, guid)
+    else
+      table.insert(unlocked_guids, guid)
+    end
+  end
+  for _, guid in ipairs(locked_guids) do
+    table.insert(unlocked_guids, guid)
+  end
+  self._all_item_guids = unlocked_guids
+end
+
+function M:_get_item_by_index(index)
+  local item_data = base._get_item_by_index(self, index)
+  item_data.index = index
+  return item_data
+end
+
 function M:_hide_now_select_objs()
   if not_null(self._trans_select) then
     UIUtil.set_active(self._trans_select, false)

@@ -39,15 +39,18 @@ function M:on_disable()
 end
 
 function M:_load_items_cfg_lst()
-  local effect_params = tonumber(self._box_cfg.effectparams)
-  return self:_get_items_cfg_lst(effect_params)
+  if self._box_cfg == nil then
+    Logger.LogWarning(string.format("[GachaGiftBoxDialog] 礼盒 %s 没有 itemusecfg 行", tostring(self._box_id)))
+    return {}
+  end
+  return self:_get_items_cfg_lst(tonumber(self._box_cfg.effectparams))
 end
 
 function M:_setup_static_ui()
   local item_cfg = item_module:get_cfg_by_id(self._box_id)
-  UIUtil.set_text(self._txt_gacha_name, item_cfg.name)
+  UIUtil.set_text(self._txt_gacha_name, item_cfg and item_cfg.name or "")
   local id_cfg = ExcelDataUtil.get_value(typeof(BIdCfg), self._box_id)
-  UIUtil.set_active(self._trans_detail, id_cfg.subtype ~= 1)
+  UIUtil.set_active(self._trans_detail, id_cfg ~= nil and id_cfg.subtype ~= 1)
 end
 
 function M:_refresh_items(items_cfg_lst)
@@ -80,11 +83,23 @@ function M:_get_box_cfg(box_id)
 end
 
 function M:_get_items_cfg_lst(cfg_id)
+  local cfg_lst = {}
+  if cfg_id == nil or cfg_id <= 0 then
+    Logger.LogWarning(string.format("[GachaGiftBoxDialog] 礼盒 %s 解析不出随机池id(effecttype=%s, effectparams=%s),它可能不该走随机礼盒弹窗", tostring(self._box_id), tostring(self._box_cfg and self._box_cfg.effecttype), tostring(self._box_cfg and self._box_cfg.effectparams)))
+    return cfg_lst
+  end
   local all_table = ExcelDataUtil.get_table(typeof(BRandomPoolCfg)) or {}
   local cs_cfg_lst = all_table[cfg_id]
-  local cfg_lst = {}
+  if cs_cfg_lst == nil then
+    Logger.LogWarning(string.format("[GachaGiftBoxDialog] 随机池 %s 在 BRandomPoolCfg 里找不到(本地 Excel 数据是否已同步?)", tostring(cfg_id)))
+    return cfg_lst
+  end
   for _, cfg in ipairs(cs_cfg_lst) do
-    table.insert(cfg_lst, cfg)
+    if item_module:get_cfg_by_id(cfg.configid) == nil then
+      Logger.LogWarning(string.format("[GachaGiftBoxDialog] 随机池 %s 的节点 configid=%s 查不到物品配置,已跳过", tostring(cfg_id), tostring(cfg.configid)))
+    else
+      table.insert(cfg_lst, cfg)
+    end
   end
   table.sort(cfg_lst, function(a, b)
     return item_module:get_cfg_by_id(a.configid).rank > item_module:get_cfg_by_id(b.configid).rank
@@ -93,7 +108,10 @@ function M:_get_items_cfg_lst(cfg_id)
 end
 
 function M:_set_big_pic(item_cfg)
-  item_cfg_data = item_module:get_cfg_by_id(item_cfg.cfg_id)
+  local item_cfg_data = item_module:get_cfg_by_id(item_cfg.cfg_id)
+  if item_cfg_data == nil then
+    return
+  end
   item_module:set_item_big_icon(self._img_big_icon, item_cfg.cfg_id, nil, self:get_load_proxy())
   item_module:set_item_name(self._txt_name, item_cfg.cfg_id)
   self._state_chg_grp:SetState(item_cfg_data.rank)

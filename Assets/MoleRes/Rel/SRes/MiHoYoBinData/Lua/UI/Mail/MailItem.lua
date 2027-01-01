@@ -11,8 +11,8 @@ function M:_add_btn_listener()
   self:bind_callback(self._toggle, pack(self, M._on_toggle))
 end
 
-function M:refresh_item(mail_data, is_select, mail_select_call_back)
-  self._mail_data = mail_data
+function M:refresh_item(mail_vm, is_select, mail_select_call_back)
+  self._mail_vm = mail_vm
   self._mail_select_call_back = mail_select_call_back
   self._toggle.isOn = is_select
   self:_refresh_view()
@@ -26,28 +26,27 @@ function M:_on_toggle(is_on)
     return
   end
   if not is_null(self._mail_select_call_back) then
-    self._mail_select_call_back(self._mail_data)
+    self._mail_select_call_back(self._mail_vm)
   end
   self:_refresh_view()
 end
 
 function M:_refresh_view()
-  if self._mail_data == nil then
+  if self._mail_vm == nil then
     return
   end
-  UIUtil.set_text(self._txt_title, self._mail_data.text_data.title)
-  UIUtil.set_text(self._text_from, self._mail_data.text_data.sender)
+  UIUtil.set_text(self._txt_title, self._mail_vm.raw.text_data.title)
+  UIUtil.set_text(self._text_from, self._mail_vm.raw.text_data.sender)
   if not self._toggle.isOn then
-    local mail_has_reward_not_taken = mails_module:mail_has_reward_not_taken(self._mail_data)
+    local mail_has_reward_not_taken = mail_full_module:vm_has_reward_not_taken(self._mail_vm)
     UIUtil.set_active(self._trans_reward_taken, not mail_has_reward_not_taken)
     UIUtil.set_active(self._trans_reward_un_taken, not mail_has_reward_not_taken)
   end
   local now_second = CsServerTimeModuleUtil.ServerUtcNowTimeStamp()
-  local expiry_time = self._mail_data.expiry_time
+  local expiry_time = self._mail_vm.expire_at
   local day = math.abs(now_second - expiry_time) / 86400
   local expirty_time = os.date("%Y-%m-%d %H:%M:%S", expiry_time)
   local now_time = os.date("%Y-%m-%d %H:%M:%S", now_second)
-  Logger.Log("邮件过期时间 title:" .. self._mail_data.text_data.title .. "  day: " .. tostring(day) .. " time:" .. tostring(expirty_time) .. " now:" .. tostring(now_time))
   if 1 <= day then
     UIUtil.set_text_by_id(self._txt_time, "SystemMailExpiryDay", math.ceil(day))
   elseif day < 1 then
@@ -57,9 +56,9 @@ function M:_refresh_view()
     UIUtil.set_text(self._txt_time, "")
   end
   self:_refresh_red_point()
-  if #self._mail_data.attachment.item_list > 0 then
+  if #self._mail_vm.rewards > 0 then
     self:_refresh_attachment_state(true)
-    local attachment_item_data = self._mail_data.attachment.item_list[1]
+    local attachment_item_data = self._mail_vm.rewards[1]
     local item_id = tonumber(attachment_item_data.id) or 0
     if self:_refresh_gift_item(item_id, attachment_item_data.count) then
       return
@@ -71,7 +70,7 @@ function M:_refresh_view()
 end
 
 function M:_refresh_red_point()
-  local red_point_type, red_num = mails_module:_get_mail_red_point(self._mail_data)
+  local red_point_type = mail_full_module:get_red_point_state(self._mail_vm)
   self._red_point:ShowRedPoint(red_point_type)
 end
 

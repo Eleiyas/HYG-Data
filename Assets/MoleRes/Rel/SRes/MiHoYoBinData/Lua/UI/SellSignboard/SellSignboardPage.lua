@@ -9,6 +9,10 @@ function M:init()
   self._need_refresh_sprite = true
   self._is_close = true
   self._photo_request_version = 0
+  self._translation_enabled = false
+  self._translation_generation = 0
+  self._translation_source = nil
+  self._translated_content = nil
   self._scene_id_list = {
     GameSceneCfg.MainLevelId,
     GameSceneCfg.PlayerHomeId
@@ -66,6 +70,7 @@ end
 function M:on_disable()
   base.on_disable(self)
   self._photo_request_version = self._photo_request_version + 1
+  self._translation_generation = self._translation_generation + 1
   self:clear_photo_data()
   if self._is_edit then
     CsHoldingSignModuleUtil.ExitEditMode()
@@ -74,6 +79,12 @@ function M:on_disable()
       CsToolUtil.UnequipToolSpecificByMakeGuid(guid, self._sign_data.ConfigGuid)
     end
   end
+end
+
+function M:on_close()
+  self._translation_source = nil
+  self._translated_content = nil
+  base.on_close(self)
 end
 
 function M:on_destroy()
@@ -109,6 +120,11 @@ function M:_is_current_signboard_player(guid)
   return not is_null(self._sign_data) and EntityUtil.get_player_entity_guid_by_uid(self._uid) == guid
 end
 
+function M:bind_input_action()
+  base.bind_input_action(self)
+  self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
+end
+
 function M:_add_ui_listener()
   self:bind_callback(self._btn_close, pack(self, M._on_btn_close_click))
   self:bind_callback(self._btn_save, pack(self, M._on_btn_save_click))
@@ -117,6 +133,7 @@ function M:_add_ui_listener()
   self:bind_callback(self._btn_switch, pack(self, M._on_btn_switch_click))
   self:bind_callback(self._btn_report, pack(self, M._on_btn_report_click))
   self:bind_callback(self._btn_upload, pack(self, M._on_btn_upload_click))
+  self:bind_callback(self._toggle_translate, pack(self, M._on_toggle_translate_changed))
   for i, toggle in ipairs(self._toggle_list) do
     self:bind_callback(toggle, function(is_on)
       if is_on then
@@ -226,6 +243,25 @@ function M:_on_btn_switch_click()
 end
 
 function M:_on_btn_report_click()
+  if is_null(self._cur_photo_data) or not self._cur_photo_data.HasCloudFileKey then
+    return
+  end
+  local menus = {
+    {
+      desc = UIUtil.get_text_by_id("Menu_Tip_Off"),
+      valid = true,
+      close = true,
+      call_back_action = pack(self, M._on_menu_report)
+    }
+  }
+  UIManagerInstance:open("UI/Social/CommonMenuDialog", {
+    show_position = CsUIUtil.CalculateCanvasLocalPosition(self._btn_report.transform, UIManagerInstance.canvas_rect, 0.5, 1),
+    state = 1,
+    menus = menus
+  })
+end
+
+function M:_on_menu_report()
   if is_null(self._cur_photo_data) then
     return
   end
@@ -239,6 +275,29 @@ function M:_on_btn_report_click()
     file_key = self._cur_photo_data.cloudFileKey,
     content_version = self._sign_data.ContentVersion
   })
+end
+
+function M:_on_toggle_translate_changed(is_on)
+  self._translation_enabled = is_on
+  self._translation_generation = self._translation_generation + 1
+  local content = self._sign_data and self._sign_data.Desc or ""
+  self._input_text.text = content
+  if not is_on or not string.is_valid(content) then
+    return
+  end
+  if self._translation_source == content and string.is_valid(self._translated_content) then
+    self._input_text.text = self._translated_content
+    return
+  end
+  local generation = self._translation_generation
+  CsChatModuleUtil.TranslateOnce(content, function(success, result, _)
+    if not (success and string.is_valid(result) and not is_null(self.trans) and not self._is_close and not self._is_edit and self._translation_enabled) or generation ~= self._translation_generation or is_null(self._sign_data) or self._sign_data.Desc ~= content then
+      return
+    end
+    self._translation_source = content
+    self._translated_content = result
+    self._input_text.text = result
+  end)
 end
 
 function M:_on_btn_upload_click()
@@ -258,6 +317,10 @@ end
 
 function M:_refresh_ui(reuse_photo)
   self._state_host:SetState(self._is_edit and 0 or 1)
+  self._translation_enabled = false
+  self._translation_generation = self._translation_generation + 1
+  self._toggle_translate:SetIsOnWithoutNotify(false)
+  UIUtil.set_active(self._toggle_translate, not self._is_edit and chat_module:is_translation_available())
   local res_id = self._toggle_list[self._sign_data.ResId] and self._sign_data.ResId or 1
   self:_refresh_toggle_list(res_id)
   self._input_text.text = self._sign_data.Desc

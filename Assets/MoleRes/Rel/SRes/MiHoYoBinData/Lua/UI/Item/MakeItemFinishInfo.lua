@@ -3,6 +3,7 @@ local base = G.UIWindow
 local time_lime_play_def_speed = 1
 local time_lime_play_add_speed = 1.6
 local add_speed_cd = 0.5
+local handbook_page_cls = "UI/Recipe/DIYHandbookNewPage"
 local quality_state = {
   Grey = 0,
   Green = 1,
@@ -14,6 +15,7 @@ function M:init()
   base.init(self)
   self.config.prefab_path = "UI/Item/MakeItemFinishInfo"
   self.config.type = EUIType.Page
+  self.config.scene_prefab_path = "Scene/Map/4_UI/SceneMap_UI_Recipe"
   self._is_close = false
   self._rota_speed = 0
   self._cur_speed_cd = 0
@@ -126,15 +128,16 @@ function M:_prewarm_bg_scene()
   if self._item_id == nil or self._item_id <= 0 then
     return
   end
+  if not self.is_active then
+    self._pending_reveal_after_cutscene = true
+    return
+  end
   self._bg_prewarmed = true
-  BGSceneManagerIns:preload_scene()
-  BGSceneManagerIns:clear_model()
-  BGSceneManagerIns:show_item(self._item_id, self._rect_raw)
-  BGSceneManagerIns:show(function()
-    self._bg_scene_ready = true
-    Logger.Log("MakeItemFinishInfo-->> 显示UI")
-    self:_reveal_ui()
-  end)
+  ModelPreviewManagerIns:hide()
+  ModelPreviewManagerIns:show_item_by_id(self._rect_raw, self._item_id, nil, {
+    view_name = self.__cname
+  })
+  self._bg_scene_ready = true
 end
 
 function M:_reveal_ui()
@@ -151,6 +154,7 @@ function M:_reveal_ui()
   self:_set_time_change_state(false)
   self._canvas_group.alpha = 1
   self.binder:PlayAnimation("MakeItemFinishInfoShowAnim")
+  CsBlackScreenManagerUtil.CloseBlackScreen()
 end
 
 function M:_set_time_change_state(state)
@@ -166,10 +170,6 @@ function M:_set_time_change_state(state)
 end
 
 function M:_cleanup_preview_scene()
-  if BGSceneManagerIns ~= nil then
-    BGSceneManagerIns:hide()
-    BGSceneManagerIns:clear_model()
-  end
   if ModelPreviewManagerIns ~= nil then
     ModelPreviewManagerIns:hide()
   end
@@ -211,18 +211,20 @@ end
 
 function M:bind_input_action()
   base.bind_input_action(self)
-  self:bind_input_and_btn(ActionType.Act.Back, self._btn_close)
+  self:bind_input_and_btn(ActionType.Act.Back, not_null(self._btn_again) and self._btn_again or self._btn_close)
 end
 
 function M:_add_btn_listener()
   self:bind_callback(self._btn_mask, function()
     self:_on_btn_mask_click()
   end)
-  self:bind_callback(self._btn_open_tool_make, function()
-    self:_on_btn_open_tool_make_click()
-  end)
+  if not_null(self._btn_again) then
+    self:bind_callback(self._btn_again, function()
+      self:_on_btn_again_click()
+    end)
+  end
   self:bind_callback(self._btn_close, function()
-    self:_on_btn_open_tool_make_click()
+    self:_on_btn_close_click()
   end)
   self.binder:BindViewCallback(self._rect_raw, EventTriggerType.PointerDown, pack(self, M._on_pointer_down))
   self.binder:BindViewCallback(self._rect_raw, EventTriggerType.PointerUp, pack(self, M._on_pointer_up))
@@ -240,18 +242,19 @@ function M:_on_btn_mask_click()
   end
 end
 
-function M:_on_btn_open_tool_make_click()
+function M:_on_btn_again_click()
   if self._is_close then
     return
   end
   if self:_check_first_make_fishing_rod() then
     self._is_btn_close_click = true
-    self:_end_cmd()
     self:_close()
     return
   end
   self:_close()
-  EventCenter.Broadcast(EventID.LuaOpenToolTableView, nil)
+  if UIManagerInstance:get_window_by_class(handbook_page_cls) == nil then
+    EventCenter.Broadcast(EventID.LuaOpenToolTableView, nil)
+  end
 end
 
 function M:_on_btn_close_click()
@@ -261,6 +264,10 @@ function M:_on_btn_close_click()
   self:_check_first_make_fishing_rod()
   self._is_btn_close_click = true
   self:_close()
+  local handbook = UIManagerInstance:get_window_by_class(handbook_page_cls)
+  if handbook ~= nil then
+    handbook:close_page()
+  end
 end
 
 function M:_on_pointer_down(evt)
@@ -295,11 +302,8 @@ function M:_refresh_ui()
   UIUtil.set_text(self._txt_num, UIUtil.get_text_by_id("multiplication_sign") .. tostring(item_module:get_cur_make_item_num()))
   UIUtil.set_text(self._txt_name, item_module:get_item_name_by_id(self._item_id))
   local recipe_cfg = recipe_module:get_recipe_cfg_by_item_id(self._item_id)
-  if recipe_cfg ~= nil and recipe_cfg.DiyGroupCfg then
-    UIUtil.set_text(self._txt_group, recipe_cfg.DiyGroupCfg.name)
-  else
-    UIUtil.set_text(self._txt_group, "")
-  end
+  local set_cfg = recipe_module:get_group_item_cfg_by_id(recipe_module:get_group_id_by_recipe_cfg(recipe_cfg))
+  UIUtil.set_text(self._txt_group, set_cfg ~= nil and set_cfg.name or "")
 end
 
 function M:_check_first_make_fishing_rod()

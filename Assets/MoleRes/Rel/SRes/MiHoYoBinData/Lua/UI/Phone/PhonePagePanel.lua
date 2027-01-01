@@ -1,17 +1,10 @@
 local M = G.Class("PhonePagePanel", G.UIPanel)
 local base = G.UIPanel
-local two_cross_two_size = "2_2"
-local one_cross_one_size = "1_1"
 local func_item_cls = "UI/Phone/PhonePageFuncItem"
 
 function M:on_create()
   base.on_create(self)
   self._func_tbl = {}
-end
-
-function M:on_disable()
-  base.on_disable(self)
-  self:clear_func_items()
 end
 
 function M:register_events()
@@ -20,57 +13,66 @@ function M:register_events()
 end
 
 function M:set_data(func_cfg_tbl, index)
+  if self._setting_data then
+    self._pending_func_cfg_tbl = func_cfg_tbl
+    self._pending_index = index
+    return
+  end
+  self._setting_data = true
+  self:_apply_func_data(func_cfg_tbl, index)
+  local round = 0
+  while self._pending_func_cfg_tbl ~= nil and round < 2 do
+    round = round + 1
+    local pending_tbl = self._pending_func_cfg_tbl
+    local pending_index = self._pending_index
+    self._pending_func_cfg_tbl = nil
+    self._pending_index = nil
+    self:_apply_func_data(pending_tbl, pending_index)
+  end
+  self._setting_data = false
+end
+
+function M:_apply_func_data(func_cfg_tbl, index)
   if not_null(self._mask) then
     self._mask.enabled = true
   end
   self.index = index
+  local keep = {}
   for _, func_cfg in ipairs(func_cfg_tbl) do
     if not is_null(func_cfg) then
-      local open_state_type = func_cfg.openStateType
-      local func_item = self:create_func_item(open_state_type, func_cfg.buttonName, func_cfg.isBigIcon)
-      if not is_null(func_item) then
-        self._func_tbl[func_cfg.openStateType] = func_item
+      keep[func_cfg.Key] = func_cfg
+    end
+  end
+  for cfg_key, func_item in pairs(self._func_tbl) do
+    if keep[cfg_key] == nil and func_item ~= nil and func_item.is_active and not_null(func_item.trans) then
+      func_item:set_active(false, true)
+    end
+  end
+  local sibling_index = 0
+  for _, func_cfg in ipairs(func_cfg_tbl) do
+    if not is_null(func_cfg) then
+      local cfg_key = func_cfg.Key
+      local func_item = self._func_tbl[cfg_key]
+      if func_item == nil or is_null(func_item.trans) then
+        func_item = self:create_func_item(func_cfg.buttonName)
+        if not is_null(func_item) then
+          self._func_tbl[cfg_key] = func_item
+        end
+      else
+        func_item:set_active(true)
+      end
+      if not is_null(func_item) and not_null(func_item.trans) then
+        func_item.trans:SetSiblingIndex(sibling_index)
+        sibling_index = sibling_index + 1
         func_item:set_data(func_cfg, index)
       end
     end
   end
-  CsCoroutineManagerUtil.InvokeNextFrame(pack(self, M._on_items_created))
-end
-
-function M:_on_items_created()
-  self:_create_empty()
-  self:_refresh_height()
-end
-
-function M:_refresh_height()
-  if is_null(self._app_list_trans) or is_null(self.trans) then
-    return
-  end
-  local grid = UIUtil.find_cmpt(self._app_list_trans, nil, typeof(CS.UnityEngine.UI.GridLayoutGroup))
-  if is_null(grid) then
-    return
-  end
-  if grid.constraint ~= CS.UnityEngine.UI.GridLayoutGroup.Constraint.FixedColumnCount then
-    return
-  end
-  local column = grid.constraintCount
-  if column <= 0 then
-    return
-  end
-  local item_count = 0
-  for i = 0, self._app_list_trans.childCount - 1 do
-    if self._app_list_trans:GetChild(i).gameObject.activeSelf then
-      item_count = item_count + 1
-    end
-  end
-  local row = math.ceil(item_count / column)
-  local height = grid.padding.top + grid.padding.bottom + row * grid.cellSize.y + math.max(0, row - 1) * grid.spacing.y
-  self.trans.sizeDelta = Vector2(self.trans.sizeDelta.x, height)
 end
 
 function M:check_download_animation()
   for _, func_item in pairs(self._func_tbl) do
-    if func_item then
+    if func_item and func_item.is_active then
       func_item:check_unlock_anim()
     end
   end
@@ -82,7 +84,7 @@ end
 
 function M:get_app_trans(entrance_id)
   for _, func_item in pairs(self._func_tbl) do
-    if func_item and func_item:check_entrance_id(entrance_id) then
+    if func_item and func_item.is_active and func_item:check_entrance_id(entrance_id) then
       return func_item.trans
     end
   end
@@ -91,19 +93,6 @@ end
 
 function M:has_app(entrance_id)
   return self:get_app_trans(entrance_id) ~= nil
-end
-
-function M:clear_func_items()
-  for _, item in pairs(self._func_tbl) do
-    self:remove_panel(item)
-  end
-  if not_null(self._app_left_trans) then
-    UIUtil.remove_all_child(self._app_left_trans)
-  end
-  if not_null(self._app_list_trans) then
-    UIUtil.remove_all_child(self._app_list_trans)
-  end
-  self._func_tbl = {}
 end
 
 function M:on_phone_func_anim_hide_other(in_open_state_type)
@@ -116,54 +105,13 @@ function M:on_phone_func_anim_hide_other(in_open_state_type)
   end
 end
 
-function M:_create_empty(func_cfg_tbl)
-  local has_big_item = false
-  for _, func_item in pairs(self._func_tbl) do
-    if not is_null(func_item) and func_item.trans.parent == self._app_left_trans then
-      has_big_item = true
-      break
-    end
-  end
-  if not has_big_item then
-    return
-  end
-  for i = 1, 4 do
-    local func_item = self:create_func_item(OpenStateType.OpenStateNone, "Empty_" .. tostring(i), false)
-    if not is_null(func_item) then
-      local index = 0
-      if i == 1 then
-        index = 0
-      elseif i == 2 then
-        index = 1
-      elseif i == 3 then
-        index = 4
-      elseif i == 4 then
-        index = 5
-      end
-      func_item.trans:SetSiblingIndex(index)
-      print("Set Empty Function Item:" .. tostring(index) .. tostring(func_item.trans.name))
-    end
-  end
-end
-
-function M:create_func_item(open_state_type, name, is_big_icon)
-  local self_trans = self._trans_child_empty
-  local parent_trans = self._app_list_trans
-  if open_state_type ~= OpenStateType.OpenStateNone then
-    if is_big_icon then
-      self_trans = self._trans_child_big
-      parent_trans = self._app_left_trans
-    else
-      self_trans = self._trans_child_small
-    end
-  end
-  local func_trans = UIUtil.load_prefab_set_parent(self_trans, parent_trans, name)
+function M:create_func_item(name)
+  local func_trans = UIUtil.load_prefab_set_parent(self._trans_child_small, self._app_list_trans, name)
   if is_null(func_trans) then
     return nil
   end
   UIUtil.set_active(func_trans, true)
-  local func_item = self:add_panel(func_item_cls, func_trans, self:get_extra_data())
-  return func_item
+  return self:add_panel(func_item_cls, func_trans, self:get_extra_data())
 end
 
 return M

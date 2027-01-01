@@ -11,9 +11,11 @@ end
 
 function planet_tree_module:close()
   planet_tree_module:remove_event()
+  planet_tree_module:cancel_upgrade_cut_scene_wait()
 end
 
 function planet_tree_module:clear_on_disconnect()
+  planet_tree_module:cancel_upgrade_cut_scene_wait()
 end
 
 return planet_tree_module

@@ -1,6 +1,7 @@
 local M = G.Class("MiYouZhuFurnitureEditDetailPanel", G.UIPanel)
 local base = G.UIPanel
 local order_list_panel_cls = "UI/MiYouZhu/MiYouZhuOrderListPanel"
+local FocusMachine = require("UI/UINavigation/FocusMachine")
 
 function M:init()
   base.init(self)
@@ -85,6 +86,7 @@ function M:refresh(order_data)
     end
   end
   UIUtil.set_text(self._txt_favor, favor_tag)
+  self:_refresh_tab_focusability()
 end
 
 function M:set_show_optional(show_optional)
@@ -92,6 +94,90 @@ function M:set_show_optional(show_optional)
   if self._order_data then
     self:refresh(self._order_data)
   end
+end
+
+local REQ_TYPE_BASE = 1
+local REQ_TYPE_EXTRA = 3
+local NAVI_START_TAB = 0
+local NAVI_START_LIST = 1
+
+local function list_expanded(s)
+  return s.list_expanded
+end
+
+local SUB_CFG = {
+  initial = "req_list",
+  states = {
+    tab_bar = {
+      parents = {},
+      can_hold = function(s)
+        return s.any_count > 0 and s.list_expanded
+      end,
+      locate = NAVI_START_TAB,
+      prepare = function(host)
+        if host._navi_router then
+          host._navi_router.startIndex = NAVI_START_TAB
+        end
+      end
+    },
+    req_list = {
+      parents = {"tab_bar"},
+      can_hold = function(s)
+        return s.cur_tab_count > 0 and s.list_expanded
+      end,
+      locate = NAVI_START_LIST,
+      prepare = function(host)
+        if host._navi_router then
+          host._navi_router.startIndex = NAVI_START_LIST
+        end
+      end
+    }
+  }
+}
+
+function M:_count_reqs(optional)
+  if not self._order_data then
+    return 0
+  end
+  local req_list = npc_house_order_module:get_house_order_req_list(self._order_data.OrderCfgId)
+  if not req_list then
+    return 0
+  end
+  local want = optional and REQ_TYPE_EXTRA or REQ_TYPE_BASE
+  local count = 0
+  for _, req_cfg in ipairs(req_list) do
+    if req_cfg.ordertype == want then
+      count = count + 1
+    end
+  end
+  return count
+end
+
+function M:_refresh_tab_focusability()
+  if is_null(self._tab_optional) then
+    return
+  end
+  if self._navi_cell_tab_optional == nil then
+    return
+  end
+  self._navi_cell_tab_optional.interactable = self:_count_reqs(true) > 0
+end
+
+function M:_collect_focus_state()
+  local show_optional = self._show_optional and true or false
+  return {
+    any_count = self:_count_reqs(false) + self:_count_reqs(true),
+    cur_tab_count = self:_count_reqs(show_optional),
+    list_expanded = not is_null(self.holder) and self.holder:is_order_list_expanded() or false
+  }
+end
+
+function M:get_focus_machine()
+  if not self._focus_sm then
+    self._focus_sm = G.New(FocusMachine)
+    self._focus_sm:init(SUB_CFG, self, M._collect_focus_state, self._navi_router)
+  end
+  return self._focus_sm
 end
 
 return M

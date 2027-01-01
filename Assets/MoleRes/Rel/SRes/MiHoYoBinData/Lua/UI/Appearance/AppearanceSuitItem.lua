@@ -30,9 +30,6 @@ function M:refresh(suit_data, index)
     self._suit_data = nil
     UIUtil.set_active(self._obj_empty, suit_data == 0)
     UIUtil.set_active(self._obj_content, false)
-    if not_null(self._img_icon_prismatic) then
-      self._img_icon_prismatic.sprite = nil
-    end
     return
   end
   self._suit_data = suit_data
@@ -46,7 +43,7 @@ function M:refresh(suit_data, index)
   self._name_str = item_module:get_item_name_by_id(suit_id)
   self._is_worn = CsAppearanceManagerUtil.IsSuitWorn(suit_id)
   self._is_new = not red_point_module:is_recorded_with_id(red_point_module.red_point_type.appearance_cloth_new, suit_id)
-  item_module:set_item_big_icon_with_prismatic(self._img_icon, 0, item_cfg, self:get_load_proxy(), self._img_icon_prismatic)
+  item_module:set_item_big_icon(self._img_icon, 0, item_cfg, self:get_load_proxy())
   self._ui_start_group_rank:SetState(item_cfg.rank)
   self:refresh_worn_and_select_state()
   local suit_magic_id = appearance_module:get_suit_magic_id(suit_id)

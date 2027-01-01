@@ -3,6 +3,7 @@ local base = G.UIPanel
 
 function M:init()
   base.init(self)
+  self.config.prefab_path = "UI/LeMiAchieve/LeMiFootprintAchievePanel"
 end
 
 function M:on_create()
@@ -30,6 +31,7 @@ end
 
 function M:on_disable()
   base.on_disable(self)
+  self:clear_reward_achieve_id_map()
 end
 
 function M:on_destroy()
@@ -40,18 +42,17 @@ end
 
 function M:register_events()
   base.register_events(self)
-  self:add_lua_listener(lua_event_module.event_type.finish_achieve_rsp, function(ret_code)
+  self:add_lua_listener(lua_event_module.event_type.finish_achieve_rsp, function(ret_code, achieve_id)
     if ret_code == 0 then
+      self._playing_reward_achieve_id = achieve_id
       self._is_playing_reward_effect = true
       self:stop_scroll_movement()
       self:_refresh_view(false)
       self._is_playing_reward_effect = false
-      self:clear_reward_achieve_id_map()
-    end
-  end)
-  self:add_lua_listener(lua_event_module.event_type.update_achieve_ntf, function(ret_code)
-    if ret_code == 0 then
-      self:stop_scroll_movement()
+      self._playing_reward_achieve_id = nil
+      self:clear_reward_achieve_id(achieve_id)
+    else
+      self:clear_reward_achieve_id(achieve_id)
       self:_refresh_view(false)
     end
   end)
@@ -59,12 +60,14 @@ end
 
 function M:_add_ui_listener()
   self._grid_scroll:RegisterValueChangeAction(pack(self, M._on_scroll_value_change))
-  self:bind_callback(self._btn_position, pack(self, M._on_btn_position_click))
+  self:bind_callback(self._btn_position_down, pack(self, M._on_btn_position_click))
+  self:bind_callback(self._btn_position_up, pack(self, M._on_btn_position_click))
 end
 
 function M:_on_scroll_value_change()
   local show_index, title_index = 0, 0
-  local offset = self._scroll_rect.content.anchoredPosition.y + 1
+  local scroll_y = self._scroll_rect.content.anchoredPosition.y
+  local offset = scroll_y + 1
   for index, height in ipairs(self._cache_height_infos) do
     if 0 < offset then
       title_index = index
@@ -90,15 +93,17 @@ function M:_on_scroll_value_change()
       end
     end
   end
-  UIUtil.set_active(self._trans_fixed_title, self._valid_show_datas[title_index] ~= nil)
+  local show_fixed_title = 1 < scroll_y and self._valid_show_datas[title_index] ~= nil
+  UIUtil.set_active(self._trans_fixed_title, show_fixed_title)
   local padding = self._scroll_mask.padding
-  if self._valid_show_datas[title_index] then
+  if show_fixed_title then
     self:_refresh_fixed_title(title_index, self._valid_show_datas[title_index])
     padding.w = self._trans_fixed_title.rect.height
   else
     padding.w = 0
   end
   self._scroll_mask.padding = padding
+  self:_refresh_position_button()
 end
 
 function M:_refresh_fixed_title(index, show_data)
@@ -128,17 +133,12 @@ function M:_refresh_fixed_title(index, show_data)
 end
 
 function M:_on_btn_position_click()
-  for index, data in ipairs(self._valid_show_datas) do
-    for achieve_index, achieve_id in ipairs(data.achieve_ids) do
-      if le_mi_achievement_module:achieve_is_can_get(achieve_id) then
-        self:stop_scroll_movement()
-        local position_y = self:_index_to_position(index)
-        local _, item = next(self._achieve_group_panel_items)
-        local offset = item:get_offset_by_index(achieve_index)
-        self._grid_scroll._grid:DOAnchorPosY(position_y + offset, 0.5):SetEase(Ease.OutQuad)
-        return
-      end
-    end
+  if self._reward_position_y then
+    self:stop_scroll_movement()
+    self._grid_scroll._grid:DOAnchorPosY(self._reward_position_y, 0.5):SetEase(Ease.OutQuad):OnComplete(function()
+      self:_refresh_position_button()
+    end)
+    return
   end
   UIUtil.show_tips_by_text_id("Lemi_CannotOperate")
 end
@@ -408,15 +408,64 @@ function M:move_to_index(main_group_id, group_id)
 end
 
 function M:_refresh_tab_red_point()
-  local show_redpoint = le_mi_achievement_module:get_achievement_red_point_state()
-  UIUtil.set_active(self._btn_position, show_redpoint)
-  self._position_redpoint:ShowRedPoint(show_redpoint and RedPointType.GiftRP or RedPointType.None)
+  self._reward_position_y, self._reward_item_position_list, self._reward_item_height = self:_get_reward_position_info()
+  self:_refresh_position_button()
   for _, item in ipairs(self._first_tab_items) do
     item:refresh_red_point()
   end
   for _, item in ipairs(self._achieve_group_tab_items) do
     item:refresh_red_point()
   end
+end
+
+function M:_get_reward_position_info()
+  local _, item = next(self._achieve_group_panel_items)
+  if not item then
+    return nil
+  end
+  local position_list = {}
+  local reward_position_y
+  local grid_offset_y = -self._achieve_layout.transform.anchoredPosition.y
+  for index, data in ipairs(self._valid_show_datas) do
+    for achieve_index, achieve_id in ipairs(data.achieve_ids) do
+      if le_mi_achievement_module:achieve_is_can_get(achieve_id) then
+        local position_y = self:_index_to_position(index) + item:get_offset_by_index(achieve_index)
+        reward_position_y = reward_position_y or position_y
+        table.insert(position_list, position_y + grid_offset_y)
+      end
+    end
+  end
+  return reward_position_y, position_list, self._achieve_layout.cellSize.y
+end
+
+function M:_refresh_position_button()
+  local show_redpoint = self._reward_position_y ~= nil
+  local scroll_y = self._grid_scroll._grid.anchoredPosition.y
+  local visible_top = scroll_y + self._scroll_mask.padding.w
+  local visible_bottom = scroll_y + self._scroll_rect.viewport.rect.height - self._scroll_mask.padding.y
+  local nearest_position_y
+  local nearest_distance = math.huge
+  if show_redpoint then
+    for _, position_y in ipairs(self._reward_item_position_list) do
+      if visible_top < position_y + self._reward_item_height and position_y < visible_bottom then
+        show_redpoint = false
+        break
+      end
+      local distance = math.max(visible_top - position_y - self._reward_item_height, position_y - visible_bottom, 0)
+      if nearest_distance > distance then
+        nearest_distance = distance
+        nearest_position_y = position_y
+      end
+    end
+  end
+  if show_redpoint and nearest_position_y then
+    self._reward_position_y = nearest_position_y + self._achieve_layout.transform.anchoredPosition.y
+  end
+  local is_up = show_redpoint and nearest_position_y ~= nil and visible_top > nearest_position_y
+  UIUtil.set_active(self._btn_position_up, is_up)
+  UIUtil.set_active(self._btn_position_down, show_redpoint and not is_up)
+  self._position_redpoint_up:ShowRedPoint(is_up and RedPointType.GiftRP or RedPointType.None)
+  self._position_redpoint_down:ShowRedPoint(not (not show_redpoint or is_up) and RedPointType.GiftRP or RedPointType.None)
 end
 
 function M:stop_scroll_movement()
@@ -431,12 +480,16 @@ function M:clear_reward_achieve_id_map()
   table.clear(self._reward_achieve_id_map)
 end
 
+function M:clear_reward_achieve_id(achieve_id)
+  self._reward_achieve_id_map[achieve_id] = nil
+end
+
 function M:get_reward_achieve_id(achieve_id)
   return self._reward_achieve_id_map[achieve_id]
 end
 
 function M:can_play_reward_effect(achieve_id)
-  return self._is_playing_reward_effect and self._reward_achieve_id_map[achieve_id]
+  return self._is_playing_reward_effect and self._playing_reward_achieve_id == achieve_id and self._reward_achieve_id_map[achieve_id] == true
 end
 
 function M:ensure_need_offset(min, max)

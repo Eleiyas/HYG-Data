@@ -59,6 +59,7 @@ function M:_refresh()
     return
   end
   self._activity_id = tonumber(data.activity_id) or 0
+  self._hide_time = data.hide_time == true
   local introduction_cfg_id = tonumber(data.introduction_cfg_id) or 0
   if introduction_cfg_id <= 0 then
     self:close_self()
@@ -135,19 +136,28 @@ function M:_refresh_time()
     Logger.LogWarning("[ActivityIntroductionDialog] _ui_state_time is missing on prefab.")
     return
   end
+  if self._activity_id == 0 or self._hide_time or self:_is_long_term_activity() then
+    self._ui_state_time:SetState(TIME_STATE.hidden)
+    return
+  end
   local phase_enum = activity_center_module.activity_time_phase
   local phase, remain = activity_center_module:get_activity_time_phase(self._activity_id)
-  if phase == phase_enum.ended then
+  local is_counting = phase == phase_enum.before_start or phase == phase_enum.running
+  if not is_counting or remain <= 0 then
     self._ui_state_time:SetState(TIME_STATE.ended)
     UIUtil.set_text(self._txt_time, UIUtil.get_text_by_id(ENDED_TIME_TEXT_ID))
     return
   end
-  if remain <= 0 then
-    self._ui_state_time:SetState(TIME_STATE.hidden)
-    return
-  end
   self._ui_state_time:SetState(TIME_STATE.show)
   UIUtil.set_text(self._txt_time, UIUtil.format_left_time(remain))
+end
+
+function M:_is_long_term_activity()
+  local cfg = activity_center_module:get_logic_cfg_row(self._activity_id)
+  if is_null(cfg) then
+    return false
+  end
+  return not cfg.istimeranged
 end
 
 return M

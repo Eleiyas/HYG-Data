@@ -68,7 +68,7 @@ function M:set_name(name)
 end
 
 function M:set_icon(icon)
-  item_module:set_item_icon_sprite(self._img_icon, icon, self:get_load_proxy(), self._img_icon_dynamic_prismatic)
+  UIUtil.set_image(self._img_icon, icon, self:get_load_proxy())
 end
 
 function M:set_locked_type_icon(icon)

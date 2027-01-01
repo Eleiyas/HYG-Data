@@ -17,6 +17,10 @@ local function _get_feast_multiplier_param()
   return cfg.paramstr
 end
 
+local function _can_open_packet_page()
+  return Lua3CUtil.can_enter_function_entrance(FunctionEntranceType.Bag, true)
+end
+
 function M:init()
   base.init(self)
   self.config.prefab_path = "UI/MainPage/StrengthBarPanel"
@@ -46,25 +50,16 @@ function M:on_create()
   self:_refresh_quick_food_cache()
   UIUtil.set_active(self._canvas_root, false)
   
-  function self._buff_add_action(target_entity, buff_id, source_entity, new_count)
-    if target_entity.Guid ~= EntityUtil.get_player_entity_guid() then
-      return
-    end
-    self:_buff_add_callback(target_entity, buff_id, source_entity, new_count)
+  function self._buff_add_action(buff_id, source_guid, new_count)
+    self:_buff_add_callback(buff_id, source_guid, new_count)
   end
   
-  function self._buff_change_action(entity, buff_id, last_count, new_count)
-    if entity.Guid ~= EntityUtil.get_player_entity_guid() then
-      return
-    end
-    self:_buff_change_callback(entity, buff_id, last_count, new_count)
+  function self._buff_change_action(buff_id, new_count)
+    self:_buff_change_callback(buff_id, new_count)
   end
   
-  function self._buff_remove_action(entity, buff_id, reason)
-    if entity.Guid ~= EntityUtil.get_player_entity_guid() then
-      return
-    end
-    self:_buff_remove_callback(entity, buff_id, reason)
+  function self._buff_remove_action(buff_id, reason)
+    self:_buff_remove_callback(buff_id, reason)
   end
 end
 
@@ -80,9 +75,9 @@ function M:on_enable()
   end
   self:show_strength_ui(0, false)
   self:_refresh_buff_item()
-  CsGameplayUtilitiesBuffUtil.RegisterOnBuffApplied(true, self._buff_add_action)
-  CsGameplayUtilitiesBuffUtil.RegisterOnBuffStackCountChanged(true, self._buff_change_action)
-  CsGameplayUtilitiesBuffUtil.RegisterOnBuffRemoved(true, self._buff_remove_action)
+  CsGameplayUtilitiesBuffUtil.RegisterOnPlayerBuffApplied(true, self._buff_add_action)
+  CsGameplayUtilitiesBuffUtil.RegisterOnPlayerBuffStackCountChanged(true, self._buff_change_action)
+  CsGameplayUtilitiesBuffUtil.RegisterOnPlayerBuffRemoved(true, self._buff_remove_action)
 end
 
 function M:on_disable()
@@ -100,9 +95,9 @@ function M:on_disable()
   self._waiting_for_lc_stamina = false
   self._last_show_param = nil
   self._last_is_feast = nil
-  CsGameplayUtilitiesBuffUtil.RegisterOnBuffApplied(false, self._buff_add_action)
-  CsGameplayUtilitiesBuffUtil.RegisterOnBuffStackCountChanged(false, self._buff_change_action)
-  CsGameplayUtilitiesBuffUtil.RegisterOnBuffRemoved(false, self._buff_remove_action)
+  CsGameplayUtilitiesBuffUtil.RegisterOnPlayerBuffApplied(false, self._buff_add_action)
+  CsGameplayUtilitiesBuffUtil.RegisterOnPlayerBuffStackCountChanged(false, self._buff_change_action)
+  CsGameplayUtilitiesBuffUtil.RegisterOnPlayerBuffRemoved(false, self._buff_remove_action)
 end
 
 function M:update(deltaTime)
@@ -159,6 +154,11 @@ function M:register_events()
     self:_refresh_quick_food_cache()
     self:_refresh_quick_food_icon()
   end)
+  self:add_evt_listener(EventID.LuaChangePacket, pack(self, M._on_bag_change))
+end
+
+function M:_on_bag_change()
+  self:_refresh_quick_food_icon()
 end
 
 function M:_on_strength_change(is_add)
@@ -184,7 +184,7 @@ function M:_on_bar_view_pointer_down()
   if not self._trans_barview.gameObject.activeInHierarchy then
     return
   end
-  if GameplayUtilities_Avatar.UIDefaultValidatePlayerStates() == false then
+  if not _can_open_packet_page() then
     return
   end
   self._long_press_triggered = false
@@ -210,6 +210,9 @@ function M:_on_bar_view_pointer_up()
 end
 
 function M:_try_open_food_quick_bar()
+  if not _can_open_packet_page() then
+    return false
+  end
   if self.holder.__cname == "QuickPlantPage" then
     quick_plant_module:exit_tps_mode()
     quick_plant_module:close_quick_plant_page()
@@ -395,7 +398,13 @@ function M:_refresh_buff_item()
   if self._tbl_buff_items == nil then
     self._tbl_buff_items = {}
   end
-  local lst_buff_data = list_to_table(CsGameplayUtilitiesBuffUtil.GetPlayerShowActiveBuffs())
+  if self._tbl_got_buff_ids == nil then
+    self._tbl_got_buff_ids = {}
+  end
+  local lst_buff_id = list_to_table(CsGameplayUtilitiesBuffUtil.GetPlayerShowActiveBuffs())
+  for _, id in ipairs(lst_buff_id) do
+    self._tbl_got_buff_ids[id] = true
+  end
   for i = 1, max_show_buff_num do
     local cls = self._tbl_buff_items[i]
     if cls == nil then
@@ -406,11 +415,11 @@ function M:_refresh_buff_item()
         player_module:open_player_buff_dialog(buff_id, cls.trans)
       end)
     end
-    cls:refresh(0, lst_buff_data[i])
+    cls:refresh(lst_buff_id[i], true)
   end
 end
 
-function M:_buff_add_callback(target_entity, buff_id, source_entity, new_count)
+function M:_buff_add_callback(buff_id, source_guid, new_count)
   local add_cls
   local add_index = 0
   for i = 1, max_show_buff_num do
@@ -418,7 +427,8 @@ function M:_buff_add_callback(target_entity, buff_id, source_entity, new_count)
     if 0 >= cls:get_buff_id() then
       add_cls = cls
       add_index = i
-      cls:buff_add(buff_id)
+      cls:buff_add(buff_id, not self._tbl_got_buff_ids[buff_id])
+      self._tbl_got_buff_ids[buff_id] = true
       break
     end
   end
@@ -428,10 +438,7 @@ function M:_buff_add_callback(target_entity, buff_id, source_entity, new_count)
   end
 end
 
-function M:_buff_change_callback(entity, buff_id, last_count, new_count)
-  if last_count <= 0 then
-    return
-  end
+function M:_buff_change_callback(buff_id, new_count)
   if new_count <= 0 then
     return
   end
@@ -444,11 +451,12 @@ function M:_buff_change_callback(entity, buff_id, last_count, new_count)
   end
 end
 
-function M:_buff_remove_callback(entity, buff_id, reason)
+function M:_buff_remove_callback(buff_id, reason)
   for i = 1, max_show_buff_num do
     local cls = self._tbl_buff_items[i]
     if cls:get_buff_id() == buff_id then
       cls:buff_remove()
+      self._tbl_got_buff_ids[buff_id] = false
       break
     end
   end

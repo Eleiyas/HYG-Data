@@ -1,6 +1,7 @@
 local ItemV2Panel = require("UI/Item/ItemV2Panel")
 local M = G.Class("NpcImpressionHallExchangeItem", ItemV2Panel)
 local base = ItemV2Panel
+local GET_VISUAL_STATE = {NOT_OBTAINED = 0, OBTAINED = 1}
 
 function M:init()
   base.init(self)
@@ -8,6 +9,18 @@ function M:init()
   self._on_select = nil
   self._tog = nil
   self._red_point = nil
+  self._tutorial_marker = nil
+end
+
+function M:set_first_exchange_item_tutorial_key(active)
+  if is_null(self._tutorial_marker) then
+    return
+  end
+  if active then
+    self._tutorial_marker:ActiveDynamicTutorialKey(TutorialUIKey.CompanionStar_ExchangeItemFirst)
+  else
+    self._tutorial_marker:DeactiveDynamicTutorialKey()
+  end
 end
 
 function M:on_create()
@@ -18,6 +31,9 @@ function M:on_create()
 end
 
 function M:on_destroy()
+  if not_null(self._tutorial_marker) then
+    self._tutorial_marker:DeactiveDynamicTutorialKey()
+  end
   self._on_select = nil
   base.on_destroy(self)
 end
@@ -30,7 +46,7 @@ end
 
 function M:set_get_state(state)
   if not_null(self._ui_state_group_get) then
-    self._ui_state_group_get:SetState(state or 0)
+    self._ui_state_group_get:SetState((state or 0) == 2 and GET_VISUAL_STATE.OBTAINED or GET_VISUAL_STATE.NOT_OBTAINED)
   end
 end
 

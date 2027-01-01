@@ -46,6 +46,7 @@ function M:_refresh_voice_drop_down_entry(setting_entry, show_name, cur_index)
     return
   end
   self._voice_drop_down = drop_down
+  self:_set_setting_control_interactable(drop_down, setting_entry:CanEnable())
   drop_down:ClearOptions()
   local drop_down_options = SettingPageUtils.s_get_entry_options(setting_entry)
   if drop_down_options ~= nil then
@@ -150,7 +151,7 @@ end
 
 function M:_voice_data_num_text(index, state, progress, remaining, occupied)
   if state == VOICE_STATE_DOWNLOADING then
-    return string.format("%d%%", math.floor(progress * 100))
+    return TextMapFormatUtil.FormatPercentFloor(progress, 0)
   end
   if state == VOICE_STATE_DOWNLOADED then
     if index == self._voice_current_index or occupied <= 0 then

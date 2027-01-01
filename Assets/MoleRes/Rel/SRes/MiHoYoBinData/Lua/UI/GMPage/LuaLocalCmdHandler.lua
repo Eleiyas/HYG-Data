@@ -5,11 +5,11 @@ local function _change_layout(args_tbl)
     return
   end
   if args_tbl[1] == "mobile" then
-    InputManagerIns:change_mode_type(ActionType.ControlModeType.TouchScreen)
+    InputManagerIns:change_mode_type_by_gm(ActionType.ControlModeType.TouchScreen)
   elseif args_tbl[1] == "pc" then
-    InputManagerIns:change_mode_type(ActionType.ControlModeType.KeyboardWithMouse)
+    InputManagerIns:change_mode_type_by_gm(ActionType.ControlModeType.KeyboardWithMouse)
   elseif args_tbl[1] == "ps" then
-    InputManagerIns:change_mode_type(ActionType.ControlModeType.Joypad)
+    InputManagerIns:change_mode_type_by_gm(ActionType.ControlModeType.Joypad)
   end
 end
 

@@ -47,6 +47,9 @@ function M:_on_btn_add_click()
   if self._to_friend_cfg == nil then
     return
   end
+  if social_module:try_block_friend_request_with_tip() then
+    return
+  end
   if back_bag_module:get_item_num(self._to_friend_cfg.addfrienditemid) < self._to_friend_cfg.addfrienditemcount then
     UIUtil.show_tips_by_text_id("PASSER_FRIEND_INSUFFICIENT")
     return

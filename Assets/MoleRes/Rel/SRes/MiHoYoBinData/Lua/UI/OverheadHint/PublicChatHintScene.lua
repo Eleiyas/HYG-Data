@@ -201,8 +201,8 @@ function M:_is_bubble_owner_changed(guid)
     return false
   end
   if owner.is_npc then
-    local entity = GameplayUtilities_Entities.GetNpcByConfigId(owner.uid)
-    return is_null(entity) or entity.Guid ~= guid
+    local npc_guid = GameplayUtilities_Entities.GetNpcEntityGuidByConfigId(owner.uid)
+    return npc_guid ~= guid
   end
   local sync_data = CsSocialModuleUtil.GetPlayerSyncDataByUid(owner.uid)
   return is_null(sync_data) or sync_data.Guid ~= guid
@@ -321,8 +321,8 @@ function M:_add_chat_hint(chat_data, should_translate, chat_record)
     end
     CsChatModuleUtil.RequestTranslateRecord(chat_record, LanguageType.LanguageNone, function(result)
       local translated = not is_null(result) and result.Success and result.TranslatedText or nil
-      if string.is_valid(translated) then
-        self:_resolve_pending_chat(queue, entry, translated, 1)
+      if string.is_valid(translated) and not chat_module:should_hide_original_translation(chat_record, translated) then
+        self:_resolve_pending_chat(queue, entry, chat_module:get_bubble_translation_display_text(translated), 1)
       else
         self:_resolve_pending_chat(queue, entry, chat_data.content, 0)
       end

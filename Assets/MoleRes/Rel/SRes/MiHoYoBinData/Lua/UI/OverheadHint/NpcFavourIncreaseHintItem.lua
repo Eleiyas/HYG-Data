@@ -1,28 +1,5 @@
 local M = G.Class("NpcFavourIncreaseHintItem", G.UIPanel)
 local base = G.UIPanel
-local loading_page_paths = {
-  "UI/Loading/LoadingPage",
-  "UI/Loading/SimpleLoadingPage",
-  "UI/Loading/StarExploreLoadingPage"
-}
-
-local function is_loading_page_showing()
-  for _, page_path in ipairs(loading_page_paths) do
-    if UIManagerInstance:is_show(page_path) ~= nil then
-      return true
-    end
-  end
-  return false
-end
-
-local TipShowStage = {
-  Show = 1,
-  StarFlyIn = 2,
-  Rise = 3,
-  LevelUp = 4,
-  Hide = 5,
-  Finish = 6
-}
 local AnimTrigger = {
   Normal = "normal",
   Normal2 = "normal2",
@@ -36,32 +13,18 @@ local water_line_property_name = "_LineVOffset"
 local animation_frame_rate = 60
 local increase_start_time = 10 / animation_frame_rate
 local increase_duration = 30 / animation_frame_rate
-local MOVE_LOCK_FAILSAFE_SECONDS = 3
 
 function M:init()
   base.init(self)
   self._npc_favour_data = nil
-  self._show_stage = TipShowStage.Finish
-  self._last_show_stage = TipShowStage.Finish
-  self._curr_stage_shown_duration = 0.0
-  self._stars = {}
-  self._favour_level_cfg = nil
-  self._show_stage_duration = 0.3
-  self._water_progress_timer = increase_start_time + increase_duration
-  self._water_progress_setter = nil
   self._cur_exp_percentage = 0
   self._prev_exp_percentage = 0
-  self._transaction_id = 0
-  self._cancelled_transaction_id = -1
-  self._owns_move_input_lock = false
-  self._paused_npc_guid = nil
-  self._wait_loading_data = nil
-  self._loading_timer_generation = 0
-  self:add_evt_listener(EventID.LuaSetLoadingState, pack(self, M._wait_loading_state_ending))
-end
-
-function M:on_create()
-  base.on_create(self)
+  self._water_progress_timer = increase_start_time + increase_duration
+  self._water_progress_setter = nil
+  self._play_token = 0
+  self._on_play_finished = nil
+  self._on_play_aborted = nil
+  self._delay_refresh = false
 end
 
 function M:on_enable()
@@ -69,18 +32,10 @@ function M:on_enable()
   self._npc_favour_data = self._extra_data and self._extra_data.tip_data
 end
 
-function M:on_disable()
-  base.on_disable(self)
-end
-
 function M:on_destroy()
-  self._loading_timer_generation = self._loading_timer_generation + 1
-  self:_resume_owned_npc_ai()
-  UIIdleDetectManagerIns:finish_favour_presentation(self._npc_favour_data)
-  UIIdleDetectManagerIns:finish_favour_presentation(self._wait_loading_data)
-  self._npc_favour_data = nil
-  self._wait_loading_data = nil
-  self:_release_owned_move_input()
+  self._play_token = self._play_token + 1
+  self._on_play_finished = nil
+  self._on_play_aborted = nil
   base.on_destroy(self)
 end
 
@@ -89,13 +44,92 @@ function M:update(deltaTime)
     return
   end
   if self._delay_refresh and self.game_obj.activeInHierarchy then
-    self:refresh(self._npc_favour_data)
+    self:refresh(self._npc_favour_data, self._on_play_finished, self._on_play_aborted)
     self._delay_refresh = false
   end
   if self._delay_refresh then
     return
   end
   self:_update_water_progress(deltaTime)
+end
+
+function M:refresh(tip_data, on_play_finished, on_play_aborted)
+  self._play_token = self._play_token + 1
+  self._on_play_finished = on_play_finished
+  self._on_play_aborted = on_play_aborted
+  self._npc_favour_data = tip_data
+  self.is_showing = true
+  self._delay_refresh = false
+  if not self.game_obj.activeInHierarchy then
+    self._delay_refresh = true
+    return
+  end
+  local max_lv = npc_favour_module:get_npc_max_lv(tip_data.npcId)
+  if self:_init_tip(tip_data, max_lv) then
+    local trigger = self:_resolve_anim_trigger(tip_data, max_lv)
+    self:_set_animator_trigger(trigger, self._play_token)
+  else
+    Logger.Log("好感度等级异常,无法显示动效 lv:" .. tostring(tip_data.level) .. " pre_lv:" .. tostring(tip_data.prevLevel))
+    self:_notify_play_finished(self._play_token)
+  end
+end
+
+function M:stop_play()
+  self._play_token = self._play_token + 1
+  self._on_play_finished = nil
+  self._on_play_aborted = nil
+  self._delay_refresh = false
+  self.is_showing = false
+end
+
+function M:_set_animator_trigger(trigger_name, token)
+  if is_null(self._animator_helper) or not string.is_valid(trigger_name) then
+    self:_notify_play_finished(token)
+    return
+  end
+  CsCoroutineManagerUtil.InvokeNextFrame(function()
+    if token ~= self._play_token then
+      return
+    end
+    if is_null(self.game_obj) or not self.game_obj.activeInHierarchy then
+      self:_notify_play_aborted(token)
+      return
+    end
+    self:_start_water_progress()
+    self._animator_helper:SetTriggerWithCallback(trigger_name, function()
+      if token ~= self._play_token then
+        return
+      end
+      self:_notify_play_finished(token)
+    end, true)
+  end)
+end
+
+function M:_notify_play_finished(token)
+  if token ~= self._play_token then
+    return
+  end
+  self.is_showing = false
+  local on_play_finished = self._on_play_finished
+  self._on_play_finished = nil
+  self._on_play_aborted = nil
+  if on_play_finished then
+    on_play_finished()
+  end
+end
+
+function M:_notify_play_aborted(token)
+  if token ~= self._play_token then
+    return
+  end
+  self.is_showing = false
+  self._delay_refresh = false
+  local on_play_aborted = self._on_play_aborted
+  self._on_play_finished = nil
+  self._on_play_aborted = nil
+  if on_play_aborted then
+    on_play_aborted()
+  end
 end
 
 function M:_ease_in_out_back(t)
@@ -109,79 +143,6 @@ function M:_ease_in_out_back(t)
   return (scaled_time * scaled_time * ((scaled_strength + 1) * scaled_time + scaled_strength) + 2) / 2
 end
 
-function M:_will_show_dialog(tip_data)
-  if tip_data.level > tip_data.prevLevel or tip_data.firstExchange then
-    return npc_favour_module:get_should_show_task(tip_data.npcId, tip_data.level, false)
-  elseif tip_data.hasMission and not tip_data.showLock and tip_data.level < npc_favour_module:get_npc_max_lv(tip_data.npcId) then
-    return npc_favour_module:get_should_show_task(tip_data.npcId, tip_data.level, true)
-  end
-  return false
-end
-
-function M:refresh(tip_data)
-  self._loading_timer_generation = self._loading_timer_generation + 1
-  self:_resume_owned_npc_ai()
-  if self._npc_favour_data ~= nil and self._npc_favour_data ~= tip_data then
-    UIIdleDetectManagerIns:finish_favour_presentation(self._npc_favour_data)
-  end
-  if self._wait_loading_data ~= nil and self._wait_loading_data ~= tip_data then
-    UIIdleDetectManagerIns:finish_favour_presentation(self._wait_loading_data)
-    self._wait_loading_data = nil
-  end
-  self:_release_owned_move_input()
-  self._transaction_id = self._transaction_id + 1
-  self._cancelled_transaction_id = -1
-  self._need_lock_move = self:_will_show_dialog(tip_data)
-  if self._need_lock_move then
-    self:_require_move_input()
-  end
-  EntityUtil.pause_npc_ai(tip_data.npcGuid)
-  self._paused_npc_guid = tip_data.npcGuid
-  self.is_showing = true
-  self._delay_refresh = false
-  self._npc_favour_data = tip_data
-  local max_lv = npc_favour_module:get_npc_max_lv(tip_data.npcId)
-  if not self.game_obj.activeInHierarchy then
-    self._delay_refresh = true
-    return
-  end
-  self._show_stage = TipShowStage.Show
-  if self:_init_tip(tip_data, max_lv) then
-    local trigger = self:_resolve_anim_trigger(tip_data, max_lv)
-    local transaction_id = self._transaction_id
-    self:_set_animator_trigger(trigger, function()
-      self:_hide_item(transaction_id)
-    end, transaction_id)
-  else
-    Logger.Log("好感度等级异常,无法显示动效 lv:" .. tostring(tip_data.level) .. " pre_lv:" .. tostring(tip_data.prevLevel))
-    self:_hide_item(self._transaction_id)
-  end
-end
-
-function M:_set_animator_trigger(trigger_name, call_back, transaction_id)
-  if not_null(self._animator_helper) and string.is_valid(trigger_name) then
-    CsCoroutineManagerUtil.InvokeNextFrame(function()
-      if self:_is_transaction_cancelled(transaction_id) then
-        return
-      end
-      if is_null(self.game_obj) or not self.game_obj.activeInHierarchy then
-        self:cancel_for_overhead_hint_hide()
-        local npc_guid = self._npc_favour_data and self._npc_favour_data.npcGuid
-        if npc_guid and self.holder.tbl_cur_show_hint_item and self.holder.tbl_cur_show_hint_item[npc_guid] == self then
-          self.holder:remove_hint_item(npc_guid)
-        end
-        return
-      end
-      self:_start_water_progress()
-      self._animator_helper:SetTriggerWithCallback(trigger_name, function()
-        if call_back then
-          call_back()
-        end
-      end, true)
-    end)
-  end
-end
-
 function M:_init_tip(tip_data, max_lv)
   local pre_favour_level_cfg = npc_favour_module:get_npc_favour_level_cfg(tip_data.prevLevel, tip_data.npcId)
   local favour_level_cfg = npc_favour_module:get_npc_favour_level_cfg(tip_data.level, tip_data.npcId)
@@ -191,7 +152,7 @@ function M:_init_tip(tip_data, max_lv)
   self._water_progress_setter = nil
   self._prev_exp_percentage = self:_get_exp_percentage(tip_data.prevExp, pre_favour_level_cfg)
   self._cur_exp_percentage = self:_get_exp_percentage(tip_data.exp, favour_level_cfg)
-  if self:_is_level_up() then
+  if self:_is_level_up(tip_data) then
     self._cur_exp_percentage = 1
   end
   if max_lv <= tip_data.prevLevel then
@@ -205,74 +166,6 @@ function M:_init_tip(tip_data, max_lv)
   local add_num_text = tip_data.delta > 0 and "+" .. tip_data.delta or ""
   UIUtil.set_text(self._txt_add_num, add_num_text)
   return true
-end
-
-function M:_is_transaction_cancelled(transaction_id)
-  return transaction_id ~= self._transaction_id or transaction_id == self._cancelled_transaction_id
-end
-
-function M:_release_owned_move_input()
-  if not self._owns_move_input_lock then
-    return
-  end
-  self._owns_move_input_lock = false
-  self:_stop_move_lock_failsafe()
-  EntityUtil.set_player_move(true)
-end
-
-function M:_require_move_input()
-  if self._owns_move_input_lock then
-    return
-  end
-  self._owns_move_input_lock = true
-  self:_start_move_lock_failsafe()
-  EntityUtil.set_player_move(false)
-end
-
-function M:_start_move_lock_failsafe()
-  self:_stop_move_lock_failsafe()
-  self._move_lock_failsafe_timer = CsTimerManagerUtil.StartTimer(MOVE_LOCK_FAILSAFE_SECONDS, function()
-    self._move_lock_failsafe_timer = nil
-    if not self._owns_move_input_lock then
-      return
-    end
-    local npc_guid = self._npc_favour_data and self._npc_favour_data.npcGuid
-    local transaction_id = self._transaction_id
-    self:_release_owned_move_input()
-    Logger.LogError(string.format("[MoveLockFailsafe] NpcFavourIncreaseHintItem 3s未释放强制解锁 guid=%s tx=%s", tostring(npc_guid), tostring(transaction_id)))
-  end, 0, 1)
-end
-
-function M:_stop_move_lock_failsafe()
-  if self._move_lock_failsafe_timer == nil then
-    return
-  end
-  CsTimerManagerUtil.StopTimer(self._move_lock_failsafe_timer)
-  self._move_lock_failsafe_timer = nil
-end
-
-function M:_resume_owned_npc_ai()
-  if self._paused_npc_guid == nil then
-    return
-  end
-  local npc_guid = self._paused_npc_guid
-  self._paused_npc_guid = nil
-  EntityUtil.resume_npc_ai(npc_guid)
-end
-
-function M:cancel_for_overhead_hint_hide()
-  self._loading_timer_generation = self._loading_timer_generation + 1
-  if self._cancelled_transaction_id == self._transaction_id then
-    return
-  end
-  self._cancelled_transaction_id = self._transaction_id
-  self.is_showing = false
-  self._delay_refresh = false
-  self:_resume_owned_npc_ai()
-  UIIdleDetectManagerIns:finish_favour_presentation(self._npc_favour_data)
-  UIIdleDetectManagerIns:finish_favour_presentation(self._wait_loading_data)
-  self._wait_loading_data = nil
-  self:_release_owned_move_input()
 end
 
 function M:_get_exp_percentage(exp, favour_level_cfg)
@@ -309,37 +202,8 @@ function M:_set_water_progress(property_setter, progress)
   end
 end
 
-function M:_hide_item(transaction_id)
-  if self:_is_transaction_cancelled(transaction_id) then
-    return
-  end
-  self.is_showing = false
-  self.holder:remove_hint_item(self._npc_favour_data.npcGuid)
-end
-
-function M:on_hint_remove()
-  local transaction_id = self._transaction_id
-  self:_resume_owned_npc_ai()
-  local npc_favour_data_cache = self._npc_favour_data
-  InputManagerIns:unlock_input(input_lock_from.Common)
-  if self:_is_transaction_cancelled(transaction_id) then
-    if npc_favour_data_cache == self._npc_favour_data then
-      self._npc_favour_data = nil
-    end
-    return
-  end
-  if is_loading_page_showing() then
-    self._wait_loading_data = npc_favour_data_cache
-    self:_release_owned_move_input()
-  else
-    CsCoroutineManagerUtil.InvokeNextFrame(function()
-      self:_show_tips(npc_favour_data_cache, transaction_id)
-    end)
-  end
-end
-
 function M:_resolve_anim_trigger(tip_data, max_lv)
-  if self:_is_level_up() then
+  if self:_is_level_up(tip_data) then
     if tip_data.level == max_lv then
       return AnimTrigger.Upgrade2
     end
@@ -360,8 +224,8 @@ function M:_resolve_anim_trigger(tip_data, max_lv)
   return AnimTrigger.Normal
 end
 
-function M:_is_level_up()
-  return self._npc_favour_data.level > self._npc_favour_data.prevLevel or self._npc_favour_data.firstExchange
+function M:_is_level_up(tip_data)
+  return tip_data.level > tip_data.prevLevel or tip_data.firstExchange
 end
 
 function M:_should_play_lock_after_normal(tip_data)
@@ -373,67 +237,6 @@ function M:_should_play_lock_after_normal(tip_data)
     return false
   end
   return tip_data.exp >= favour_level_cfg.favorupexp
-end
-
-function M:_wait_loading_state_ending(is_loading)
-  if is_loading then
-    self._loading_timer_generation = self._loading_timer_generation + 1
-    return
-  end
-  local npc_favour_data_cache = self._wait_loading_data
-  local transaction_id = self._transaction_id
-  if npc_favour_data_cache then
-    self._loading_timer_generation = self._loading_timer_generation + 1
-    local generation = self._loading_timer_generation
-    local try_show
-    
-    function try_show()
-      if generation ~= self._loading_timer_generation or transaction_id == self._cancelled_transaction_id or self._wait_loading_data ~= npc_favour_data_cache then
-        return
-      end
-      if is_null(self.game_obj) then
-        self:_release_owned_move_input()
-        UIIdleDetectManagerIns:finish_favour_presentation(npc_favour_data_cache)
-        self._wait_loading_data = nil
-        return
-      end
-      if is_loading_page_showing() then
-        CsTimerManagerUtil.StartTimer(0.5, try_show, 0, 1)
-        return
-      end
-      self:_show_tips(npc_favour_data_cache, transaction_id)
-      if self._wait_loading_data == npc_favour_data_cache then
-        self._wait_loading_data = nil
-      end
-    end
-    
-    CsTimerManagerUtil.StartTimer(2, try_show, 0, 1)
-  end
-end
-
-function M:_show_tips(npc_favour_data_cache, transaction_id)
-  if transaction_id == self._cancelled_transaction_id then
-    return
-  end
-  if transaction_id == self._transaction_id then
-    self:_release_owned_move_input()
-  end
-  local dialog_shown = false
-  if npc_favour_data_cache and (npc_favour_data_cache.level > npc_favour_data_cache.prevLevel or npc_favour_data_cache.firstExchange) then
-    if npc_favour_module:get_should_show_task(npc_favour_data_cache.npcId, npc_favour_data_cache.level, false) then
-      EventCenter.Broadcast(EventID.showFavourTip, npc_favour_data_cache)
-      dialog_shown = true
-    end
-  elseif npc_favour_data_cache and npc_favour_data_cache.hasMission and not npc_favour_data_cache.showLock and npc_favour_data_cache.level < npc_favour_module:get_npc_max_lv(npc_favour_data_cache.npcId) and npc_favour_module:get_should_show_task(npc_favour_data_cache.npcId, npc_favour_data_cache.level, true) then
-    EventCenter.Broadcast(EventID.ShowFavorTaskTips, npc_favour_data_cache)
-    dialog_shown = true
-  end
-  if not dialog_shown and transaction_id == self._transaction_id then
-    UIIdleDetectManagerIns:finish_favour_presentation(npc_favour_data_cache)
-  end
-  if npc_favour_data_cache == self._npc_favour_data then
-    self._npc_favour_data = nil
-  end
 end
 
 return M

@@ -1,12 +1,6 @@
 local M = G.Class("GachaExchangeItem", G.UIPanel)
 local base = G.UIPanel
 local coin_item_view_cls = common_ui_module.common_coin_item_view_cls
-local item_type = {
-  Normal = 0,
-  Recipe = 1,
-  AppearanceCard = 3,
-  Suit = 5
-}
 
 function M:init()
   base.init(self)
@@ -54,33 +48,36 @@ end
 
 function M:_refresh_icon(item_cfg)
   local item_id = item_cfg.itemid
-  local cur_item_type = item_type.Normal
-  if item_module:item_is_recipe(item_id) then
-    cur_item_type = item_type.Recipe
-  end
-  self._ui_state_item_type:SetState(cur_item_type)
+  self._ui_state_item_type:SetState(item_module:get_card_item_show_type(item_id))
   local rank = item_module:get_item_quality_by_id(item_id) or 0
   self._state_group_quality:SetState(rank)
-  item_module:set_item_big_icon_with_prismatic(self._img_icon, item_id, nil, self:get_load_proxy(), self._img_icon_prismatic)
+  item_module:set_item_big_icon(self._img_icon, item_id, nil, self:get_load_proxy())
 end
 
 function M:_refresh_owned(item_cfg, drawn_map, exchanged_map)
   local gacha_id = gacha_module:get_cur_gacha_id()
-  local show_item_num = ""
-  if item_cfg.unitcount and item_cfg.unitcount > 1 then
-    show_item_num = tostring(item_cfg.unitcount)
+  local is_more_than_one = item_cfg.unitcount and item_cfg.unitcount > 1
+  if is_more_than_one then
+    local show_item_num = string.format("<size=20>x</size>%d", item_cfg.unitcount)
+    UIUtil.set_text(self._txt_item_num, show_item_num)
   end
-  UIUtil.set_text(self._txt_item_num, show_item_num)
+  UIUtil.set_active(self._number_tip, is_more_than_one)
   UIUtil.set_text(self._txt_item_name, item_cfg.name)
-  local owned_count = gacha_module:get_item_owned_count(gacha_id, item_cfg.itemid, drawn_map, exchanged_map)
-  UIUtil.set_text_by_id(self._txt_owner_num, "Gacha_T0_ClothShop_ItemObtainNum", tostring(owned_count))
+  local exchanged_count = gacha_module:get_item_drawn_and_exchanged_count(gacha_id, item_cfg.itemid, drawn_map, exchanged_map)
   local state = GachaConst.exchange_state.not_owned
   if self._is_exchange then
-    state = gacha_module:get_exchange_item_state(gacha_id, item_cfg, owned_count, drawn_map, exchanged_map)
+    state = gacha_module:get_exchange_item_state(gacha_id, item_cfg, exchanged_count, drawn_map, exchanged_map)
   else
     state = gacha_module:get_pool_item_state(gacha_id, item_cfg, drawn_map, exchanged_map)
   end
   self._ui_state_owner:SetState(state)
+  local is_exchange_cloth = gacha_module:is_cloth_exchange_item(item_cfg)
+  local is_unlock = state ~= GachaConst.exchange_state.not_owned and state ~= GachaConst.exchange_state.not_owned_cloth
+  if not is_exchange_cloth and is_unlock then
+    local owned_count = back_bag_module:get_item_num(item_cfg.itemid) or 0
+    UIUtil.set_text_by_id(self._txt_owner_num, "Gacha_T0_ClothShop_ItemObtainNum", tostring(owned_count))
+  end
+  UIUtil.set_active(self._txt_owner_num, not is_exchange_cloth and is_unlock)
 end
 
 function M:_refresh_price(shop_cfg, drawn_map, exchanged_map)
@@ -103,7 +100,8 @@ function M:_refresh_price(shop_cfg, drawn_map, exchanged_map)
   end
   self._coin_view:set_active(true)
   local token_id = shop_cfg.cointype or 0
-  local price, discount_price, is_discount = gacha_module:get_shop_price_info(gacha_module:get_cur_gacha_id(), shop_cfg, drawn_map, exchanged_map)
+  local gacha_id = gacha_module:get_cur_gacha_id()
+  local price, discount_price, is_discount = gacha_module:get_shop_price_info(gacha_id, shop_cfg, drawn_map, exchanged_map)
   self._discount_price = discount_price
   UIUtil.set_text(self._txt_coin_num_original, is_discount and tostring(price) or "")
   self._coin_view:set_data({
@@ -124,7 +122,7 @@ function M:_refresh_price(shop_cfg, drawn_map, exchanged_map)
     local show_discount = is_discount and 0 < price
     UIUtil.set_active(self._discount_tip, show_discount)
     if show_discount then
-      local discount_rate = math.ceil((price - discount_price) / price * 100)
+      local discount_rate = math.floor((price - discount_price) / price * 100)
       UIUtil.set_text(self._txt_discount_rate, "-" .. tostring(discount_rate) .. "%")
     end
   end

@@ -32,6 +32,13 @@ function M:on_create()
   self:_add_ui_listener()
   UIUtil.set_active(self._rect_input_history_group, false)
   UIUtil.set_active(self._btn_del_search, false)
+  UIUtil.set_active(self._btn_search, false)
+  if not_null(self.rect_trans) then
+    self.rect_trans.anchorMin = Vector2(1, 1)
+    self.rect_trans.anchorMax = Vector2(1, 1)
+    local pos = self.rect_trans.anchoredPosition
+    self.rect_trans.anchoredPosition = Vector2(-70, pos.y)
+  end
   local cfg = ExcelDataUtil.get_value(typeof(BXhsConstantCfg), 1)
   if cfg then
     self._input_field_search.maxCharacters = cfg.searchkeywordcharslimit
@@ -215,7 +222,7 @@ function M:_refresh_mode_ui()
   local is_none = not is_search and not is_filter
   UIUtil.set_active(self._rect_search_group, is_search)
   UIUtil.set_active(self._rect_filter_group, is_filter)
-  UIUtil.set_active(self._btn_search, is_none)
+  UIUtil.set_active(self._btn_search, false)
   UIUtil.set_active(self._btn_filter_tag, is_none)
   if is_search then
     local has_text = (self._input_field_search.text or "") ~= ""

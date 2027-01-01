@@ -43,20 +43,44 @@ function M:resume_close_timer()
   self:_arm_hud_close_timer()
 end
 
+function M:on_open()
+  base.on_open(self)
+  hud_info_module:set_occupant(self.holder and self.holder._area_type, true)
+end
+
+function M:on_close()
+  base.on_close(self)
+  hud_info_module:set_occupant(self.holder and self.holder._area_type, false)
+end
+
 function M:on_disable()
   base.on_disable(self)
   CoolDownManagerIns:unregister(self)
   self:release_focus()
 end
 
+local function joystick_func(func)
+  return function()
+    if InputManagerIns:is_joystick() then
+      func()
+      return true
+    end
+    return false
+  end
+end
+
 function M:_bind_joystick_input(agree_btn, refuse_btn)
-  self:bind_focus_action(ActionType.Act.FocusHUDInfo, ActionType.EType.ButtonLongPressed)
+  self:bind_focus_action(ActionType.Act.FocusHUDInfo)
   self:bind_unfocus_action(ActionType.Act.Back)
   if not_null(agree_btn) then
-    self:bind_input_and_btn(ActionType.Act.ButtonSouth, agree_btn)
+    self:bind_input_and_fun(ActionType.Act.ButtonSouth, joystick_func(function()
+      agree_btn.onClick:Invoke()
+    end))
   end
   if not_null(refuse_btn) then
-    self:bind_input_and_btn(ActionType.Act.ButtonWest, refuse_btn)
+    self:bind_input_and_fun(ActionType.Act.ButtonWest, joystick_func(function()
+      refuse_btn.onClick:Invoke()
+    end))
   end
   self:bind_focus_bypassed_action(ActionType.Act.Bag)
   self:_refresh_joystick_hint(self:is_focused())

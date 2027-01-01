@@ -15,6 +15,7 @@ local tag_states = {
 local npc_cloth_states = {normal = 0, npc_cloth = 1}
 local M = G.Class("PacketStackItem", G.UIPanel)
 local base = G.UIBase
+local color_util = gelian_market_module.color_util
 
 function M:on_create()
   base.on_create(self)
@@ -29,6 +30,9 @@ function M:on_create()
   self._cur_item_select_type = back_bag_module.packet_item_select_type.one_selected
   self._cls = item_module:init_item_cls(self._content, item_module.quality_ui_type.def)
   self._player_buff_item = self:add_panel(player_module.player_buff_item_cls_name, self._trans_player_buff_item)
+  if not_null(self._obj_trend) then
+    self._img_trend_arrow = UIUtil.find_cmpt(self._obj_trend.transform, "obj_icon_arrow", typeof(ImageEx))
+  end
   self:_add_ui_listener()
 end
 
@@ -56,6 +60,10 @@ function M:refresh()
   self._cur_item_select_type = self._item_data.item_select_type or back_bag_module.packet_item_select_type.one_selected
   self._is_lock = self._item_data.is_lock or self._item_data.dynamic_lock_state
   self._first_item = self._item_data.server_data.firstItem
+  if is_null(self._first_item) then
+    self:_refresh_empty()
+    return
+  end
   self:_refresh_npc_cloth_state()
   if is_null(self._first_item.cfg) then
     return
@@ -86,7 +94,6 @@ function M:refresh()
   self:_refresh_foodmarket_up()
   self:_set_npc_icon(self._npc_id)
   self:_refresh_tag_ui()
-  self:_refresh_lustrous_ui()
   self:_refresh_buff_ui()
 end
 
@@ -126,14 +133,6 @@ function M:_refresh_tag_ui()
     tag_state = tag_states.tag_perfect
   end
   self._ui_state_group_tag:SetState(tag_state)
-end
-
-function M:_refresh_lustrous_ui()
-  if self._first_item.ColorVariantId > 0 then
-    self._ui_state_group_lustrous:SetState(1)
-  else
-    self._ui_state_group_lustrous:SetState(0)
-  end
 end
 
 function M:_refresh_empty()
@@ -245,37 +244,40 @@ end
 
 function M:is_new()
   if self._item_data.is_show_new_tag and not is_null(self._item_data.server_data) then
-    return not red_point_module:is_recorded_with_id(red_point_module.red_point_type.bag_new_tag, self._first_item.ConFigID)
+    return self._item_data.is_new_tag_visible == true
   end
   return false
 end
 
 function M:refresh_new_tag()
-  if self._item_data.is_show_new_tag then
-    local is_has = red_point_module:is_recorded_with_id(red_point_module.red_point_type.bag_new_tag, self._first_item.ConFigID)
-    UIUtil.set_active(self._obj_new, not is_has)
-  else
-    UIUtil.set_active(self._obj_new, false)
-  end
+  UIUtil.set_active(self._obj_new, self:is_new())
 end
 
 function M:_refresh_foodmarket_up()
   if is_null(self._trans_foodmarket_up) then
     return
   end
-  local is_up = gelian_market_module.up_helper.get_up_info(self._first_item)
+  local is_up = gelian_market_module.season_up_util.get_up_info(self._first_item)
   UIUtil.set_active(self._trans_foodmarket_up, is_up == true)
 end
 
 function M:refresh_trend()
-  local trend_value = gelian_market_module.sell_adapter.calc_display_trend_value(self._item_data.trend_value, self._item_data.server_data)
+  local bag_show_tag = back_bag_module.bag_show_type.none
+  if self.holder and self.holder.holder then
+    bag_show_tag = self.holder.holder.bag_show_type
+  end
+  if bag_show_tag ~= back_bag_module.bag_show_type.gelian_market then
+    UIUtil.set_active(self._obj_trend, false)
+    return
+  end
+  local trend_value = gelian_market_module.sell_util.get_display_trend_value(self._item_data.trend_value, self._item_data.server_data)
   local is_show = trend_value and trend_value ~= 0 and trend_value ~= 100
   UIUtil.set_active(self._obj_trend, is_show)
   if is_show then
-    if trend_value < 100 then
-      self._ui_state_trend:SetState(1)
-    elseif 100 < trend_value then
-      self._ui_state_trend:SetState(0)
+    local is_rise = 100 < trend_value
+    self._ui_state_trend:SetState(is_rise and 0 or 1)
+    if not_null(self._obj_trend) and not_null(self._img_trend_arrow) then
+      UIUtil.set_image_color(self._img_trend_arrow, color_util.get_direction_color_key(is_rise, true))
     end
   end
 end

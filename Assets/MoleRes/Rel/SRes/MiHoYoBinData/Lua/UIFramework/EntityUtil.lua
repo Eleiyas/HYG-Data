@@ -101,20 +101,64 @@ local function create_biota_preview_entity(cfg_id, callback)
   return CsUIUtil.CreateBiotaPreviewEntity(cfg_id, callback)
 end
 
-local function create_model_preview_entity(cfg_id, on_model_ready_callback, on_display_ready_callback)
-  return CsUIUtil.CreateModelPreviewEntity(cfg_id, on_model_ready_callback, on_display_ready_callback)
+local function create_ui_preview_display_root(cfg_id, anchor)
+  return CsDisplayUtil.CreateUIPreviewDisplayRoot(cfg_id, anchor)
+end
+
+local function subscribe_display_root_state(guid, on_state_changed)
+  CsDisplayUtil.SubscribeDisplayRootState(guid, on_state_changed)
+end
+
+local function get_display_root_degrade_reason(guid)
+  return CsDisplayUtil.GetDisplayRootDegradeReason(guid)
+end
+
+local function destroy_display_root(guid)
+  return CsDisplayUtil.DestroyDisplayRoot(guid)
+end
+
+local function switch_display_item(guid, cfg_id)
+  return CsDisplayUtil.SwitchDisplayItem(guid, cfg_id)
+end
+
+local function get_display_root_state(guid)
+  return CsDisplayUtil.GetDisplayRootState(guid)
+end
+
+local function get_display_preview_asset_path(cfg_id)
+  return CsDisplayUtil.GetPreviewAssetPath(cfg_id)
+end
+
+local function set_display_root_visible(guid, visible)
+  CsDisplayUtil.SetDisplayRootVisible(guid, visible)
+end
+
+local function get_display_root_local_bounds(guid)
+  return CsDisplayUtil.GetDisplayRootLocalBounds(guid)
+end
+
+local function get_display_root_bounds(guid)
+  return CsDisplayUtil.TryGetDisplayRootBounds(guid)
+end
+
+local function get_display_rack_local_bounds(guid)
+  return CsDisplayUtil.GetDisplayRackLocalBounds(guid)
+end
+
+local function get_display_rack_bounds(guid)
+  return CsDisplayUtil.TryGetDisplayRackBounds(guid)
+end
+
+local function is_display_state_success(state)
+  return CsDisplayUtil.IsStateSuccess(state)
+end
+
+local function is_display_state_visible(state)
+  return CsDisplayUtil.IsStateVisible(state)
 end
 
 local function destroy_entity_by_guid(guid)
   return CsUIUtil.DestroyEntityByGuid(guid)
-end
-
-local function stop_ability(guid, layer, callback)
-  return CsUIUtil.StopAbility(guid, layer, callback)
-end
-
-local function can_activate_ui_ability(ability_name)
-  return CsUIUtil.CanActivateUIAbility(ability_name)
 end
 
 local function start_ui_ability(ability_name)
@@ -123,6 +167,10 @@ end
 
 local function stop_ui_ability(ability_name)
   CsUIUtil.StopUIAbility(ability_name)
+end
+
+local function stop_phone_ability(ability_name)
+  CsUIUtil.StopPhoneAbility()
 end
 
 local function create_virtual_npc(cfg_id, init_pos, init_rotation, on_main_game_obj_init, on_atl_init, lock_position)
@@ -166,6 +214,10 @@ end
 
 local function get_plant_info_by_guid(guid)
   return CsUIUtil.GetPlantInfoByCropStatPanelGuid(guid)
+end
+
+local function get_flower_info_by_guid(guid)
+  return CsUIUtil.GetFlowerInfoByGuid(guid)
 end
 
 local function get_crop_care_record_info_by_guid(guid)
@@ -252,8 +304,8 @@ local function get_npc_guid_by_config_id(npc_id)
   return CsUIUtil.GetNpcGuidByConfigId(npc_id)
 end
 
-local function create_perform_player(use_real_player, callback)
-  return CsUIUtil.CreatePerformPlayer(use_real_player, callback)
+local function create_perform_player(use_real_player, callback, skip_dressup_holdable)
+  return CsUIUtil.CreatePerformPlayer(use_real_player, callback, skip_dressup_holdable == true)
 end
 
 local function put_on_avatar_by_real_player(guid)
@@ -290,7 +342,20 @@ EntityUtil.is_player_run_active = is_player_run_active
 EntityUtil.is_player_limit_run = is_player_limit_run
 EntityUtil.stop_avavar_move = stop_avavar_move
 EntityUtil.create_biota_preview_entity = create_biota_preview_entity
-EntityUtil.create_model_preview_entity = create_model_preview_entity
+EntityUtil.create_ui_preview_display_root = create_ui_preview_display_root
+EntityUtil.subscribe_display_root_state = subscribe_display_root_state
+EntityUtil.get_display_root_degrade_reason = get_display_root_degrade_reason
+EntityUtil.destroy_display_root = destroy_display_root
+EntityUtil.switch_display_item = switch_display_item
+EntityUtil.get_display_root_state = get_display_root_state
+EntityUtil.get_display_preview_asset_path = get_display_preview_asset_path
+EntityUtil.set_display_root_visible = set_display_root_visible
+EntityUtil.get_display_root_local_bounds = get_display_root_local_bounds
+EntityUtil.get_display_root_bounds = get_display_root_bounds
+EntityUtil.get_display_rack_local_bounds = get_display_rack_local_bounds
+EntityUtil.get_display_rack_bounds = get_display_rack_bounds
+EntityUtil.is_display_state_success = is_display_state_success
+EntityUtil.is_display_state_visible = is_display_state_visible
 EntityUtil.destroy_entity_by_guid = destroy_entity_by_guid
 EntityUtil.turn_avatar = turn_avatar
 EntityUtil.pause_npc_ai = pause_npc_ai
@@ -314,6 +379,7 @@ EntityUtil.get_player_uid_by_entity_guid = get_player_uid_by_entity_guid
 EntityUtil.get_all_npc_entity_guids = get_all_npc_entity_guids
 EntityUtil.get_avatar_server_data_by_guid = get_avatar_server_data_by_guid
 EntityUtil.get_plant_info_by_guid = get_plant_info_by_guid
+EntityUtil.get_flower_info_by_guid = get_flower_info_by_guid
 EntityUtil.get_crop_care_record_info_by_guid = get_crop_care_record_info_by_guid
 EntityUtil.get_fertilizer_blend_info_by_guid = get_fertilizer_blend_info_by_guid
 EntityUtil.get_display_name_by_guid = get_display_name_by_guid
@@ -322,10 +388,9 @@ EntityUtil.set_main_object_active = set_main_object_active
 EntityUtil.broadcast_entity_event = broadcast_entity_event
 EntityUtil.send_entity_event = send_entity_event
 EntityUtil.get_all_equip_clothe_guids_by_guid = get_all_equip_clothe_guids_by_guid
-EntityUtil.stop_ability = stop_ability
-EntityUtil.can_activate_ui_ability = can_activate_ui_ability
 EntityUtil.start_ui_ability = start_ui_ability
 EntityUtil.stop_ui_ability = stop_ui_ability
+EntityUtil.stop_phone_ability = stop_phone_ability
 EntityUtil.show_entity_bubble = show_entity_bubble
 EntityUtil.get_entity_scene_type_by_guid = get_entity_scene_type_by_guid
 EntityUtil.get_npc_guid_by_config_id = get_npc_guid_by_config_id

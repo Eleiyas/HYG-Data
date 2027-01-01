@@ -114,11 +114,16 @@ end
 function M:refresh_grid_scroller(item_count)
   if self._is_init then
     self._tbl_items = {}
-    self._grid_scroller:Init(pack(self, M.refresh_item), item_count)
     self._is_init = false
-  else
-    self._grid_scroller:MoveTo(0)
-    self._grid_scroller:ReLoad(pack(self, M.refresh_item), item_count)
+    self._is_wait_init = true
+    CsCoroutineManagerUtil.InvokeNextFrame(function()
+      self._is_wait_init = false
+      if not_null(self.game_obj) then
+        self._grid_scroller:Init(pack(self, M.refresh_item), #self._lst_cur_show_data)
+      end
+    end)
+  elseif not self._is_wait_init then
+    self._grid_scroller:Init(pack(self, M.refresh_item), item_count)
   end
 end
 

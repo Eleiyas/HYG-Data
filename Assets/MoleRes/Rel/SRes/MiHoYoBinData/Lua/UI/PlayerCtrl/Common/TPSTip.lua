@@ -12,6 +12,9 @@ end
 
 function M:on_enable()
   base.on_enable(self)
+  if not is_null(self.game_obj) then
+    self:refrsh_common_tps()
+  end
 end
 
 function M:on_disable()
@@ -42,23 +45,13 @@ function M:inner_refresh()
 end
 
 function M:refrsh_common_tps()
-  UIUtil.set_active(self.game_obj, self:_is_show_fram_tps())
-end
-
-function M:_is_show_fram_tps()
   if CsStarSeaUtil.IsCurrentSceneMaterialStar() or CsStarSeaUtil.IsCurrentSceneStarSea() then
-    return false
+    UIUtil.set_active(self.game_obj, false)
+    return
   end
-  if not CsQuickFarmingModuleUtil.CanPlayerHoldingToolEnterQuickFarmingMode() then
-    return false
-  end
-  if CsQuickFarmingModuleUtil.LuaInQuickFarmMode then
-    return false
-  end
-  if GameplayUtilities_Avatar.IsPlayerInTpsFarmMode() then
-    return false
-  end
-  return true
+  local is_tps = GameplayUtilities_Avatar.IsPlayerInTpsFarmMode()
+  UIUtil.set_active(self.game_obj, is_tps or CsQuickFarmingModuleUtil.CanPlayerHoldingToolEnterQuickFarmingMode())
+  self._state_group:SetState(is_tps and 1 or 0)
 end
 
 return M

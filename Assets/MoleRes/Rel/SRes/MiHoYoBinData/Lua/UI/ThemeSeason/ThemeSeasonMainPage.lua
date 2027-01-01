@@ -36,12 +36,14 @@ function M:init()
   self._txt_title_top = nil
   self._trans_coin_item_01 = nil
   self._trans_coin_item_02 = nil
+  self._btn_circle_s_dark = nil
   self._btn_info_dark = nil
   self._btn_close_normal = nil
 end
 
 function M:on_create()
   base.on_create(self)
+  self:set_ui_culling(self.rect_trans, 2)
   self:_create_btn_panels()
   self:_create_coin_views()
   self:_bind_btn_callbacks()
@@ -62,6 +64,7 @@ end
 function M:on_open()
   base.on_open(self)
   theme_season_module:report_page_reach(theme_season_module.REPORT_PAGE_ID.MAIN)
+  theme_season_module:prefetch_bp_goods()
   self:_sync_coin_ids()
   self:_check_first_pv_play()
 end
@@ -70,6 +73,7 @@ function M:on_enable()
   base.on_enable(self)
   self._last_remain_seconds = -1
   self:refresh()
+  self:_refresh_pv_btn()
   self:_play_page_enter_anim()
   theme_season_module:try_show_season_expired_popup()
 end
@@ -82,9 +86,6 @@ function M:play_exit_anim()
   if not self._has_binder then
     base.play_exit_anim(self)
     return
-  end
-  if Config.ui_unlock_input_before_anim and self._state_machine and not UIManagerInstance:is_window_waiting_for_hide(self.guid) then
-    self._state_machine:release_input_lock_early(EUIState.Hide)
   end
   self._is_play_anim = true
   self.binder:PlayAnimation(MAIN_PAGE_ANIM.OUT, function()
@@ -111,6 +112,10 @@ end
 
 function M:update()
   self:_refresh_remaining_time()
+  local btn_story = self._btn_panels[3]
+  if btn_story then
+    btn_story:update_countdown()
+  end
 end
 
 function M:_sync_coin_ids()
@@ -156,9 +161,15 @@ function M:_bind_top_callbacks()
   if not_null(self._btn_info_dark) then
     self:bind_callback(self._btn_info_dark, pack(self, M._on_btn_info_click))
   end
+  if not_null(self._btn_circle_s_dark) then
+    self:bind_callback(self._btn_circle_s_dark, pack(self, M._on_btn_pv_click))
+  end
 end
 
 function M:_on_btn_info_click()
+  if theme_season_module:try_block_theme_season_with_tip() then
+    return
+  end
   local season_cfg = theme_season_module:get_cur_season_cfg()
   local intro_id = season_cfg and season_cfg.introductionid or 0
   if 0 < intro_id then
@@ -220,12 +231,42 @@ function M:_refresh_remaining_time()
   UIUtil.set_text(self._txt_time, time_text)
 end
 
-function M:_check_first_pv_play()
-  local season_id = theme_season_module:get_cur_season_id()
-  if season_id == 0 then
+function M:_get_season_pv_id()
+  local season_cfg = theme_season_module:get_cur_season_cfg()
+  return season_cfg and season_cfg.seasonpv or 0
+end
+
+function M:_is_season_pv_open()
+  return theme_season_module:is_season_pv_open()
+end
+
+function M:_refresh_pv_btn()
+  if not_null(self._btn_circle_s_dark) then
+    UIUtil.set_active(self._btn_circle_s_dark, self:_is_season_pv_open() and self:_get_season_pv_id() > 0)
+  end
+end
+
+function M:_on_btn_pv_click()
+  if theme_season_module:try_block_theme_season_with_tip() then
     return
   end
-  local pv_id = theme_season_module:get_story_part_pv(1)
+  if not self:_is_season_pv_open() then
+    return
+  end
+  local pv_id = self:_get_season_pv_id()
+  if pv_id == 0 then
+    UIUtil.show_tips_by_text_id("ThemeSeason_UI_008")
+    return
+  end
+  self:_play_pv_full_screen(pv_id)
+end
+
+function M:_check_first_pv_play()
+  local season_id = theme_season_module:get_cur_season_id()
+  if season_id == 0 or not self:_is_season_pv_open() then
+    return
+  end
+  local pv_id = self:_get_season_pv_id()
   if pv_id == 0 or theme_season_module:is_pv_watched(pv_id) then
     return
   end
